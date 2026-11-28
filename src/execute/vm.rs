@@ -1,24 +1,28 @@
 //! Stack machine interpreter
 
 use crate::{
-    Exports, Program, Value,
+    Exports, Value, World,
     ast::{BinaryOperator, Identifier},
-    compile::Instruction,
+    compile::{Chunk, CompiledFunction, Instruction, JumpCondition, Slot},
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
-    value::{Array, Object},
+    value::{Array, Object, function::FunctionInner},
 };
-use std::vec::Drain;
+use std::{collections::VecDeque, iter, vec::Drain};
 
 /// TODO
-pub fn run(program: Program) -> Result<Exports, RuntimeError> {
-    let mut stack = VirtualMachine::default();
-    stack
-        .execute(program.instructions())
-        .map_err(|error| RuntimeError {
-            error,
-            sources: program.sources,
-            trace: StackTrace::default(), // TODO
-        })?;
+pub fn run(world: &World) -> Result<Exports, RuntimeError> {
+    let mut stack = VirtualMachine {
+        world,
+        call_stack: vec![],
+        exports: Exports::default(),
+        program_counter: 0,
+        value_stack: vec![],
+    };
+    stack.execute().map_err(|error| RuntimeError {
+        error,
+        sources: world.program.sources.clone(),
+        trace: StackTrace::default(), // TODO
+    })?;
 
     /*
     TODO keep this? needs to be adapted for locals
@@ -41,8 +45,14 @@ pub fn run(program: Program) -> Result<Exports, RuntimeError> {
 /// Rather than representing instructions as encoded bytes, this uses the
 /// [`Instruction`] enum. This works because compiled programs never need to be
 /// represented on disk. Programs are always parsed and compiled JIT.
-#[derive(Debug, Default)]
-struct VirtualMachine {
+///
+/// TODO this is public, give it a better doc comment
+#[derive(Debug)]
+struct VirtualMachine<'world> {
+    /// World that this machine is executing in
+    world: &'world World,
+    /// TODO
+    call_stack: Vec<CallFrame<'world>>,
     /// Exported values
     ///
     /// This is built procedurally as we execute and is the final result of
@@ -50,24 +60,30 @@ struct VirtualMachine {
     exports: Exports,
     /// Index of the next instruction to execute
     ///
-    /// Execution ends when this reaches the end of the instruction list.
+    /// Execution ends when this reaches the end of the instruction list. This
+    /// **always** points to the [active chunk](Self::chunk).
     program_counter: usize,
     /// Working stack of values
     ///
     /// The top value of this is called the "active" value. This stores both
     /// temporaries (for expression evaluation) as well as locals. This is akin
     /// to The Stack (of Stack & Heap fame) for native programs.
-    stack: Vec<Value>,
+    ///
+    /// TODO explain frames
+    value_stack: Vec<Value>,
 }
 
-impl VirtualMachine {
+impl<'world> VirtualMachine<'world> {
     /// Execute the machine to completion
-    fn execute(
-        &mut self,
-        instructions: &[Instruction],
-    ) -> Result<(), RuntimeErrorKind> {
-        while self.program_counter < instructions.len() {
-            self.execute_one(&instructions[self.program_counter])?;
+    fn execute(&mut self) -> Result<(), RuntimeErrorKind> {
+        // This loop runs until we hit the end of the current chunk. Instruction
+        // execution can push/pop chunks and modify the program counter, so this
+        // is not necessarily linear start-to-finish.
+        while let Some(instruction) =
+            self.chunk().instructions.get(self.program_counter)
+        {
+            // TODO remove clone - requires separating program from vm state
+            self.execute_one(&instruction.clone())?;
         }
         Ok(())
     }
@@ -84,16 +100,13 @@ impl VirtualMachine {
             Instruction::BinaryOperation(operator) => {
                 self.binary_operator(*operator);
             }
+            Instruction::Call => self.call()?,
             Instruction::ExportDefault => self.export_default()?,
             Instruction::ExportNamed { name, slot } => {
                 self.export_named(name.clone(), *slot)?;
             }
-            Instruction::Jump(offset) => self.jump(*offset),
-            Instruction::JumpIfNot(offset) => {
-                let value = self.pop();
-                if !value.to_bool() {
-                    self.jump(*offset);
-                }
+            Instruction::Jump { condition, offset } => {
+                self.jump(*condition, *offset);
             }
             Instruction::Pop => {
                 self.pop();
@@ -140,14 +153,23 @@ impl VirtualMachine {
                 self.push(object.into());
             }
             Instruction::PushReference { slot } => {
-                self.push(self.stack[*slot].clone());
+                self.push(self.local(*slot).clone());
             }
+            Instruction::Return => self.return_(),
         }
 
         // If the PC wasn't modified (i.e. it wasn't a jump), advance it
         // automatically
         if self.program_counter == pc {
             self.program_counter += 1;
+        }
+
+        // When we hit the end of the current function, implicitly return
+        if !self.call_stack.is_empty()
+            && self.program_counter >= self.chunk().len()
+        {
+            self.push(Value::Undefined); // Push return value
+            self.return_();
         }
 
         Ok(())
@@ -177,6 +199,87 @@ impl VirtualMachine {
         self.push(output);
     }
 
+    /// Call a function
+    ///
+    /// The args should be the active value with the function right under that.
+    fn call(&mut self) -> Result<(), RuntimeErrorKind> {
+        // TODO it's an internal error if this isn't an array - panic?
+        let arguments = Vec::from_iter(self.pop().try_into_array()?);
+        let function = self.pop().try_into_function()?;
+        match function.inner() {
+            FunctionInner::User { .. } => todo!(),
+            FunctionInner::UserVm { id, .. } => {
+                let function = self.world.program.function(*id);
+                self.call_user_fn(function, arguments);
+            }
+            // TODO make sure these are traced
+            FunctionInner::Native { function, .. } => {
+                let return_value = function.call(self.world, arguments)?;
+                self.push(return_value);
+            }
+            FunctionInner::Bound {
+                function, receiver, ..
+            } => {
+                let return_value = function.call(
+                    self.world,
+                    Value::clone(receiver),
+                    arguments,
+                )?;
+                self.push(return_value);
+            }
+        }
+        Ok(())
+    }
+
+    /// Call a user function
+    ///
+    /// This pushes a new stack frame and unpacks the args into them. It does
+    /// not actually execute any function code, it just points the instruction
+    /// counter to it.
+    fn call_user_fn(
+        &mut self,
+        function: &'world CompiledFunction,
+        arguments: Vec<Value>,
+    ) {
+        // Init a new stack frame to put the args in
+        self.call_stack.push(CallFrame {
+            function,
+            value_index: self.value_stack.len(),
+            return_index: self.program_counter + 1,
+        });
+        self.program_counter = 0; // Start at the top of the function's chunk
+
+        // Allow front popping. This doesn't rellocate
+        let mut arguments: VecDeque<Value> = arguments.into();
+        // function.arity does NOT include the ... arg
+        let fixed_args = arguments
+            .drain(..function.arity) // Take up to n args
+            .chain(iter::repeat(Value::Undefined)) // Pad with undefined
+            .take(function.arity);
+        // Unpack the arguments into the stack slots the function expects
+        self.value_stack.extend(fixed_args);
+        // If there's a ... arg, pass the rest to it. Otherwise, toss em
+        if function.rest {
+            self.push(Array::from_iter(arguments).into());
+        }
+    }
+
+    /// Get the chunk currently executing
+    fn chunk(&self) -> &Chunk {
+        self.call_stack
+            .last()
+            .map(|frame| &frame.function.chunk)
+            .unwrap_or(self.world.program.chunk())
+    }
+
+    /// Get the start index of the current frame on the stack
+    fn current_frame_start(&self) -> usize {
+        self.call_stack
+            .last()
+            .map(|frame| frame.value_index)
+            .unwrap_or(0)
+    }
+
     /// Pop the top value and export it as the default
     fn export_default(&mut self) -> Result<(), RuntimeErrorKind> {
         let value = self.pop();
@@ -187,27 +290,55 @@ impl VirtualMachine {
     fn export_named(
         &mut self,
         name: Identifier,
-        slot: usize,
+        slot: Slot,
     ) -> Result<(), RuntimeErrorKind> {
-        let value = self.stack[slot].clone();
+        let value = self.local(slot).clone();
         self.exports.export(name.into(), value)
     }
 
     /// Jump a fixed number of instructions backward/forward
-    fn jump(&mut self, offset: i16) {
-        self.program_counter
-            .checked_add_signed(offset.into())
-            .expect("Out-of-bounds jump");
+    fn jump(&mut self, condition: Option<JumpCondition>, offset: i16) {
+        let do_it = condition.is_none_or(|condition| {
+            let value = self.peek();
+            match condition {
+                JumpCondition::Falsy => !value.to_bool(),
+                JumpCondition::Nullish => value.is_nullish(),
+            }
+        });
+        if do_it {
+            self.program_counter
+                .checked_add_signed(offset.into())
+                .expect("Out-of-bounds jump");
+        }
     }
 
-    /// TODO
+    /// Get a local from the current stack frame by slot
+    fn local(&self, slot: Slot) -> &Value {
+        &self.locals()[slot.0]
+    }
+
+    /// Get a reference to the locals in the current call frame
+    ///
+    /// This should be used for **all** reads from the stack. Locals are indexed
+    /// based on the current frame (not the bottom of the stack).
+    fn locals(&self) -> &[Value] {
+        // The current frame always goes to the top of the stack
+        &self.value_stack[self.current_frame_start()..]
+    }
+
+    /// Get the active value on the stack without moving it
+    fn peek(&mut self) -> &Value {
+        self.value_stack.last().expect("TODO")
+    }
+
+    /// Push a value onto the top of the stack
     fn push(&mut self, value: Value) {
-        self.stack.push(value);
+        self.value_stack.push(value);
     }
 
-    /// TODO
+    /// Remove the active value from the top of the stack
     fn pop(&mut self) -> Value {
-        self.stack.pop().expect("TODO")
+        self.value_stack.pop().expect("TODO")
     }
 
     /// Pop multiple items off the stack
@@ -217,12 +348,40 @@ impl VirtualMachine {
     ///
     /// ## Panics
     ///
-    /// Panics if there's `< n` values on the stack
+    /// Panics if there's `< n` values in the current frame
     fn pop_n(&mut self, n: usize) -> StackSlice<'_> {
-        let len = self.stack.len();
+        let len = self.value_stack.len() - self.current_frame_start();
         assert!(n <= len, "TODO");
-        StackSlice(self.stack.drain((len - n)..))
+        StackSlice(self.value_stack.drain((len - n)..))
     }
+
+    /// Return from the current function
+    ///
+    /// When called, then return value **must** be in the active slot. It will
+    /// be moved back to the active slot after popping the call frame.
+    fn return_(&mut self) {
+        let return_value = self.pop();
+        // `return` in the module root is illegal - caught at compile time
+        let frame = self.call_stack.pop().expect("Not in function");
+        // Pop the call frame, then put the rv back for the parent frame
+        self.value_stack.drain(frame.value_index..);
+        self.push(return_value);
+        // Go back to the old code
+        self.program_counter = frame.return_index;
+    }
+}
+
+/// TODO
+#[derive(Debug)]
+struct CallFrame<'world> {
+    function: &'world CompiledFunction,
+    /// Index of the first value on the value stack included in this frame
+    value_index: usize,
+    /// Index of the instruction to return to in the parent call frame's chunk
+    ///
+    /// This will point to the instruction *after* the `CALL` that created this
+    /// frame.
+    return_index: usize,
 }
 
 /// A slice of values drained off the end of the stack
@@ -253,7 +412,11 @@ impl Drop for StackSlice<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Engine, Program};
+    use std::sync::LazyLock;
     use test_case::test_case;
+
+    static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
 
     /// Test expression evaluation
     #[test_case("true", true; "literal boolean")]
@@ -273,7 +436,8 @@ mod tests {
         let program =
             Program::parse(format!("export default {expression_source};"))
                 .unwrap();
-        let exports = run(program).unwrap();
+        let world = ENGINE.instantiate(program);
+        let exports = run(&world).unwrap();
         assert_eq!(exports.default.unwrap(), expected.into());
     }
 
@@ -281,7 +445,8 @@ mod tests {
     #[test_case("const x = 3; export default x;", 3; "declaration")]
     fn statement(source: &str, expected: impl Into<Value>) {
         let program = Program::parse(source).unwrap();
-        let exports = run(program).unwrap();
+        let world = ENGINE.instantiate(program);
+        let exports = run(&world).unwrap();
         assert_eq!(exports.default.unwrap(), expected.into());
     }
 
@@ -291,7 +456,8 @@ mod tests {
 export const x = 3, y = 4;
 export const z = x * y;";
         let program = Program::parse(source).unwrap();
-        let exports = run(program).unwrap();
+        let world = ENGINE.instantiate(program);
+        let exports = run(&world).unwrap();
         assert_eq!(exports, Exports::named([("x", 3), ("y", 4), ("z", 12)]));
     }
 

@@ -13,10 +13,7 @@ use crate::{
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
 };
-use std::{
-    collections::HashMap,
-    fmt::{self, Display},
-};
+use std::collections::HashMap;
 
 /// A compiled program
 ///
@@ -48,14 +45,18 @@ use std::{
 /// ```
 #[derive(Debug)]
 pub struct Program {
-    /// Compiled instructions
-    chunk: Chunk,
-    /// Additional local modules, each keyed by its source
+    /// Compiled functions keyed by their ID
+    functions: HashMap<FunctionId, CompiledFunction>,
+    /// Additional local modules, each keyed by its source (AST)
     ///
     /// These modules are all imported by `import ... from './local'`. All
     /// imported modules are flattened into this list.
     imported_modules: HashMap<SourceId, Module>,
-    /// Entrypoint module
+    /// Compiled instructions for the main script body
+    ///
+    /// This includes everything outside a function.
+    main_chunk: Chunk,
+    /// Entrypoint module (AST)
     root_module: Module,
     /// Source(s) that were parsed to make this program
     pub(crate) sources: SourceTable, // TODO private
@@ -110,8 +111,19 @@ impl Program {
     }
 
     /// TODO
-    pub(crate) fn instructions(&self) -> &[Instruction] {
-        &self.chunk.instructions
+    pub(crate) fn chunk(&self) -> &Chunk {
+        &self.main_chunk
+    }
+
+    /// Get a compiled function by ID
+    ///
+    /// ## Panics
+    ///
+    /// Panic if the function isn't in the map. This indicates a compilation
+    /// error, or the function ID is from a different world. TODO add some
+    /// mechanism to make the world match.
+    pub(crate) fn function(&self, id: FunctionId) -> &CompiledFunction {
+        self.functions.get(&id).expect("TODO unknown function")
     }
 
     /// Get a local module by its source ID
@@ -172,19 +184,37 @@ impl ParsedProgram {
 }
 
 /// TODO
-#[derive(Debug)]
-struct Chunk {
-    instructions: Vec<Instruction>,
+#[derive(Debug, Default)]
+pub struct Chunk {
+    pub instructions: Vec<Instruction>,
+}
+
+impl Chunk {
+    /// Get the number of instructions in the chunk
+    pub fn len(&self) -> usize {
+        self.instructions.len()
+    }
 }
 
 /// TODO
-#[derive(Debug)]
+#[derive(Clone, Debug)] // TODO remove Clone once not needed by VM
 pub enum Instruction {
     /// Pop the top two values and apply an operation to them
     ///
     /// Top value is the **right-hand** side, second value is left-hand side.
     /// Result is pushed back onto the stack.
     BinaryOperation(BinaryOperator),
+    /// Push a new call frame and invoke a function
+    ///
+    /// When this instruction is reached, the top two stack slots should contain
+    /// the function in the second slot and the argument array in the active
+    /// slot.
+    ///
+    /// Upon completion of the call, the active value will be the return value
+    /// of the function.
+    ///
+    /// TODO use registers instead of stack slots for this?
+    Call,
     /// Move the active value to the default export
     ///
     /// Error if there is already a default export. Because `export default`
@@ -198,17 +228,22 @@ pub enum Instruction {
         /// Name to export: `None` for default, `Some` for named exports
         name: Identifier,
         /// Stack slot containing the value to export
-        slot: usize,
+        slot: Slot,
     },
     /// Jump a fixed number of instructions backward or forward
-    ///
-    /// Negative for backward, positive for forward. The program counter will
-    /// *not* be automatically incremented after a jump, unless the offset is 0.
-    Jump(i16),
-    /// Jump a if the active value is falsy
-    ///
-    /// This will **pop the active value**. See [`Instruction::Jump`].
-    JumpIfNot(i16),
+    Jump {
+        /// Jump if the condition is `None` or truthy
+        ///
+        /// The condition is evaluated on the active value. The value is *not*
+        /// popped off the stack.
+        condition: Option<JumpCondition>,
+        /// Number of instructions to jump
+        ///
+        /// Negative for backward, positive for forward. The program counter
+        /// will *not* be automatically incremented after a jump,
+        /// unless the offset is 0.
+        offset: i16,
+    },
     /// Pop the active value
     ///
     /// The popped value is thrown away.
@@ -246,39 +281,46 @@ pub enum Instruction {
     /// Copy the value of a local onto the stack
     PushReference {
         /// Stack slot containing the local value
-        slot: usize,
+        slot: Slot,
     },
+    /// Return from the current function
+    ///
+    /// The return value must be in the active slot when this is called.
+    Return,
 }
 
-impl Display for Instruction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Instruction::BinaryOperation(op) => write!(f, "BINARY op={op}"),
-            Instruction::ExportDefault => write!(f, "EXPORT_DEFAULT"),
-            Instruction::ExportNamed { name, slot } => {
-                write!(f, "EXPORT name={name} slot={slot}")
-            }
-            Instruction::Jump(offset) => write!(f, "JUMP offset={offset}"),
-            Instruction::JumpIfNot(offset) => {
-                write!(f, "JUMP_IF_NOT offset={offset}")
-            }
-            Instruction::Pop => write!(f, "POP"),
-            Instruction::Push(value) => write!(f, "PUSH value={value}"),
-            Instruction::PushArray { len, spreads } => {
-                write!(f, "PUSH_ARRAY len={len} spreads={spreads:?}")
-            }
-            Instruction::PushObject {
-                len_properties,
-                len_values,
-                spreads,
-            } => write!(
-                f,
-                "PUSH_OBJECT len_properties={len_properties} \
-                len_values={len_values} spreads={spreads:?}"
-            ),
-            Instruction::PushReference { slot } => {
-                write!(f, "PUSH_REF slot={slot}")
-            }
-        }
-    }
+/// Boolean condition to trigger a jump
+///
+/// Conditions are evaluated on the value in the active slot, but it will *not*
+/// be popped.
+#[derive(Copy, Clone, Debug)]
+pub enum JumpCondition {
+    /// Value is falsy
+    Falsy,
+    /// Value is `null` or `undefined`
+    Nullish,
 }
+
+/// TODO
+#[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+pub struct FunctionId(u16);
+
+/// TODO
+#[derive(Debug)]
+pub struct CompiledFunction {
+    pub id: FunctionId,
+    /// Number of parameters accepted
+    ///
+    /// This does **not** include the rest parameter if present.
+    pub arity: usize,
+    /// Is the final parameters a `...` arg?
+    pub rest: bool,
+    /// Body code
+    pub chunk: Chunk,
+}
+
+/// Newtype for a slot index on the stack
+///
+/// Slot indexes are always relative to the start of the current call frame.
+#[derive(Copy, Clone, Debug)]
+pub struct Slot(pub usize);

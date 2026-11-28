@@ -320,6 +320,7 @@ impl Function {
                     },
                 )
             }
+            FunctionInner::UserVm { .. } => todo!(),
             FunctionInner::Native { function, .. } => function
                 .call(fiber.world(), arguments)
                 .map_err(|error| fiber.trace_error(error, location)),

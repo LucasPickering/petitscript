@@ -122,6 +122,11 @@ impl Value {
         Self::Buffer(Buffer::from(bytes::Bytes::from(bytes.into())))
     }
 
+    /// Is this value [`Value::Null`] or [`Value::Undefined`]?
+    pub fn is_nullish(&self) -> bool {
+        matches!(self, Value::Null | Value::Undefined)
+    }
+
     /// Coerce this value to a boolean
     ///
     /// Values are coerced as follows:
@@ -343,10 +348,7 @@ impl Value {
     /// <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Nullish_coalescing>
     #[must_use]
     pub fn coalesce(self, other: Self) -> Self {
-        match self {
-            Self::Undefined | Self::Null => other,
-            _ => self,
-        }
+        if self.is_nullish() { other } else { self }
     }
 }
 

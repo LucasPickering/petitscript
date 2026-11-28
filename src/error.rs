@@ -243,6 +243,10 @@ pub enum ParseErrorKind {
     #[error(transparent)]
     Source(#[from] SourceError),
 
+    /// Referenced an unbound identifier
+    #[error("unbound identifier `{identifier}`")]
+    UnboundReference { identifier: Identifier },
+
     /// AST node type wasn't handled
     ///
     /// This occurs when a node is downcast (using oxc's AST inheritance

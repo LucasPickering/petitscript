@@ -1,6 +1,7 @@
 use crate::{
     World,
     ast::{FunctionDefinition, Identifier},
+    compile::FunctionId,
     error::RuntimeErrorKind,
     value::{FromPetit, IntoPetit, Value},
 };
@@ -34,6 +35,14 @@ impl Function {
             definition,
             captures,
         }))
+    }
+
+    /// Create a new function
+    ///
+    /// A "user" function is a function defined in PetitScript, as opposed to a
+    /// "native" function that's defined in Rust. TODO rename to `new`?
+    pub(crate) fn user_vm(id: FunctionId, name: Option<Arc<str>>) -> Self {
+        Self(Box::new(FunctionInner::UserVm { id, name }))
     }
 
     /// Create a new native function
@@ -77,6 +86,7 @@ impl Function {
             FunctionInner::User { definition, .. } => {
                 definition.name.as_ref().map(Identifier::as_str)
             }
+            FunctionInner::UserVm { name, .. } => name.as_deref(),
             FunctionInner::Native { name, .. }
             | FunctionInner::Bound { name, .. } => Some(name),
         }
@@ -90,7 +100,7 @@ impl Function {
 impl Display for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = match self.inner() {
-            FunctionInner::User { .. } => "user",
+            FunctionInner::User { .. } | FunctionInner::UserVm { .. } => "user",
             FunctionInner::Native { .. } | FunctionInner::Bound { .. } => {
                 "native"
             }
@@ -134,6 +144,14 @@ pub(crate) enum FunctionInner {
         /// case, it must either be provided by the global scope or we'll
         /// hit a reference error.
         captures: Captures,
+    },
+
+    /// TODO
+    UserVm {
+        /// TODO
+        id: FunctionId,
+        /// TODO
+        name: Option<Arc<str>>,
     },
 
     /// A function defined in Rust

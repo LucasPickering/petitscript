@@ -263,7 +263,8 @@ impl Engine {
     /// TODO
     pub fn run(&self, source: impl Into<Source>) -> Result<Exports, Error> {
         let program = Program::parse(source.into())?;
-        let exports = execute::vm::run(program)?;
+        let world = self.instantiate(program);
+        let exports = execute::vm::run(&world)?;
         Ok(exports)
     }
 }

@@ -255,7 +255,7 @@ pub struct FunctionDefinition {
     pub name: Option<Identifier>,
     /// Parameter definitions
     pub parameters: FunctionParameters,
-    // `Node` not necessary because both variants of the body contain it
+    /// TODO
     pub body: FunctionBody,
     /// All the identifiers this function captures from its parent scope
     ///
@@ -713,6 +713,8 @@ impl Node for FunctionCall {
 }
 
 /// One argument in a [`FunctionCall`]
+///
+/// TODO this should probably be a Node type
 #[derive(Clone, Debug, PartialEq)]
 pub struct Argument {
     pub id: NodeId,

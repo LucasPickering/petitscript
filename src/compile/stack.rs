@@ -3,35 +3,43 @@
 use crate::{
     Program, Value,
     ast::{
-        ArrayLiteral, Binding, BindingKind, Block, Declaration,
-        ExportDeclaration, ExportDeclarationKind, Expression, ExpressionKind,
-        Identifier, IdentifierNode, If, ImportDeclaration, Literal, Module,
-        Node, NodeId, ObjectLiteral, ObjectPropertyKind, PropertyName,
-        PropertyNameKind, Statement, StatementKind, Variable,
+        ArrayLiteral, BinaryOperation, Binding, BindingKind, Block,
+        Declaration, ExportDeclaration, ExportDeclarationKind, Expression,
+        ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
+        FunctionParameters, Identifier, IdentifierNode, If, ImportDeclaration,
+        Literal, Module, Node, NodeId, ObjectLiteral, ObjectPropertyKind,
+        PropertyName, PropertyNameKind, Statement, StatementKind, Variable,
     },
-    compile::{Chunk, Instruction, ParsedProgram},
+    compile::{
+        Chunk, CompiledFunction, FunctionId, Instruction, JumpCondition,
+        ParsedProgram, Slot,
+    },
     error::{ParseError, ParseErrorKind, ParseErrors},
     source::SpanTable,
-    value::Number,
+    value::{Function, Number},
 };
+use std::collections::HashMap;
 
 /// Compile a parsed program into a stack machine program
 ///
 /// TODO explain errors
 pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
     let mut compiler = Compiler {
+        compiled_functions: HashMap::new(),
         current_scope: 0,
         errors: vec![],
-        instructions: vec![],
+        function_stack: vec![],
         locals: vec![],
+        main_chunk: Chunk::default(),
+        next_function_id: 0,
         spans: &program.spans,
     };
     program.root_module.compile(&mut compiler);
     if compiler.errors.is_empty() {
+        // There should be exactly one chunk in the stack
         Ok(Program {
-            chunk: Chunk {
-                instructions: compiler.instructions,
-            },
+            functions: compiler.compiled_functions,
+            main_chunk: compiler.main_chunk,
             imported_modules: program.imported_modules,
             root_module: program.root_module,
             sources: program.sources,
@@ -47,6 +55,8 @@ pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
 
 /// TODO
 struct Compiler<'a> {
+    /// Functions that have been completely compiled
+    compiled_functions: HashMap<FunctionId, CompiledFunction>,
     /// Scope depth of the AST node currently being compiled
     ///
     /// `0` for the global scope and increasing by `1` for each block/function
@@ -57,11 +67,12 @@ struct Compiler<'a> {
     /// If this is non-empty at the end of compilation, the compilation will
     /// fail.
     errors: Vec<ParseError>,
-    /// Compiled set of instructions
+    /// Partially compiled function(s)
     ///
-    /// This is the built progressively during compilation and will become the
-    /// final output. It is **append-only**.
-    instructions: Vec<Instruction>,
+    /// Empty when compiling in the module root. A new function is pushed when
+    /// entering a function definition. When exiting that definition, it's
+    /// popped and transferred to `self.compiled_functions`.
+    function_stack: Vec<CompiledFunction>,
     /// List of bindings accessible in the current scope
     ///
     /// TODO explain how this correponds to slots on the stack
@@ -70,6 +81,13 @@ struct Compiler<'a> {
     /// `depth` of the previous element. This means for any depth `n`, its
     /// locals will be contiguous in this list.
     locals: Vec<Local>,
+    /// Instructions for the module root
+    ///
+    /// This encompasses all instructions outside of any function. Function
+    /// instructions go in `self.functions`.
+    main_chunk: Chunk,
+    /// ID of the next function to define
+    next_function_id: u16,
     /// TODO
     spans: &'a SpanTable,
 }
@@ -83,16 +101,27 @@ impl Compiler<'_> {
     /// backpatched once the subsequent code has been generated. This should be
     /// called immediately after generating the code to skip, so the jump offset
     /// will point to the next generated instruction.
-    fn backpatch_jump(&mut self, index: usize) {
-        let len = self.instructions.len();
-        match &mut self.instructions[index] {
-            Instruction::Jump(offset) | Instruction::JumpIfNot(offset) => {
+    fn backpatch_jump(&mut self, patch: JumpPatch) {
+        let index = patch.index;
+        let chunk = self.chunk_mut();
+        let len = chunk.len();
+        match &mut chunk.instructions[index] {
+            Instruction::Jump { offset, .. } => {
                 *offset = (len - index) as i16;
             }
             instruction => panic!(
                 "Cannot backpatch instruction {instruction:?} at {index} (not a jump)"
             ),
         }
+    }
+
+    /// Get a mutable reference to the chunk being compiled
+    fn chunk_mut(&mut self) -> &mut Chunk {
+        // If a function is being compiled, write into its chunk
+        self.function_stack
+            .last_mut()
+            .map(|function| &mut function.chunk)
+            .unwrap_or(&mut self.main_chunk)
     }
 
     /// Declare an identifier for a local on the stack
@@ -151,26 +180,55 @@ impl Compiler<'_> {
         }
     }
 
+    /// Generate a new unique function ID
+    fn function_id(&mut self) -> FunctionId {
+        let id = self.next_function_id;
+        self.next_function_id += 1;
+        FunctionId(id)
+    }
+
     /// Get the slot index of a local variable by identifier
     ///
     /// This gets the *innermost* (highest) stack slot matching the identifier,
     /// so that inner scopes shadow outer scopes.
     ///
-    /// ## Panics
+    /// ## Errors
     ///
-    /// Panics if the identifier is not in the locals.
-    fn local_slot(&self, identifier: &Identifier) -> usize {
+    /// Error if the identifier is not in the locals.
+    fn local_slot(
+        &self,
+        identifier: &Identifier,
+    ) -> Result<usize, ParseErrorKind> {
         // The index of the local in the locals list is equal to its index in
         // the value stack
         self.locals
             .iter()
             .rposition(|local| &local.identifier == identifier)
-            .expect("TODO handle unknown ref - defer error to runtime")
+            .ok_or_else(|| ParseErrorKind::UnboundReference {
+                identifier: identifier.clone(),
+            })
     }
 
-    /// Push an instruction onto the program
+    /// Push an instruction into the current chunk
     fn push(&mut self, instruction: Instruction) {
-        self.instructions.push(instruction);
+        self.chunk_mut().instructions.push(instruction);
+    }
+
+    /// Push a jump instruction into the current chunk
+    ///
+    /// Most jumps go forward in a program, which means the number of
+    /// instructions to jump may not be known yet. The jump is inserted with
+    /// an offset of 0. That offset needs to be updated later once the
+    /// subsequent code has been generated. Finalize the jump by calling
+    /// [`Compiler::backpatch_jump`] with the returned patch.
+    fn push_jump(&mut self, condition: Option<JumpCondition>) -> JumpPatch {
+        let chunk = self.chunk_mut();
+        let index = chunk.len();
+        chunk.instructions.push(Instruction::Jump {
+            condition,
+            offset: 0,
+        });
+        JumpPatch { index }
     }
 
     /// Generate and register a compile error at a node
@@ -192,6 +250,15 @@ struct Local {
     /// This should be the ID of an [`IdentifierNode`], *not* the wrapping
     /// declaration.
     node_id: NodeId,
+}
+
+/// Helper to track the insertion index of a jump
+///
+/// This is used to calculate the offset for that jump when backpatching it.
+#[must_use]
+struct JumpPatch {
+    /// Index (in the current chunk) of the jump instruction to patch
+    index: usize,
 }
 
 /// TODO
@@ -254,7 +321,15 @@ impl Compile for Statement {
             StatementKind::Import(import_declaration) => {
                 import_declaration.compile(compiler);
             }
-            StatementKind::Return(_) => todo!(),
+            StatementKind::Return(expression) => {
+                // Return value goes in the active slot
+                if let Some(expression) = expression {
+                    expression.compile(compiler);
+                } else {
+                    compiler.push(Instruction::Push(Value::Undefined));
+                }
+                compiler.push(Instruction::Return);
+            }
         }
         Ok(())
     }
@@ -329,7 +404,8 @@ impl Compile for ExportDeclaration {
                     let identifier = &compiler.locals[slot].identifier;
                     compiler.push(Instruction::ExportNamed {
                         name: identifier.clone(),
-                        slot,
+                        // TODO slots must be relative to stack frame
+                        slot: Slot(slot),
                     });
                 }
             }
@@ -373,23 +449,16 @@ impl Compile for Expression {
             }
             ExpressionKind::Template(_) => todo!(),
             ExpressionKind::Identifier(identifier) => {
-                let slot = compiler.local_slot(&identifier.identifier);
-                compiler.push(Instruction::PushReference { slot });
+                let slot = compiler.local_slot(&identifier.identifier)?;
+                // TODO slots must be relative to stack frame
+                compiler.push(Instruction::PushReference { slot: Slot(slot) });
             }
-            ExpressionKind::Call(_) => todo!(),
+            ExpressionKind::Call(call) => call.compile(compiler),
             ExpressionKind::Property(_) => todo!(),
             ExpressionKind::OptionalProperty(_) => todo!(),
-            ExpressionKind::Function(_) => todo!(),
+            ExpressionKind::Function(function) => function.compile(compiler),
             ExpressionKind::Unary(_) => todo!(),
-            ExpressionKind::Binary(binary_operation) => {
-                // Push the two operands on the stack
-                // TODO some binary operators must short-circuit
-                binary_operation.lhs.compile(compiler);
-                binary_operation.rhs.compile(compiler);
-                compiler.push(Instruction::BinaryOperation(
-                    binary_operation.operator,
-                ));
-            }
+            ExpressionKind::Binary(binary) => binary.compile(compiler),
             ExpressionKind::Ternary(_) => todo!(),
         }
         Ok(())
@@ -469,6 +538,131 @@ impl Compile for PropertyName {
     }
 }
 
+impl Compile for FunctionDefinition {
+    fn compile_impl(
+        &self,
+        compiler: &mut Compiler,
+    ) -> Result<(), ParseErrorKind> {
+        // All this function's instructions go in a new chunk
+        let function = CompiledFunction {
+            id: compiler.function_id(),
+            arity: self.parameters.parameters.len(), // Do NOT include ...rest
+            rest: self.parameters.rest.is_some(),
+            chunk: Chunk::default(),
+        };
+
+        // Compile into the new function, then complete it
+        compiler.function_stack.push(function);
+        self.parameters.compile(compiler);
+        self.body.compile(compiler);
+        let function = compiler.function_stack.pop().expect("TODO");
+        let id = function.id;
+        compiler.compiled_functions.insert(id, function);
+
+        // Emit the function value
+        let function_value = Function::user_vm(
+            id,
+            self.name
+                .as_ref()
+                .map(|identifier| identifier.as_str().into()),
+        );
+        compiler.push(Instruction::Push(Value::Function(function_value)));
+        Ok(())
+    }
+}
+
+impl Compile for FunctionParameters {
+    fn compile_impl(
+        &self,
+        compiler: &mut Compiler,
+    ) -> Result<(), ParseErrorKind> {
+        // Args are passed as locals on the new frame: bind them
+        for parameter in &self.parameters {
+            parameter.binding.compile(compiler);
+            // TODO how handle init expression?
+        }
+        if let Some(rest) = &self.rest {
+            rest.binding.compile(compiler);
+        }
+        Ok(())
+    }
+}
+
+impl Compile for FunctionBody {
+    fn compile_impl(
+        &self,
+        compiler: &mut Compiler,
+    ) -> Result<(), ParseErrorKind> {
+        // Parameters should be on the stack already
+        match self {
+            FunctionBody::Expression(expression) => {
+                expression.compile(compiler);
+            }
+            FunctionBody::Block(block) => block.compile(compiler),
+        }
+        Ok(())
+    }
+}
+
+impl Compile for FunctionCall {
+    fn compile_impl(
+        &self,
+        compiler: &mut Compiler,
+    ) -> Result<(), ParseErrorKind> {
+        // Load the function pointer into the active slot
+        self.function.compile(compiler);
+
+        // If optional and fn is nullish, we'll skip the arg eval/call
+        let jump_patch = if self.optional {
+            Some(compiler.push_jump(Some(JumpCondition::Nullish)))
+        } else {
+            None
+        };
+
+        // Push arguments onto the stack, after the loaded function
+        //
+        // The argument list may have fewer/more args than the function has
+        // parameters. We need to evaluate all args regardless of arity. Extra
+        // values will be chucked.
+        //
+        // Arguments are pushed as a single array value, so we can reuse the
+        // array literal instruction
+        let mut spreads = vec![];
+        for (i, argument) in self.arguments.iter().enumerate() {
+            argument.expression.compile(compiler);
+            if argument.spread {
+                spreads.push(i);
+            }
+        }
+        compiler.push(Instruction::PushArray {
+            len: self.arguments.len(),
+            spreads: spreads.into(),
+        });
+        compiler.push(Instruction::Call);
+
+        // Backpatch the jump offset
+        if let Some(index) = jump_patch {
+            compiler.backpatch_jump(index);
+        }
+
+        Ok(())
+    }
+}
+
+impl Compile for BinaryOperation {
+    fn compile_impl(
+        &self,
+        compiler: &mut Compiler,
+    ) -> Result<(), ParseErrorKind> {
+        // Push the two operands on the stack
+        // TODO some binary operators must short-circuit
+        self.lhs.compile(compiler);
+        self.rhs.compile(compiler);
+        compiler.push(Instruction::BinaryOperation(self.operator));
+        Ok(())
+    }
+}
+
 impl Compile for If {
     fn compile_impl(
         &self,
@@ -485,23 +679,22 @@ impl Compile for If {
         self.condition.compile(compiler);
 
         // We'll need to backpatch this offset
-        let if_index = compiler.instructions.len();
-        compiler.push(Instruction::JumpIfNot(0));
+        let if_patch = compiler.push_jump(Some(JumpCondition::Falsy));
+        compiler.push(Instruction::Pop); // Toss the condition value
 
         self.body.compile(compiler);
 
         if let Some(else_body) = &self.else_body {
             // Add a jump from the end of the `then` to skip the `else`
-            let else_index = compiler.instructions.len();
-            compiler.push(Instruction::Jump(0));
+            let else_patch = compiler.push_jump(None);
 
             // Initial jump must point to *after* the second jump
-            compiler.backpatch_jump(if_index);
+            compiler.backpatch_jump(if_patch);
 
             else_body.compile(compiler);
-            compiler.backpatch_jump(else_index);
+            compiler.backpatch_jump(else_patch);
         } else {
-            compiler.backpatch_jump(if_index);
+            compiler.backpatch_jump(if_patch);
         }
 
         Ok(())

@@ -520,7 +520,7 @@ impl Compile for ImportDeclaration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::IntoStatement;
+    use crate::ast::{IntoExpression, IntoStatement};
     use test_case::test_case;
 
     /// Test compilation error cases
@@ -532,12 +532,22 @@ mod tests {
         "`x` is already declared in this scope";
         "binding duplicate"
     )]
-    // TODO check for illegal conditions that are caught by the parser, but
-    // could sneak through via AST construction:
-    // - repeat named export
-    // - repeat default export
-    // - export outside root scope
-    // - return outside function
+    #[test_case(
+        [3.into_expr().export_default(), 3.into_expr().export_default()],
+        "TODO";
+        "export default duplicate"
+    )]
+    #[test_case(
+        [Block::new([Declaration::new("x", 3).export()])],
+        "TODO";
+        "export outside root"
+    )]
+    #[test_case(
+        [3.into_expr().return_()], "TODO";
+        "return outside function"
+    )]
+    // Duplicate named export isn't possible because duplicate bindings are
+    // illegal
     fn compile_errors(
         statements: impl IntoIterator<Item = impl IntoStatement>,
         expected_error: &str,

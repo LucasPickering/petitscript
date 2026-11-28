@@ -13,7 +13,10 @@ use crate::{
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    fmt::{self, Display},
+};
 
 /// A compiled program
 ///
@@ -245,4 +248,37 @@ pub enum Instruction {
         /// Stack slot containing the local value
         slot: usize,
     },
+}
+
+impl Display for Instruction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Instruction::BinaryOperation(op) => write!(f, "BINARY op={op}"),
+            Instruction::ExportDefault => write!(f, "EXPORT_DEFAULT"),
+            Instruction::ExportNamed { name, slot } => {
+                write!(f, "EXPORT name={name} slot={slot}")
+            }
+            Instruction::Jump(offset) => write!(f, "JUMP offset={offset}"),
+            Instruction::JumpIfNot(offset) => {
+                write!(f, "JUMP_IF_NOT offset={offset}")
+            }
+            Instruction::Pop => write!(f, "POP"),
+            Instruction::Push(value) => write!(f, "PUSH value={value}"),
+            Instruction::PushArray { len, spreads } => {
+                write!(f, "PUSH_ARRAY len={len} spreads={spreads:?}")
+            }
+            Instruction::PushObject {
+                len_properties,
+                len_values,
+                spreads,
+            } => write!(
+                f,
+                "PUSH_OBJECT len_properties={len_properties} \
+                len_values={len_values} spreads={spreads:?}"
+            ),
+            Instruction::PushReference { slot } => {
+                write!(f, "PUSH_REF slot={slot}")
+            }
+        }
+    }
 }

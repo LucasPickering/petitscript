@@ -143,10 +143,17 @@ pub struct SourceId(u16);
 /// The parser builds, uses, and returns this as a centralized store of all
 /// source code that produced a program. Each source (each file typically) is
 /// assigned an ID that can be used in [`Span`] throughout the AST.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)] // TODO remove Default?
 pub(crate) struct SourceTable(HashMap<SourceId, Source>);
 
 impl SourceTable {
+    /// TODO
+    pub fn new(source: Source) -> Self {
+        let mut sources = Self(HashMap::default());
+        sources.insert(source);
+        sources
+    }
+
     /// Get the ID of the first source in the table
     ///
     /// # Panics

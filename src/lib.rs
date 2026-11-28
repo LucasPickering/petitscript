@@ -175,7 +175,6 @@ mod name;
 #[cfg(feature = "serde")]
 pub mod serde;
 mod source;
-pub mod stack;
 mod stdlib;
 #[cfg(test)]
 mod test_util;
@@ -263,10 +262,8 @@ impl Engine {
 
     /// TODO
     pub fn run(&self, source: impl Into<Source>) -> Result<Exports, Error> {
-        let source = source.into();
-        let program = source.parse()?;
-        let world = self.instantiate(program);
-        let exports = world.run()?;
+        let program = Program::parse(source.into())?;
+        let exports = execute::vm::run(program)?;
         Ok(exports)
     }
 }

@@ -2,13 +2,13 @@
 
 mod function;
 mod parse;
-pub mod stack;
+mod stack; // TODO rename this
 
 pub use parse::SUPPORTED_EXTENSIONS;
 
 use crate::{
-    Source,
-    ast::{AstVisitor, Module, Walk},
+    Source, Value,
+    ast::{AstVisitor, BinaryOperator, Identifier, Module, Walk},
     compile::function::{CaptureFunctions, LabelFunctions},
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
@@ -45,12 +45,20 @@ use std::collections::HashMap;
 /// ```
 #[derive(Debug)]
 pub struct Program {
-    /// Compiled source code
-    modules: Modules,
+    /// Compiled instructions
+    chunk: Chunk,
+    /// Additional local modules, each keyed by its source
+    ///
+    /// These modules are all imported by `import ... from './local'`. All
+    /// imported modules are flattened into this list.
+    imported_modules: HashMap<SourceId, Module>,
+    /// Entrypoint module
+    root_module: Module,
     /// Source(s) that were parsed to make this program
-    sources: SourceTable,
-    /// A debug table of source spans for each node. This will help us produce
-    /// good error messages at runtime
+    pub(crate) sources: SourceTable, // TODO private
+    /// A debug table of source spans for each node
+    ///
+    /// This will help us produce good error messages at runtime
     spans: SpanTable,
 }
 
@@ -64,36 +72,57 @@ impl Program {
     ///
     /// Return an error if the program is syntactically invalid.
     pub fn parse(source: impl Into<Source>) -> Result<Self, ParseErrors> {
-        Ok(Compiler::new(source).parse()?.label().capture().end())
+        let program = parse::parse(source.into())?;
+        Self::compile_inner(program)
     }
 
     /// Compile a constructed abstract syntax tree into a program
     ///
     /// This is helpful for environments where an AST is built programatically
-    /// rather than by parsing source code. This is infallible
-    /// because parsing is the only fallible part of the compilation pipeline.
-    pub fn compile(module: Module) -> Self {
-        let modules = Modules {
-            root: module,
-            imported: HashMap::new(),
+    /// rather than by parsing source code.
+    ///
+    /// ## Errors
+    ///
+    /// Return an error if the program is semantically invalid, such as
+    /// exporting the same name twice. This covers any error case that is
+    /// possible to construct an AST for, but would not be valid syntax in
+    /// source code.
+    pub fn compile(module: Module) -> Result<Self, ParseErrors> {
+        let program = ParsedProgram {
+            root_module: module,
+            imported_modules: HashMap::new(),
+            sources: SourceTable::default(),
+            spans: SpanTable::default(),
         };
-        Compiler {
-            program: ParsedAst {
-                modules,
-                spans: SpanTable::default(),
-            },
-            sources: SourceTable::default(), // No source code to map here
-        }
-        .label()
-        .capture()
-        .end()
+        Self::compile_inner(program)
+    }
+
+    /// Compile a parsed program into an executable one
+    fn compile_inner(mut program: ParsedProgram) -> Result<Self, ParseErrors> {
+        // Annotate the AST
+        program.walk_all(&mut LabelFunctions);
+        program.walk_all(&mut CaptureFunctions::new());
+        // Compile to instructions
+        stack::compile(program)
+    }
+
+    /// TODO
+    pub(crate) fn instructions(&self) -> &[Instruction] {
+        &self.chunk.instructions
+    }
+
+    /// Get a local module by its source ID
+    ///
+    /// TODO remove this
+    pub(crate) fn module(&self, source: SourceId) -> Option<&Module> {
+        self.imported_modules.get(&source)
     }
 
     /// Get the root module of the program
     ///
     /// This is the root of the abstract syntax tree that composes the program.
     pub fn root(&self) -> &Module {
-        &self.modules.root
+        &self.root_module
     }
 
     /// Get the sources parsed to make this program
@@ -105,124 +134,115 @@ impl Program {
     pub(crate) fn spans(&self) -> &SpanTable {
         &self.spans
     }
-
-    /// Get a local module by its source ID
-    pub(crate) fn module(&self, source: SourceId) -> Option<&Module> {
-        self.modules.imported.get(&source)
-    }
 }
 
-/// All the modules that comprise a program
+/// Result of parsing a program
 ///
-/// All modules are loaded during parsing. After that point, each module is
-/// independent for the rest of the compilation pipeline.
+/// This is an intermediate AST that has been constructed/parsed and is ready
+/// for compilation. All modules are loaded during parsing. After that point,
+/// each module is independent for the rest of the compilation pipeline.
 #[derive(Debug)]
-struct Modules {
-    /// Entrypoint module
-    root: Module,
+struct ParsedProgram {
     /// Additional local modules, each keyed by its source
     ///
     /// These modules are all imported by `import ... from './local'`. All
     /// imported modules are flattened into this list.
-    imported: HashMap<SourceId, Module>,
+    imported_modules: HashMap<SourceId, Module>,
+    /// Entrypoint module
+    root_module: Module,
+    /// Source(s) that were parsed to make this program
+    sources: SourceTable,
+    /// A debug table of source spans for each node
+    ///
+    /// This will help us produce good error messages at runtime
+    spans: SpanTable,
 }
 
-impl Modules {
+impl ParsedProgram {
     /// Apply an AST visitor to each module in the collection
     fn walk_all(&mut self, visitor: &mut dyn AstVisitor) {
-        self.root.walk(visitor);
-        for module in self.imported.values_mut() {
+        self.root_module.walk(visitor);
+        for module in self.imported_modules.values_mut() {
             module.walk(visitor);
         }
     }
 }
 
-/// A wrapper for a partially compiled program. The generic param is the program
-/// type. This enforces that compiler pipeline steps are called in a particular
-/// order. Each step of the pipeline should emit a unique type using a typestate
-/// wrapper.
-struct Compiler<T> {
-    sources: SourceTable,
-    program: T,
+/// TODO
+#[derive(Debug)]
+struct Chunk {
+    instructions: Vec<Instruction>,
 }
 
-/// AST that has been parsed, but had no transformations applied
-struct ParsedAst {
-    modules: Modules,
-    spans: SpanTable,
-}
-
-/// AST after function labelling
-struct LabelledAst {
-    modules: Modules,
-    spans: SpanTable,
-}
-
-/// AST after function capture
-struct CapturedAst {
-    modules: Modules,
-    spans: SpanTable,
-}
-
-impl Compiler<()> {
-    fn new(source: impl Into<Source>) -> Self {
-        let mut sources = SourceTable::default();
-        sources.insert(source.into());
-        Self {
-            sources,
-            program: (),
-        }
-    }
-
-    /// Parse source code into an AST
-    fn parse(mut self) -> Result<Compiler<ParsedAst>, ParseErrors> {
-        let (modules, spans) = parse::parse(&mut self.sources)?;
-        Ok(Compiler {
-            sources: self.sources,
-            program: ParsedAst { modules, spans },
-        })
-    }
-}
-
-impl Compiler<ParsedAst> {
-    /// Label functions in bound expressions such as `const f = () => {}`,
+/// TODO
+#[derive(Debug)]
+pub enum Instruction {
+    /// Pop the top two values and apply an operation to them
     ///
-    /// This is just for for debuggability and convenience, and has no semantic
-    /// impact on the program.
-    fn label(self) -> Compiler<LabelledAst> {
-        let mut modules = self.program.modules;
-        modules.walk_all(&mut LabelFunctions);
-        Compiler {
-            sources: self.sources,
-            program: LabelledAst {
-                modules,
-                spans: self.program.spans,
-            },
-        }
-    }
-}
-
-impl Compiler<LabelledAst> {
-    /// Calculate captured variables in each function definition
-    fn capture(self) -> Compiler<CapturedAst> {
-        let mut modules = self.program.modules;
-        modules.walk_all(&mut CaptureFunctions::new());
-        Compiler {
-            sources: self.sources,
-            program: CapturedAst {
-                modules,
-                spans: self.program.spans,
-            },
-        }
-    }
-}
-
-impl Compiler<CapturedAst> {
-    fn end(self) -> Program {
-        Program {
-            modules: self.program.modules,
-            sources: self.sources,
-            spans: self.program.spans,
-        }
-    }
+    /// Top value is the **right-hand** side, second value is left-hand side.
+    /// Result is pushed back onto the stack.
+    BinaryOperation(BinaryOperator),
+    /// Move the active value to the default export
+    ///
+    /// Error if there is already a default export. Because `export default`
+    /// applies to an expression rather than a bound name, this consumes a
+    /// temporary from the stack.
+    ExportDefault,
+    /// Copy a local to a named export
+    ///
+    /// Error if the name is already exported.
+    ExportNamed {
+        /// Name to export: `None` for default, `Some` for named exports
+        name: Identifier,
+        /// Stack slot containing the value to export
+        slot: usize,
+    },
+    /// Jump a fixed number of instructions backward or forward
+    ///
+    /// Negative for backward, positive for forward. The program counter will
+    /// *not* be automatically incremented after a jump, unless the offset is 0.
+    Jump(i16),
+    /// Jump a if the active value is falsy
+    ///
+    /// This will **pop the active value**. See [`Instruction::Jump`].
+    JumpIfNot(i16),
+    /// Pop the active value
+    ///
+    /// The popped value is thrown away.
+    Pop,
+    /// Push a value onto the stack
+    Push(Value),
+    /// Pop `len` values off the stack, put them in an array, and push it back
+    PushArray {
+        /// Number of elements in the array literal
+        len: usize,
+        /// Indexes of elements that should be spread
+        ///
+        /// The corresponding values must be arrays, or there will be a runtime
+        /// error.
+        spreads: Box<[usize]>,
+    },
+    /// Pop `len` values off the stack, put them in an object, and push it back
+    ///
+    /// TODO explain values
+    PushObject {
+        /// Number of property elements in the input array
+        len_properties: usize,
+        /// Number of *values* pushed onto the stack for this object
+        ///
+        /// Key:value properties push two values (key+value), while spreads
+        /// push just one value. This will be in the range `[len_properties,
+        /// 2*len_properties]`.
+        len_values: usize,
+        /// Indexes of properties that should be spread
+        ///
+        /// The corresponding values must be objects, or there will be a
+        /// runtime error.
+        spreads: Box<[usize]>,
+    },
+    /// Copy the value of a local onto the stack
+    PushReference {
+        /// Stack slot containing the local value
+        slot: usize,
+    },
 }

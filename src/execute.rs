@@ -4,6 +4,7 @@ mod eval;
 mod exec;
 mod fiber;
 mod scope;
+pub mod vm;
 
 pub use scope::{GlobalEnvironment, Prototype};
 

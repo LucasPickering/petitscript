@@ -10,7 +10,7 @@ mod transform;
 use crate::{
     Source,
     ast::Module,
-    compile::Modules,
+    compile::ParsedProgram,
     error::{ParseError, ParseErrorKind, ParseErrors},
     source::{SourceId, SourceTable, Span, SpanTable},
 };
@@ -26,16 +26,13 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &["js", "ts"];
 /// Parse source code into an Abstract Syntax Tree
 ///
 /// Collect all imported sources along the way as well, inserting them into the
-/// source table. This assumes the given source table has exactly one source in
-/// it to begin with, which is the source of the root module. In addition to the
-/// parsed module, this returns a debug table of source spans for each AST node.
-pub fn parse(
-    sources: &mut SourceTable,
-) -> Result<(Modules, SpanTable), ParseErrors> {
+/// source table.
+pub fn parse(source: Source) -> Result<ParsedProgram, ParseErrors> {
+    let mut sources = SourceTable::new(source);
     let source_id = sources.root_id();
     let mut spans = SpanTable::default();
     let mut context = ParseContext {
-        sources,
+        sources: &mut sources,
         current_source_id: source_id,
         next_node_id: &mut 0,
         unparsed_modules: vec![],
@@ -55,20 +52,19 @@ pub fn parse(
 
     // If any errors occurred, the returned module is invalid
     if context.errors.is_empty() {
-        Ok((
-            Modules {
-                root: root_module,
-                imported: imported_modules,
-            },
+        Ok(ParsedProgram {
+            imported_modules,
+            root_module,
+            sources,
             spans,
-        ))
+        })
     } else {
         Err(ParseErrors {
             errors: context.errors,
             // Store the entire source table. We pack all parse errors together,
             // so we need access to all sources during error rendering. See
             // SourceTable's impl of miette::SourceCode
-            source_table: context.sources.clone(),
+            sources: context.sources.clone(),
         })
     }
 }
@@ -207,8 +203,8 @@ mod tests {
         // The parser treats bare strings as directives so they get dropped.
         // Put it in a block to treat it as an expression.
         let expected = Module::new([Block::new([expected.into_expr()])]);
-        let actual = parse_test(&format!("{{ {source}; }}")).unwrap_display();
-        NodeId::with_all_equal(|| assert_eq!(actual, expected));
+        let actual = parse(format!("{{ {source}; }}").into()).unwrap_display();
+        NodeId::with_all_equal(|| assert_eq!(actual.root_module, expected));
     }
 
     /// If multiple AST nodes cannot be transformed, we should get errors for
@@ -223,11 +219,8 @@ mod tests {
                 let x = 3;
             }
         ";
-        let mut source_table = SourceTable::default();
-        let source_id = source_table.insert(source.into());
-        let errors = parse(&mut source_table)
-            .map(|(module, _)| module)
-            .unwrap_err();
+        let errors = parse(source.into()).unwrap_err();
+        let source_id = errors.sources.root_id();
         // There should be 3 errors
         let (span_let, span_var, span_async) = assert_matches!(
             errors.errors.as_slice(),
@@ -251,12 +244,5 @@ mod tests {
         assert_eq!(span_let, Span::new(source_id, 13, 23));
         assert_eq!(span_var, Span::new(source_id, 36, 46));
         assert_eq!(span_async, Span::new(source_id, 59, 198));
-    }
-
-    fn parse_test(source: &str) -> Result<Module, ParseErrors> {
-        let mut source_table = SourceTable::default();
-        source_table.insert(source.into());
-        let modules = parse(&mut source_table).map(|(module, _)| module)?;
-        Ok(modules.root)
     }
 }

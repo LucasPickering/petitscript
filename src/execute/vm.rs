@@ -3,17 +3,22 @@
 use crate::{
     Exports, Program, Value,
     ast::{BinaryOperator, Identifier},
-    compile::stack::{Compiler, Instruction},
-    error::RuntimeErrorKind,
+    compile::Instruction,
+    error::{RuntimeError, RuntimeErrorKind, StackTrace},
     value::{Array, Object},
 };
 use std::vec::Drain;
 
 /// TODO
-pub fn run(program: Program) -> Result<Exports, RuntimeErrorKind> {
-    let instructions = Compiler::compile(program).expect("TODO");
-    let mut stack = StackMachine::default();
-    stack.execute(&instructions)?;
+pub fn run(program: Program) -> Result<Exports, RuntimeError> {
+    let mut stack = VirtualMachine::default();
+    stack
+        .execute(program.instructions())
+        .map_err(|error| RuntimeError {
+            error,
+            sources: program.sources,
+            trace: StackTrace::default(), // TODO
+        })?;
 
     /*
     TODO keep this? needs to be adapted for locals
@@ -37,7 +42,7 @@ pub fn run(program: Program) -> Result<Exports, RuntimeErrorKind> {
 /// [`Instruction`] enum. This works because compiled programs never need to be
 /// represented on disk. Programs are always parsed and compiled JIT.
 #[derive(Debug, Default)]
-struct StackMachine {
+struct VirtualMachine {
     /// Exported values
     ///
     /// This is built procedurally as we execute and is the final result of
@@ -55,7 +60,7 @@ struct StackMachine {
     stack: Vec<Value>,
 }
 
-impl StackMachine {
+impl VirtualMachine {
     /// Execute the machine to completion
     fn execute(
         &mut self,
@@ -288,18 +293,6 @@ export const z = x * y;";
         let program = Program::parse(source).unwrap();
         let exports = run(program).unwrap();
         assert_eq!(exports, Exports::named([("x", 3), ("y", 4), ("z", 12)]));
-    }
-
-    /// Test compilation error cases
-    #[test_case(
-        "const x = 3; const x = 3;", "`x` is already declared in this scope";
-        "binding duplicate"
-    )]
-    fn compile_errors(source: &str, expected_error: &str) {
-        let program = Program::parse(source).unwrap();
-        let errors = Compiler::compile(program).unwrap_err();
-        assert_eq!(errors.errors.len(), 1, "Expected exactly 1 error");
-        assert_eq!(errors.errors[0].to_string(), expected_error);
     }
 
     // TODO test scoping

@@ -257,12 +257,13 @@ pub struct FunctionDefinition {
     pub parameters: FunctionParameters,
     // `Node` not necessary because both variants of the body contain it
     pub body: FunctionBody,
-    /// A list of all the identifiers this function captures from its parent
-    /// scope. This only includes identifiers that are actually present in the
-    /// parent scope. References in the function parameters/body that don't
-    /// exist anywhere in scope can't be captured and therefore won't appear
-    /// here. They will either be provided by the global scope or trigger a
-    /// runtime error.
+    /// All the identifiers this function captures from its parent scope
+    ///
+    /// This only includes identifiers that are actually present in the parent
+    /// scope. References in the function parameters/body that don't exist
+    /// anywhere in scope can't be captured and therefore won't appear here.
+    /// They will either be provided by the global scope or trigger a runtime
+    /// error.
     pub captures: Box<[Identifier]>,
 }
 

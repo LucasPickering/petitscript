@@ -102,7 +102,7 @@ pub struct ParseErrors {
     /// This will include the invalid module(s), as well as all valid ones.
     ///
     /// TODO make this public?
-    pub(crate) source_table: SourceTable,
+    pub(crate) sources: SourceTable,
 }
 
 impl ParseErrors {
@@ -122,7 +122,7 @@ impl ParseErrors {
             .iter()
             .map(|error| {
                 let span = error.span;
-                let source = self.source_table.get(span.source_id);
+                let source = self.sources.get(span.source_id);
                 Level::ERROR.primary_title(error.to_string()).element(
                     Snippet::source(source.text())
                         .path(source.name())
@@ -513,12 +513,12 @@ impl Display for Unsupported {
 pub struct RuntimeError {
     /// What go wrong
     pub error: RuntimeErrorKind,
-    /// Trace of function calls leading to the error
-    pub trace: StackTrace,
     /// Map of all sources in the program
     ///
     /// TODO make this public?
-    pub(crate) source_table: SourceTable,
+    pub(crate) sources: SourceTable,
+    /// Trace of function calls leading to the error
+    pub trace: StackTrace,
 }
 
 // ===============
@@ -545,7 +545,7 @@ impl RuntimeError {
             .element(Level::NOTE.message("most recent call last"))
             .elements(self.trace.iter().map(|frame| {
                 if let Some(span) = frame.span {
-                    let source = self.source_table.get(span.source_id);
+                    let source = self.sources.get(span.source_id);
                     Element::from(
                         Snippet::source(source.text())
                             .path(source.name())

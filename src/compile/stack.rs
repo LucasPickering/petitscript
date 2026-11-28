@@ -3,19 +3,50 @@
 use crate::{
     Program, Value,
     ast::{
-        ArrayLiteral, BinaryOperator, Binding, BindingKind, Block, Declaration,
+        ArrayLiteral, Binding, BindingKind, Block, Declaration,
         ExportDeclaration, ExportDeclarationKind, Expression, ExpressionKind,
         Identifier, IdentifierNode, If, ImportDeclaration, Literal, Module,
         Node, NodeId, ObjectLiteral, ObjectPropertyKind, PropertyName,
         PropertyNameKind, Statement, StatementKind, Variable,
     },
+    compile::{Chunk, Instruction, ParsedProgram},
     error::{ParseError, ParseErrorKind, ParseErrors},
     source::SpanTable,
     value::Number,
 };
 
+/// Compile a parsed program into a stack machine program
+///
+/// TODO explain errors
+pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
+    let mut compiler = Compiler {
+        current_scope: 0,
+        errors: vec![],
+        instructions: vec![],
+        locals: vec![],
+        spans: &program.spans,
+    };
+    program.root_module.compile(&mut compiler);
+    if compiler.errors.is_empty() {
+        Ok(Program {
+            chunk: Chunk {
+                instructions: compiler.instructions,
+            },
+            imported_modules: program.imported_modules,
+            root_module: program.root_module,
+            sources: program.sources,
+            spans: program.spans,
+        })
+    } else {
+        Err(ParseErrors {
+            errors: compiler.errors,
+            sources: program.sources,
+        })
+    }
+}
+
 /// TODO
-pub struct Compiler {
+struct Compiler<'a> {
     /// Scope depth of the AST node currently being compiled
     ///
     /// `0` for the global scope and increasing by `1` for each block/function
@@ -40,32 +71,10 @@ pub struct Compiler {
     /// locals will be contiguous in this list.
     locals: Vec<Local>,
     /// TODO
-    spans: SpanTable,
+    spans: &'a SpanTable,
 }
 
-impl Compiler {
-    /// Compile a parsed program into a stack machine program
-    ///
-    /// TODO explain errors
-    pub fn compile(program: Program) -> Result<Vec<Instruction>, ParseErrors> {
-        let mut compiler = Self {
-            current_scope: 0,
-            errors: vec![],
-            instructions: vec![],
-            locals: vec![],
-            spans: program.spans,
-        };
-        program.modules.root.compile(&mut compiler);
-        if compiler.errors.is_empty() {
-            Ok(compiler.instructions)
-        } else {
-            Err(ParseErrors {
-                errors: compiler.errors,
-                source_table: program.sources,
-            })
-        }
-    }
-
+impl Compiler<'_> {
     /// Backpatch the offset of a jump instruction to jump to the end of the
     /// instruction list
     ///
@@ -169,79 +178,6 @@ impl Compiler {
         let span = self.spans.get(node.id()).expect("TODO how handle");
         self.errors.push(ParseError { error, span });
     }
-}
-
-/// TODO
-#[derive(Debug)]
-pub enum Instruction {
-    /// Pop the top two values and apply an operation to them
-    ///
-    /// Top value is the **right-hand** side, second value is left-hand side.
-    /// Result is pushed back onto the stack.
-    BinaryOperation(BinaryOperator),
-    /// Move the active value to the default export
-    ///
-    /// Error if there is already a default export. Because `export default`
-    /// applies to an expression rather than a bound name, this consumes a
-    /// temporary from the stack.
-    ExportDefault,
-    /// Copy a local to a named export
-    ///
-    /// Error if the name is already exported.
-    ExportNamed {
-        /// Name to export: `None` for default, `Some` for named exports
-        name: Identifier,
-        /// Stack slot containing the value to export
-        slot: usize,
-    },
-    /// Jump a fixed number of instructions backward or forward
-    ///
-    /// Negative for backward, positive for forward. The program counter will
-    /// *not* be automatically incremented after a jump, unless the offset is 0.
-    Jump(i16),
-    /// Jump a if the active value is falsy
-    ///
-    /// This will **pop the active value**. See [`Instruction::Jump`].
-    JumpIfNot(i16),
-    /// Pop the active value
-    ///
-    /// The popped value is thrown away.
-    Pop,
-    /// Push a value onto the stack
-    Push(Value),
-    /// Pop `len` values off the stack, put them in an array, and push it back
-    PushArray {
-        /// Number of elements in the array literal
-        len: usize,
-        /// Indexes of elements that should be spread
-        ///
-        /// The corresponding values must be arrays, or there will be a runtime
-        /// error.
-        spreads: Box<[usize]>,
-    },
-    /// Pop `len` values off the stack, put them in an object, and push it back
-    ///
-    /// TODO explain values
-    PushObject {
-        /// Number of property elements in the input array
-        len_properties: usize,
-        /// Number of *values* pushed onto the stack for this object
-        ///
-        /// Key:value properties push two values (key+value), while spreads
-        /// push just one value. This will be in the range `[len_properties,
-        /// 2*len_properties]`.
-        len_values: usize,
-        /// Indexes of properties that should be spread
-        ///
-        /// The corresponding values must be objects, or there will be a
-        /// runtime error.
-        spreads: Box<[usize]>,
-    },
-    /// Copy the value of a local onto the stack
-    PushReference {
-        /// Stack slot containing the local value
-        slot: usize,
-    },
 }
 
 /// TODO
@@ -578,5 +514,36 @@ impl Compile for ImportDeclaration {
         _compiler: &mut Compiler,
     ) -> Result<(), ParseErrorKind> {
         todo!()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::IntoStatement;
+    use test_case::test_case;
+
+    /// Test compilation error cases
+    ///
+    /// *Some* of these cases can be caught by the parser, but they're checked
+    /// in the compiler to cover constructed ASTs.
+    #[test_case(
+        [Declaration::new("x", 3), Declaration::new("x", 3)],
+        "`x` is already declared in this scope";
+        "binding duplicate"
+    )]
+    // TODO check for illegal conditions that are caught by the parser, but
+    // could sneak through via AST construction:
+    // - repeat named export
+    // - repeat default export
+    // - export outside root scope
+    // - return outside function
+    fn compile_errors(
+        statements: impl IntoIterator<Item = impl IntoStatement>,
+        expected_error: &str,
+    ) {
+        let errors = Program::compile(Module::new(statements)).unwrap_err();
+        assert_eq!(errors.errors.len(), 1, "Expected exactly 1 error");
+        assert_eq!(errors.errors[0].to_string(), expected_error);
     }
 }

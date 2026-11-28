@@ -162,7 +162,7 @@ impl<'world> Fiber<'world> {
         RuntimeError {
             error,
             trace,
-            source_table: program.sources().clone(),
+            sources: program.sources().clone(),
         }
     }
 

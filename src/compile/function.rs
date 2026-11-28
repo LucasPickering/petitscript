@@ -229,7 +229,7 @@ mod tests {
             Declaration, FunctionCall, FunctionParameter, ImportDeclaration,
             IntoExpression, IntoStatement, Module, NodeId, ObjectLiteral,
         },
-        compile::{CapturedAst, Compiler, LabelledAst},
+        compile::parse,
     };
     use pretty_assertions::assert_eq;
 
@@ -240,17 +240,17 @@ mod tests {
     /// labelled with that name.
     #[test]
     fn function_label() {
-        let LabelledAst { modules, .. } = Compiler::new(
+        let mut program = parse::parse(
             "
-        const f = () => {};
-        const o = {g: () => {}};
-        function param(h = () => {}) {}
-        ",
+            const f = () => {};
+            const o = {g: () => {}};
+            function param(h = () => {}) {}
+            "
+            .into(),
         )
-        .parse()
-        .unwrap()
-        .label()
-        .program;
+        .unwrap();
+        program.walk_all(&mut LabelFunctions);
+
         let expected_statement_1 =
             Declaration::new("f", FunctionDefinition::empty([]).with_name("f"));
         let expected_statement_2 = Declaration::new(
@@ -275,13 +275,13 @@ mod tests {
             expected_statement_2,
             expected_statement_3,
         ]);
-        NodeId::with_all_equal(|| assert_eq!(modules.root, expected));
+        NodeId::with_all_equal(|| assert_eq!(program.root_module, expected));
     }
 
     /// Test closure capturing
     #[test]
     fn function_capture() {
-        let CapturedAst { modules, .. } = Compiler::new(
+        let mut program = parse::parse(
             "
             import { add } from 'math';
 
@@ -296,13 +296,11 @@ mod tests {
                     log(add(x, y, z))
                 };
             };
-            ",
+            "
+            .into(),
         )
-        .parse()
-        .unwrap()
-        .label()
-        .capture()
-        .program;
+        .unwrap();
+        program.walk_all(&mut CaptureFunctions::new());
 
         let expected = Module::new([
             ImportDeclaration::native(None::<Identifier>, ["add"], "math")
@@ -315,8 +313,7 @@ mod tests {
                         Expression::reference("console").property("log"),
                         [Expression::reference("e")],
                     )],
-                )
-                .with_name("log"),
+                ),
             )
             .into_stmt(),
             Declaration::new("x", 2).into_stmt(),
@@ -347,11 +344,10 @@ mod tests {
                         .return_(),
                     ],
                 )
-                .with_name("f")
                 .with_captures(["log", "add", "x"]),
             )
             .into_stmt(),
         ]);
-        NodeId::with_all_equal(|| assert_eq!(modules.root, expected));
+        NodeId::with_all_equal(|| assert_eq!(program.root_module, expected));
     }
 }

@@ -353,10 +353,7 @@ impl DisplayIndent for &FunctionCall {
 
 impl DisplayIndent for &Argument {
     fn fmt(self, ind: &mut Indenter) -> fmt::Result {
-        match self {
-            Argument::Expression(expression) => expression.fmt(ind),
-            Argument::Spread(expression) => ("...", expression).fmt(ind),
-        }
+        (self.spread.then_some("..."), &self.expression).fmt(ind)
     }
 }
 

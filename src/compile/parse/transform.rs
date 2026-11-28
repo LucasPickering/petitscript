@@ -1787,16 +1787,19 @@ impl Transform for oxc::Argument<'_> {
         &self,
         context: &mut ParseContext,
     ) -> Result<Self::Output, Reg> {
-        match self {
-            Self::SpreadElement(spread_element) => spread_element
-                .argument
-                .transform(context)
-                .map(|expression| Argument::Spread(Box::new(expression))),
+        let (expression, spread) = match self {
+            Self::SpreadElement(spread_element) => {
+                (&spread_element.argument, true)
+            }
             // All other variants are inherited from Expression
-            _ => as_expression!(context, self)
-                .transform(context)
-                .map(|expression| Argument::Expression(Box::new(expression))),
-        }
+            _ => (as_expression!(context, self), false),
+        };
+        let expression = expression.transform(context)?;
+        Ok(Argument {
+            id: context.id(self),
+            expression: Box::new(expression),
+            spread,
+        })
     }
 }
 

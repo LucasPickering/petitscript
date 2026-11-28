@@ -527,11 +527,7 @@ impl Walk for FunctionCall {
 impl Walk for Argument {
     fn walk(&mut self, visitor: &mut dyn AstVisitor) {
         visitor.enter_argument(self);
-        match self {
-            Self::Expression(expression) | Self::Spread(expression) => {
-                expression.walk(visitor);
-            }
-        }
+        self.expression.walk(visitor);
         visitor.exit_argument(self);
     }
 }

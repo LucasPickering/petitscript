@@ -2,7 +2,7 @@
 
 use crate::{
     ast::{
-        Argument, ArrayLiteral, BinaryOperation, BinaryOperator, Expression,
+        ArrayLiteral, BinaryOperation, BinaryOperator, Expression,
         ExpressionKind, FunctionCall, FunctionDefinition, FunctionParameters,
         Literal, Node, ObjectLiteral, ObjectPropertyKind,
         OptionalPropertyAccess, PropertyAccess, PropertyName, PropertyNameKind,
@@ -169,22 +169,15 @@ impl Evaluate for FunctionCall {
                 // Collect arguments
                 let mut arguments = Vec::new();
                 for argument in &self.arguments {
-                    match argument {
-                        Argument::Expression(expression) => {
-                            arguments.push(expression.eval(fiber)?);
-                        }
-                        Argument::Spread(expression) => {
-                            let array = expression
-                                .eval(fiber)?
-                                .try_into_array()
-                                .map_err(|error| {
-                                    fiber.trace_error(
-                                        error.into(),
-                                        &**expression,
-                                    )
-                                })?;
-                            arguments.extend(array);
-                        }
+                    let value = argument.expression.eval(fiber)?;
+                    if argument.spread {
+                        let array =
+                            value.try_into_array().map_err(|error| {
+                                fiber.trace_error(error.into(), argument)
+                            })?;
+                        arguments.extend(array);
+                    } else {
+                        arguments.push(value);
                     }
                 }
 

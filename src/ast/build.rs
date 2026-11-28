@@ -235,12 +235,7 @@ impl FunctionCall {
         Self {
             id: next_id(),
             function: Box::new(function.into_expr()),
-            arguments: arguments
-                .into_iter()
-                .map(|argument| {
-                    Argument::Expression(Box::new(argument.into_expr()))
-                })
-                .collect(),
+            arguments: arguments.into_iter().map(Argument::new).collect(),
             optional: false,
         }
     }
@@ -252,6 +247,16 @@ impl FunctionCall {
     ) -> Self {
         let function = name.into().into_node();
         Self::new(function, arguments)
+    }
+}
+
+impl Argument {
+    pub fn new(expression: impl IntoExpression) -> Self {
+        Self {
+            id: next_id(),
+            expression: Box::new(expression.into_expr()),
+            spread: false,
+        }
     }
 }
 

@@ -717,14 +717,26 @@ impl Node for FunctionCall {
 
 /// One argument in a [`FunctionCall`]
 #[derive(Clone, Debug, PartialEq)]
-pub enum Argument {
-    /// Regular passed argument: `f(1)`
-    Expression(Box<Expression>),
-    /// Spread expression: `f(...[1, 2, 3])`
+pub struct Argument {
+    pub id: NodeId,
+    /// Expression evaluating to the call argument
+    pub expression: Box<Expression>,
+    /// If `true`, this element is a `...` spread expression
     ///
-    /// If the passed expression evaluates to an array, it will be passed
-    /// as multiple arguments. Otherwise, error!
-    Spread(Box<Expression>),
+    /// If this expression evaluates into an array, then all the elements of
+    /// that array will be passed as arguments. If it evaluates to any other
+    /// value type, this will raise an error.
+    ///
+    /// ```notrust
+    /// f(1, 2 ...[3, 4, 5]) // f(1, 2, 3, 4, 5)
+    /// ```
+    pub spread: bool,
+}
+
+impl Node for Argument {
+    fn id(&self) -> NodeId {
+        self.id
+    }
 }
 
 /// Access a property from an object: `o.x` or `o["x"]`

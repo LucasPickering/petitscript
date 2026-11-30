@@ -299,7 +299,7 @@ mod tests {
             expected_statement_2,
             expected_statement_3,
         ]);
-        NodeId::with_all_equal(|| assert_eq!(program.root_module, expected));
+        NodeId::with_all_equal(|| assert_eq!(program.root, expected));
     }
 
     /// Test closure capturing
@@ -372,6 +372,6 @@ mod tests {
             )
             .into_stmt(),
         ]);
-        NodeId::with_all_equal(|| assert_eq!(program.root_module, expected));
+        NodeId::with_all_equal(|| assert_eq!(program.root, expected));
     }
 }

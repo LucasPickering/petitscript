@@ -369,7 +369,7 @@ impl Node for If {
     }
 }
 
-/// `import exportDefault, { export1, export2 as ex2 } from "module-name"`
+/// `import def, { a, b as b2 } from "module-name"`
 ///
 /// No other import formats are supported.
 ///
@@ -377,9 +377,9 @@ impl Node for If {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImportDeclaration {
     pub id: NodeId,
-    /// `exportDefault`
+    /// `def`
     pub default: Option<IdentifierNode>,
-    /// `{ export1, export2 as ex2 }`
+    /// `{ a, b as b2 }`
     pub named: Box<[ImportNamed]>,
     /// `"module-name"`
     pub module: ImportModule,
@@ -1107,6 +1107,10 @@ impl PartialEq for NodeId {
 /// An AST node
 ///
 /// Every AST node has a unique ID
+///
+/// # Unmapped Nodes
+///
+/// TODO explain unmapped nodes - generated ASTs
 pub trait Node {
     /// Get this node's ID
     fn id(&self) -> NodeId;

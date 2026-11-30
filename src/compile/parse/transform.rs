@@ -95,7 +95,10 @@ impl ParseContext<'_> {
         error: ParseErrorKind,
     ) -> Reg {
         let span = self.map_span(node.span());
-        self.errors.push(ParseError { error, span });
+        self.errors.push(ParseError {
+            error,
+            span: Some(span),
+        });
         Reg
     }
 

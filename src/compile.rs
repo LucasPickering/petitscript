@@ -5,7 +5,7 @@ mod instruction;
 mod parse;
 
 pub use function::{CompiledFunction, FunctionId};
-pub use instruction::{Instruction, JumpCondition, Slot};
+pub use instruction::{Instruction, JumpCondition, Reference, Slot};
 pub use parse::SUPPORTED_EXTENSIONS;
 
 use crate::{
@@ -49,16 +49,17 @@ use std::collections::HashMap;
 /// ```
 #[derive(Debug)]
 pub struct Program {
-    /// Compiled functions keyed by their ID
-    functions: HashMap<FunctionId, CompiledFunction>,
-    /// Compiled instructions for the main script body
+    /// Additional local modules, each keyed by its source
     ///
-    /// This includes everything outside a function.
-    main_chunk: Chunk,
+    /// These modules are all imported by `import ... from './local'`. All
+    /// imported modules are flattened into this list.
+    imports: HashMap<SourceId, CompiledModule>,
+    /// Entrypoint module
+    root: CompiledModule,
     /// Program metadata provided by parsing
     ///
     /// This is everything other than what's generated during codegen.
-    parsed: ParsedProgram,
+    ast: ParsedProgram,
 }
 
 impl Program {
@@ -88,8 +89,8 @@ impl Program {
     /// source code.
     pub fn compile(module: Module) -> Result<Self, ParseErrors> {
         let program = ParsedProgram {
-            root_module: module,
-            imported_modules: HashMap::new(),
+            root: module,
+            imports: HashMap::new(),
             sources: SourceTable::default(),
             spans: SpanTable::default(),
         };
@@ -105,8 +106,59 @@ impl Program {
         instruction::compile(program)
     }
 
+    /// Get a compiled local module by its source ID
+    ///
+    /// TODO remove this
+    pub(crate) fn module(&self, source: SourceId) -> Option<&CompiledModule> {
+        self.imports.get(&source)
+    }
+
+    /// Get a local module by its source ID
+    ///
+    /// TODO remove this
+    pub(crate) fn module_source(&self, source: SourceId) -> Option<&Module> {
+        self.ast.imports.get(&source)
+    }
+
+    /// Get the root compiled module of the program
+    pub fn root(&self) -> &CompiledModule {
+        &self.root
+    }
+
+    /// Get the root source module of the program
+    ///
+    /// This is the root of the abstract syntax tree that composes the program.
+    ///
+    /// TODO rename or remove
+    pub fn root_source(&self) -> &Module {
+        &self.ast.root
+    }
+
+    /// Get the sources parsed to make this program
+    pub(crate) fn sources(&self) -> &SourceTable {
+        &self.ast.sources
+    }
+
+    /// Get the source span table
+    pub(crate) fn spans(&self) -> &SpanTable {
+        &self.ast.spans
+    }
+}
+
+/// Instructions from a single module
+#[derive(Debug)]
+pub struct CompiledModule {
+    /// Compiled functions keyed by their ID
+    functions: HashMap<FunctionId, CompiledFunction>,
+    /// Compiled instructions for the main script body
+    ///
+    /// This includes everything outside a function.
+    main_chunk: Chunk,
+}
+
+impl CompiledModule {
     /// TODO
-    pub(crate) fn chunk(&self) -> &Chunk {
+    pub(crate) fn main_chunk(&self) -> &Chunk {
         &self.main_chunk
     }
 
@@ -120,32 +172,7 @@ impl Program {
     pub(crate) fn function(&self, id: FunctionId) -> &CompiledFunction {
         self.functions.get(&id).expect("TODO unknown function")
     }
-
-    /// Get a local module by its source ID
-    ///
-    /// TODO remove this
-    pub(crate) fn module(&self, source: SourceId) -> Option<&Module> {
-        self.parsed.imported_modules.get(&source)
-    }
-
-    /// Get the root module of the program
-    ///
-    /// This is the root of the abstract syntax tree that composes the program.
-    pub fn root(&self) -> &Module {
-        &self.parsed.root_module
-    }
-
-    /// Get the sources parsed to make this program
-    pub(crate) fn sources(&self) -> &SourceTable {
-        &self.parsed.sources
-    }
-
-    /// Get the source span table
-    pub(crate) fn spans(&self) -> &SpanTable {
-        &self.parsed.spans
-    }
 }
-
 /// Outcome of parsing a program
 ///
 /// This is an intermediate AST that has been constructed/parsed and is ready
@@ -157,9 +184,9 @@ struct ParsedProgram {
     ///
     /// These modules are all imported by `import ... from './local'`. All
     /// imported modules are flattened into this list.
-    imported_modules: HashMap<SourceId, Module>,
+    imports: HashMap<SourceId, Module>,
     /// Entrypoint module
-    root_module: Module,
+    root: Module,
     /// Source(s) that were parsed to make this program
     sources: SourceTable,
     /// A debug table of source spans for each node
@@ -171,8 +198,8 @@ struct ParsedProgram {
 impl ParsedProgram {
     /// Apply an AST visitor to each module in the collection
     fn walk_all(&mut self, visitor: &mut dyn AstVisitor) {
-        self.root_module.walk(visitor);
-        for module in self.imported_modules.values_mut() {
+        self.root.walk(visitor);
+        for module in self.imports.values_mut() {
             module.walk(visitor);
         }
     }

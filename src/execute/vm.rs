@@ -3,21 +3,23 @@
 use crate::{
     Exports, Value, World,
     ast::{BinaryOperator, Identifier},
-    compile::{Chunk, CompiledFunction, Instruction, JumpCondition, Slot},
+    compile::{
+        Chunk, CompiledFunction, CompiledModule, Instruction, JumpCondition,
+        Reference, Slot,
+    },
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
+    source::SourceId,
     value::{Array, Function, Number, Object, function::FunctionInner},
 };
-use std::{collections::VecDeque, iter, vec::Drain};
+use std::{
+    collections::{HashMap, VecDeque},
+    iter,
+    vec::Drain,
+};
 
 /// TODO
 pub fn run(world: &World) -> Result<Exports, RuntimeError> {
-    let mut stack = VirtualMachine {
-        world,
-        call_stack: vec![],
-        exports: Exports::default(),
-        program_counter: 0,
-        value_stack: vec![],
-    };
+    let mut stack = VirtualMachine::new(world.program.root(), world);
     stack.execute().map_err(|error| RuntimeError {
         error,
         sources: world.program.sources().clone(),
@@ -47,8 +49,16 @@ pub fn run(world: &World) -> Result<Exports, RuntimeError> {
 /// represented on disk. Programs are always parsed and compiled JIT.
 #[derive(Debug)]
 struct VirtualMachine<'world> {
+    /// Module currently executing
+    ///
+    /// Each local module gets its own VM instance. When an imported module is
+    /// done executing, its VM is tossed with the imports rolled up into the
+    /// parent.
+    module: &'world CompiledModule,
     /// World that this machine is executing in
     world: &'world World,
+
+    // Mutable state
     /// TODO
     call_stack: Vec<CallFrame<'world>>,
     /// Exported values
@@ -56,6 +66,12 @@ struct VirtualMachine<'world> {
     /// This is built procedurally as we execute and is the final result of
     /// execution.
     exports: Exports,
+    /// Executed local modules
+    ///
+    /// When a local module is imported for the first time, its instructions
+    /// are executed to generate exports. Each module gets its own VM, and
+    /// nested imports are flattened up to the root VM.
+    imports: HashMap<SourceId, Exports>,
     /// Index of the next instruction to execute
     ///
     /// Execution ends when this reaches the end of the instruction list. This
@@ -72,6 +88,18 @@ struct VirtualMachine<'world> {
 }
 
 impl<'world> VirtualMachine<'world> {
+    fn new(module: &'world CompiledModule, world: &'world World) -> Self {
+        Self {
+            module,
+            world,
+            call_stack: vec![],
+            exports: Exports::default(),
+            imports: HashMap::new(),
+            program_counter: 0,
+            value_stack: vec![],
+        }
+    }
+
     /// Execute the machine to completion
     fn execute(&mut self) -> Result<(), RuntimeErrorKind> {
         // This loop runs until we hit the end of the current chunk. Instruction
@@ -106,6 +134,11 @@ impl<'world> VirtualMachine<'world> {
             } => {
                 self.export_named(name.clone(), *slot)?;
             }
+            Instruction::ImportLocal {
+                source,
+                default,
+                names,
+            } => self.import(*source, *default, names)?,
             Instruction::Jump { condition, offset } => {
                 self.jump(*condition, *offset);
             }
@@ -154,13 +187,15 @@ impl<'world> VirtualMachine<'world> {
                 drop(values);
                 self.push(object.into());
             }
-            Instruction::PushReferenceLocal { slot } => {
-                self.push(self.local(*slot).clone());
-            }
-            Instruction::PushReferenceGlobal { identifier } => {
-                // This identifier isn't bound to a local, so hopefully it's a
-                // global provided by the engine. If not, that's an error.
-                self.push(self.global(identifier)?);
+            Instruction::PushReference(reference) => {
+                let value = match reference {
+                    // This identifier isn't bound to a local, so hopefully it's
+                    // a global provided by the engine. If
+                    // not, that's an error.
+                    Reference::Global(identifier) => self.global(identifier)?,
+                    Reference::Local(slot) => self.local(*slot),
+                };
+                self.push(value.clone());
             }
             Instruction::Return => self.return_(),
         }
@@ -216,7 +251,7 @@ impl<'world> VirtualMachine<'world> {
         match function.inner() {
             FunctionInner::User { .. } => todo!(),
             FunctionInner::UserVm { id, .. } => {
-                let function = self.world.program.function(*id);
+                let function = self.module.function(*id);
                 self.call_user_fn(function, arguments);
             }
             // TODO make sure these are traced
@@ -276,7 +311,7 @@ impl<'world> VirtualMachine<'world> {
         self.call_stack
             .last()
             .map(|frame| &frame.function.chunk)
-            .unwrap_or(self.world.program.chunk())
+            .unwrap_or(self.module.main_chunk())
     }
 
     /// Get the start index of the current frame on the stack
@@ -311,15 +346,55 @@ impl<'world> VirtualMachine<'world> {
     fn global(
         &self,
         identifier: &Identifier,
-    ) -> Result<Value, RuntimeErrorKind> {
-        self.world
-            .engine
-            .globals
-            .get(identifier)
-            .cloned()
-            .ok_or_else(|| RuntimeErrorKind::UnboundReference {
+    ) -> Result<&Value, RuntimeErrorKind> {
+        self.world.engine.globals.get(identifier).ok_or_else(|| {
+            RuntimeErrorKind::UnboundReference {
                 identifier: identifier.clone(),
-            })
+            }
+        })
+    }
+
+    /// Execute a local module and store its exports
+    ///
+    /// If the local module has already been imported once, this does nothing.
+    /// See [`Instruction::ImportLocal`] to explain the params.
+    fn import(
+        &mut self,
+        source: SourceId,
+        default: bool,
+        names: &[Identifier],
+    ) -> Result<(), RuntimeErrorKind> {
+        if !self.imports.contains_key(&source) {
+            // Module is already imported; subsequent imports do nothing
+            let module = self.world.program.module(source).expect("TODO");
+            // Spawn a sub-VM
+            // TODO initialize sub-VM with our imports to de-duplicate
+            // E.g. a -> b, a -> c -> b: b should only import once
+            let mut vm = VirtualMachine::new(module, self.world);
+            vm.execute()?;
+            // Flatten sub-imports, then add the executed module
+            self.imports.extend(vm.imports);
+            self.imports.insert(source, vm.exports);
+        }
+
+        let exports = self.imports.get(&source).expect("TODO");
+        if default {
+            let value = exports.default.as_ref().ok_or_else(|| {
+                RuntimeErrorKind::UnknownImport { identifier: None }
+            })?;
+            self.value_stack.push(value.clone());
+        }
+        for identifier in names {
+            let value =
+                exports.named.get(identifier.as_str()).ok_or_else(|| {
+                    RuntimeErrorKind::UnknownImport {
+                        identifier: Some(identifier.clone()),
+                    }
+                })?;
+            self.value_stack.push(value.clone());
+        }
+
+        Ok(())
     }
 
     /// Jump a fixed number of instructions backward/forward

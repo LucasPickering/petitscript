@@ -53,8 +53,8 @@ pub fn parse(source: Source) -> Result<ParsedProgram, ParseErrors> {
     // If any errors occurred, the returned module is invalid
     if context.errors.is_empty() {
         Ok(ParsedProgram {
-            imported_modules,
-            root_module,
+            imports: imported_modules,
+            root: root_module,
             sources,
             spans,
         })
@@ -175,7 +175,10 @@ impl ParseContext<'_> {
             help: diagnostic.help.map(Cow::into_owned),
             note: diagnostic.note.map(Cow::into_owned),
         };
-        ParseError { error, span }
+        ParseError {
+            error,
+            span: Some(span),
+        }
     }
 }
 
@@ -204,7 +207,7 @@ mod tests {
         // Put it in a block to treat it as an expression.
         let expected = Module::new([Block::new([expected.into_expr()])]);
         let actual = parse(format!("{{ {source}; }}").into()).unwrap_display();
-        NodeId::with_all_equal(|| assert_eq!(actual.root_module, expected));
+        NodeId::with_all_equal(|| assert_eq!(actual.root, expected));
     }
 
     /// If multiple AST nodes cannot be transformed, we should get errors for
@@ -227,15 +230,15 @@ mod tests {
             [
                 ParseError {
                     error: ParseErrorKind::Unsupported(Unsupported::Mutation),
-                    span: span_let,
+                    span: Some(span_let),
                 },
                 ParseError {
                     error: ParseErrorKind::Unsupported(Unsupported::Mutation),
-                    span: span_var,
+                    span: Some(span_var),
                 },
                 ParseError {
                     error: ParseErrorKind::Unsupported(Unsupported::Async),
-                    span: span_async,
+                    span: Some(span_async),
                 },
             ]
             => (*span_let, *span_var, *span_async)

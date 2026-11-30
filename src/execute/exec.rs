@@ -115,7 +115,7 @@ impl Execute for ImportDeclaration {
                 .ok_or_else(|| {
                     fiber.trace_error(
                         RuntimeErrorKind::UnknownImport {
-                            identifier: Some(named.imported.to_string()),
+                            identifier: Some(named.imported.identifier.clone()),
                         },
                         named,
                     )
@@ -146,7 +146,7 @@ impl Execute for ImportModule {
             ImportModuleKind::Local { source, .. } => {
                 let module = fiber
                     .program()
-                    .module(*source)
+                    .module_source(*source)
                     .expect("TODO error - miscompiled program");
                 // Spawn another fiber
                 let mut fiber = fiber.world().create_fiber();

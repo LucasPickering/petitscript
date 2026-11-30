@@ -7,13 +7,15 @@ use crate::{
         Block, Declaration, ExportDeclaration, ExportDeclarationKind,
         Expression, ExpressionKind, FunctionBody, FunctionCall,
         FunctionDefinition, FunctionParameters, Identifier, IdentifierNode, If,
-        ImportDeclaration, Literal, Module, Node, NodeId, ObjectLiteral,
-        ObjectPropertyKind, PropertyAccess, PropertyNameKind, Statement,
-        StatementKind, Variable,
+        ImportDeclaration, ImportModuleKind, Literal, Module, Node, NodeId,
+        ObjectLiteral, ObjectPropertyKind, PropertyAccess, PropertyNameKind,
+        Statement, StatementKind, Variable,
     },
-    compile::{Chunk, CompiledFunction, FunctionId, ParsedProgram},
+    compile::{
+        Chunk, CompiledFunction, CompiledModule, FunctionId, ParsedProgram,
+    },
     error::{ParseError, ParseErrorKind, ParseErrors},
-    source::SpanTable,
+    source::SourceId,
     value::{Function, Number},
 };
 use std::collections::HashMap;
@@ -24,35 +26,44 @@ use std::collections::HashMap;
 /// compilation. Any invalid code that can be generated procedurally by
 /// directly build an AST can be caught here. For example, duplicate exports.
 pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
-    let mut compiler = Compiler {
-        compiled_functions: HashMap::new(),
-        current_scope: 0,
-        errors: vec![],
-        function_stack: vec![],
-        locals: vec![],
-        main_chunk: Chunk::default(),
-        next_function_id: 0,
-        spans: &program.spans,
-    };
-    program.root_module.compile(&mut compiler);
-    if compiler.errors.is_empty() {
-        Ok(Program {
-            functions: compiler.compiled_functions,
-            main_chunk: compiler.main_chunk,
-            parsed: program,
-        })
-    } else {
-        Err(ParseErrors {
-            errors: compiler.errors,
+    match compile_module(&program, &program.root) {
+        Ok((root, imports)) => Ok(Program {
+            imports,
+            root,
+            ast: program,
+        }),
+        Err(errors) => Err(ParseErrors {
+            errors,
             sources: program.sources,
-        })
+        }),
+    }
+}
+
+/// TODO
+fn compile_module(
+    program: &ParsedProgram,
+    module: &Module,
+) -> Result<(CompiledModule, HashMap<SourceId, CompiledModule>), Vec<ParseError>>
+{
+    let mut compiler = Compiler::new(program);
+    module.compile(&mut compiler);
+    if compiler.errors.is_empty() {
+        Ok((
+            CompiledModule {
+                functions: compiler.compiled_functions,
+                main_chunk: compiler.main_chunk,
+            },
+            compiler.imports,
+        ))
+    } else {
+        Err(compiler.errors)
     }
 }
 
 /// Executable instruction for the stack VM
 ///
 /// A compiled program is a flat list of instructions.
-#[derive(Debug)]
+#[derive(Clone, Debug)] // TODO remove clone
 pub enum Instruction {
     /// Pop the top two values and apply an operation to them
     ///
@@ -82,6 +93,33 @@ pub enum Instruction {
         identifier: Identifier,
         /// Stack slot containing the value to export
         slot: Slot,
+    },
+    /// Execute a local module and import from it
+    ///
+    /// This instruction triggers two things:
+    /// - Execute the imported module and stores its exports
+    /// - Push the imported values onto the stack
+    ///
+    /// The values are **early-bound**, meaning the compiler statically maps
+    /// each imported name to a stack slot. This instruction tells the VM what
+    /// order to push the corresponding values onto the stack.
+    ImportLocal {
+        /// ID to the module to import
+        ///
+        /// Modules and sources are 1:1.
+        source: SourceId,
+        /// Import the default export?
+        ///
+        /// If `true`, the default export value will be pushed onto the stack
+        /// *before* all named imports.
+        default: bool,
+        /// Names to import, in the order of import
+        ///
+        /// Each corresponding value should be copied from the module's exports
+        /// and pushed onto the stack. Push left-to-right, so the first name
+        /// goes lowest on the stack. The compiler will bind each local name in
+        /// that same order.
+        names: Box<[Identifier]>,
     },
     /// Jump a fixed number of instructions backward or forward
     Jump {
@@ -141,18 +179,8 @@ pub enum Instruction {
         /// runtime error.
         spreads: Box<[usize]>,
     },
-    /// Copy the value of a global into the active slot
-    ///
-    /// Globals are provided by the engine while compilation is engine-agnostic,
-    /// so globals are referenced by identifier instead of stack slot (i.e.
-    /// late-bound). Any reference to an unbound local is assumed to be
-    /// global. If it's not provided by the engine at runtime, that's an error.
-    PushReferenceGlobal { identifier: Identifier },
-    /// Copy the value of a local into the active slot
-    ///
-    /// Locals are early-bound, meaning the compiler maps the identifier to a
-    /// stack slot. The VM references locals only by slot
-    PushReferenceLocal { slot: Slot },
+    /// Copy the value pointed to by a reference into the active slot
+    PushReference(Reference),
     /// Return from the current function
     ///
     /// The return value must be in the active slot when this is called.
@@ -163,12 +191,28 @@ pub enum Instruction {
 ///
 /// Conditions are evaluated on the value in the active slot, but it will *not*
 /// be popped.
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug)] // TODO remove clone
 pub enum JumpCondition {
     /// Value is falsy
     Falsy,
     /// Value is `null` or `undefined`
     Nullish,
+}
+
+/// Reference to a bound value
+#[derive(Clone, Debug)] // TODO remove clone
+pub enum Reference {
+    /// Reference a global value by identifier
+    ///
+    /// Globals are defined by the engine which is not available during parse,
+    /// so they have to be late-bound.
+    Global(Identifier),
+    /// Reference a local value on the stack
+    ///
+    /// Locals are defined lexically, so they can be mapped to their
+    /// corresponding stack slots statically. The slot is relative to the
+    /// current stack frame.
+    Local(Slot),
 }
 
 /// Newtype for a slot index on the stack
@@ -182,7 +226,9 @@ pub struct Slot(pub usize);
 /// The compiler holds two types of state:
 /// - The built program being compiled (instructions and functions)
 /// - Transient state needed during compilation (e.g. locals)
-struct Compiler<'a> {
+///
+/// A new compiler is built for each module to make sure state stays isolated.
+struct Compiler<'program> {
     /// Functions that have been completely compiled
     compiled_functions: HashMap<FunctionId, CompiledFunction>,
     /// Scope depth of the AST node currently being compiled
@@ -201,6 +247,11 @@ struct Compiler<'a> {
     /// entering a function definition. When exiting that definition, it's
     /// popped and transferred to `self.compiled_functions`.
     function_stack: Vec<CompiledFunction>,
+    /// Compiled local modules
+    ///
+    /// This stores just the modules imported by the compiled module. These
+    /// bubble up to the root module's compiler.
+    imports: HashMap<SourceId, CompiledModule>,
     /// List of bindings accessible in the current scope
     ///
     /// TODO explain how this correponds to slots on the stack
@@ -216,11 +267,25 @@ struct Compiler<'a> {
     main_chunk: Chunk,
     /// ID of the next function to define
     next_function_id: u16,
-    /// TODO
-    spans: &'a SpanTable,
+    /// Program being compiled
+    program: &'program ParsedProgram,
 }
 
-impl Compiler<'_> {
+impl<'program> Compiler<'program> {
+    fn new(program: &'program ParsedProgram) -> Self {
+        Compiler {
+            compiled_functions: HashMap::new(),
+            current_scope: 0,
+            errors: vec![],
+            function_stack: vec![],
+            imports: HashMap::new(),
+            locals: vec![],
+            main_chunk: Chunk::default(),
+            next_function_id: 0,
+            program,
+        }
+    }
+
     /// Backpatch the offset of a jump instruction to jump to the end of the
     /// instruction list
     ///
@@ -267,7 +332,7 @@ impl Compiler<'_> {
         }) {
             Err(ParseErrorKind::DuplicateBinding {
                 identifier: identifier.identifier.clone(),
-                other: self.spans.get(other.node_id).expect("TODO"),
+                other: self.program.spans.get(other.node_id),
             })
         } else {
             self.locals.push(Local {
@@ -361,7 +426,7 @@ impl Compiler<'_> {
     /// Generate and register a compile error at a node
     fn register_error(&mut self, node: &impl Node, error: ParseErrorKind) {
         // Span could be unknown if the AST was generated dynamically
-        let span = self.spans.get(node.id()).expect("TODO handle missing span");
+        let span = self.program.spans.get(node.id());
         self.errors.push(ParseError { error, span });
     }
 }
@@ -390,6 +455,11 @@ struct JumpPatch {
 }
 
 /// Generate instructions for an AST node
+///
+/// Implementors of `Compile` must be AST [`Node`]s so compile errors and
+/// generated instructions can be traced back to their source spans. However,
+/// Not all `Node` implementors must implement `Compile`. Sometimes it's easiest
+/// for a single implementation to handle multiple levels of the AST together.
 trait Compile: Node + Sized {
     /// Compile this node into instructions
     ///
@@ -429,7 +499,9 @@ impl Compile for Statement {
     ) -> Result<(), ParseErrorKind> {
         match &self.kind {
             StatementKind::Block(block) => {
+                compiler.enter_scope();
                 block.compile(compiler);
+                compiler.exit_scope();
             }
             StatementKind::Declaration(declaration) => {
                 declaration.compile(compiler);
@@ -468,11 +540,11 @@ impl Compile for Block {
         &self,
         compiler: &mut Compiler,
     ) -> Result<(), ParseErrorKind> {
-        compiler.enter_scope();
+        // New scope is NOT declared here, because this could be a function
+        // body in which case it shares its scope with the parameters.
         for statement in &self.statements {
             statement.compile(compiler);
         }
-        compiler.exit_scope();
         Ok(())
     }
 }
@@ -580,13 +652,15 @@ impl Compile for Expression {
             ExpressionKind::Template(_) => todo!(),
             ExpressionKind::Identifier(identifier) => {
                 if let Some(slot) = compiler.local_slot(identifier) {
-                    compiler.push(Instruction::PushReferenceLocal { slot });
+                    compiler.push(Instruction::PushReference(
+                        Reference::Local(slot),
+                    ));
                 } else {
                     // Identifier isn't known, so hopefully it's a global. If
                     // not we'll get a runtime error.
-                    compiler.push(Instruction::PushReferenceGlobal {
-                        identifier: identifier.identifier.clone(),
-                    });
+                    compiler.push(Instruction::PushReference(
+                        Reference::Global(identifier.identifier.clone()),
+                    ));
                 }
             }
             ExpressionKind::Call(call) => call.compile(compiler),
@@ -679,8 +753,10 @@ impl Compile for FunctionDefinition {
 
         // Compile into the new function, then complete it
         compiler.function_stack.push(function);
+        compiler.enter_scope(); // Each function is its own scope
         self.parameters.compile(compiler);
         self.body.compile(compiler);
+        compiler.exit_scope();
         let function = compiler.function_stack.pop().expect("TODO");
         let id = function.id;
         compiler.compiled_functions.insert(id, function);
@@ -852,16 +928,58 @@ impl Compile for If {
 impl Compile for ImportDeclaration {
     fn compile_impl(
         &self,
-        _compiler: &mut Compiler,
+        compiler: &mut Compiler,
     ) -> Result<(), ParseErrorKind> {
-        todo!()
+        // Compile the module first
+        match &self.module.kind {
+            ImportModuleKind::Native(_) => {
+                // Native modules are defined in the engine, so the names have
+                // to be late-bound.
+                todo!()
+            }
+            ImportModuleKind::Local { source, .. } => {
+                // Compile the local module
+                let module =
+                    compiler.program.imports.get(source).expect("TODO");
+                match compile_module(compiler.program, module) {
+                    Ok((module, imports)) => {
+                        // Store the compile module AND its compiled imports
+                        compiler.imports.extend(imports);
+                        compiler.imports.insert(*source, module);
+                    }
+                    Err(errors) => compiler.errors.extend(errors),
+                }
+                // Tell the VM to load that module and import from it
+                compiler.push(Instruction::ImportLocal {
+                    source: *source,
+                    default: self.default.is_some(),
+                    names: self
+                        .named
+                        .iter()
+                        .map(|named| named.imported.identifier.clone())
+                        .collect(),
+                });
+            }
+        }
+
+        // Import instruction above pushed the imported values, now we can bind
+        // them
+        if let Some(default) = &self.default {
+            // Default always first
+            compiler.declare(default)?;
+        }
+        for name in &self.named {
+            compiler.declare(&name.local)?;
+        }
+
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::{IntoExpression, IntoStatement};
+    use crate::ast::{FunctionParameter, IntoExpression, IntoStatement};
     use test_case::test_case;
 
     /// Test compilation error cases
@@ -872,6 +990,15 @@ mod tests {
         [Declaration::new("x", 3), Declaration::new("x", 3)],
         "`x` is already declared in this scope";
         "binding duplicate"
+    )]
+    #[test_case(
+        // Params and function body share the same scope
+        [FunctionDefinition::block(
+            [FunctionParameter::identifier("x")],
+            [Declaration::new("x", 3)],
+        )],
+        "`x` is already declared in this scope";
+        "binding duplicate param"
     )]
     #[test_case(
         [3.into_expr().export_default(), 3.into_expr().export_default()],

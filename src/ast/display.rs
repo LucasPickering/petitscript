@@ -953,11 +953,15 @@ mod tests {
         let parsed = Source::raw(source_code).parse().unwrap_display();
         // This line is what we're testing!! The source codes won't be textually
         // equal, but they should be semantically equal
-        let stringified: Arc<str> = parsed.root().to_string().into();
+        let stringified: Arc<str> = parsed.root_source().to_string().into();
         let reparsed =
             Source::raw(stringified.clone()).parse().unwrap_display();
         // Node IDs should all match because the AST is parsed in the same order
-        assert_eq!(parsed.root(), reparsed.root(), "{stringified}");
+        assert_eq!(
+            parsed.root_source(),
+            reparsed.root_source(),
+            "{stringified}"
+        );
     }
 
     /// Test `Escape`

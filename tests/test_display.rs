@@ -19,7 +19,7 @@ fn display_round_trip() {
     let parsed = source.parse().unwrap_or_else(|error| panic!("{error:#}"));
     // This line is what we're testing!! The source codes won't be textually
     // equal, but they should be semantically equal
-    let stringified: Arc<str> = parsed.root().to_string().into();
+    let stringified: Arc<str> = parsed.root_source().to_string().into();
     let reparsed = Source::String {
         text: stringified.clone(),
         root: js_root.to_owned(),
@@ -27,5 +27,9 @@ fn display_round_trip() {
     .parse()
     .unwrap_or_else(|error| panic!("{error:#}"));
     // Node IDs should all match because the AST is parsed in the same order
-    assert_eq!(parsed.root(), reparsed.root(), "{stringified}");
+    assert_eq!(
+        parsed.root_source(),
+        reparsed.root_source(),
+        "{stringified}"
+    );
 }

@@ -38,7 +38,7 @@ fn run(args: Args) -> Result<(), petitscript::Error> {
     let program = source.parse()?;
 
     if args.parse {
-        println!("{:#?}", program.root());
+        println!("{:#?}", program.root_source());
         Ok(())
     } else {
         let engine = Engine::default();

@@ -121,7 +121,7 @@ impl ParseErrors {
         self.errors
             .iter()
             .map(|error| {
-                let span = error.span;
+                let span = error.span.expect("TODO handle unmapped nodes");
                 let source = self.sources.get(span.source_id);
                 Level::ERROR.primary_title(error.to_string()).element(
                     Snippet::source(source.text())
@@ -171,7 +171,9 @@ pub struct ParseError {
     /// What bad thing happen
     pub error: ParseErrorKind,
     /// Location of the offending code
-    pub span: Span,
+    ///
+    /// TODO explain unmapped spans
+    pub span: Option<Span>,
 }
 
 // ===============
@@ -209,8 +211,9 @@ pub enum ParseErrorKind {
         identifier: Identifier,
         /// Location of the first declaration
         ///
+        /// `None` if the node is [unmapped](crate::ast::Node#unmapped-nodes).
         /// TODO include this in the error message
-        other: Span,
+        other: Option<Span>,
     },
 
     /// Attempted to import a module with an unrecognized file extension
@@ -642,11 +645,11 @@ pub enum RuntimeErrorKind {
     /// Attempt to import a name that a module doesn't export
     #[error(
         "Module does not provide an export with the name `{}`",
-        identifier.as_deref().unwrap_or("default")
+        identifier.as_ref().map(Identifier::as_str).unwrap_or("default")
     )]
     UnknownImport {
         /// Imported identifier, or `None` for `default`
-        identifier: Option<String>,
+        identifier: Option<Identifier>,
     },
 
     /// Attempt to import from a module that doesn't exist

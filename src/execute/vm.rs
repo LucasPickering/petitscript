@@ -20,7 +20,7 @@ pub fn run(world: &World) -> Result<Exports, RuntimeError> {
     };
     stack.execute().map_err(|error| RuntimeError {
         error,
-        sources: world.program.sources.clone(),
+        sources: world.program.sources().clone(),
         trace: StackTrace::default(), // TODO
     })?;
 
@@ -45,8 +45,6 @@ pub fn run(world: &World) -> Result<Exports, RuntimeError> {
 /// Rather than representing instructions as encoded bytes, this uses the
 /// [`Instruction`] enum. This works because compiled programs never need to be
 /// represented on disk. Programs are always parsed and compiled JIT.
-///
-/// TODO this is public, give it a better doc comment
 #[derive(Debug)]
 struct VirtualMachine<'world> {
     /// World that this machine is executing in

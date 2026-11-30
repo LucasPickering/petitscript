@@ -1,12 +1,36 @@
 //! Compiler steps related to functions
 
-use crate::ast::{
-    AstVisitor, Binding, BindingKind, Block, Expression, ExpressionKind,
-    FunctionDefinition, FunctionParameter, Identifier, IdentifierPosition,
-    ObjectProperty, ObjectPropertyKind, PropertyName, PropertyNameKind,
-    Variable,
+use crate::{
+    ast::{
+        AstVisitor, Binding, BindingKind, Block, Expression, ExpressionKind,
+        FunctionDefinition, FunctionParameter, Identifier, IdentifierPosition,
+        ObjectProperty, ObjectPropertyKind, PropertyName, PropertyNameKind,
+        Variable,
+    },
+    compile::Chunk,
 };
 use indexmap::IndexSet;
+
+/// TODO
+#[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+pub struct FunctionId(pub(super) u16);
+
+/// A function compiled to its instructions
+///
+/// A [`FunctionDefinition`] is the parsed AST of a function. This is the
+/// compiled version with executable instructions.
+#[derive(Debug)]
+pub struct CompiledFunction {
+    pub id: FunctionId,
+    /// Number of parameters accepted
+    ///
+    /// This does **not** include the rest parameter if present.
+    pub arity: usize,
+    /// Is the final parameters a `...` arg?
+    pub rest: bool,
+    /// Body code
+    pub chunk: Chunk,
+}
 
 /// A convenience compiler step to apply a name to functions
 ///

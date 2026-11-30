@@ -1,19 +1,17 @@
-//! Compile AST to stack machine instructions
+//! VM instruction definition and codegen
 
 use crate::{
     Program, Value,
     ast::{
-        ArrayLiteral, BinaryOperation, Binding, BindingKind, Block,
-        Declaration, ExportDeclaration, ExportDeclarationKind, Expression,
-        ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
-        FunctionParameters, Identifier, IdentifierNode, If, ImportDeclaration,
-        Literal, Module, Node, NodeId, ObjectLiteral, ObjectPropertyKind,
-        PropertyAccess, PropertyNameKind, Statement, StatementKind, Variable,
+        ArrayLiteral, BinaryOperation, BinaryOperator, Binding, BindingKind,
+        Block, Declaration, ExportDeclaration, ExportDeclarationKind,
+        Expression, ExpressionKind, FunctionBody, FunctionCall,
+        FunctionDefinition, FunctionParameters, Identifier, IdentifierNode, If,
+        ImportDeclaration, Literal, Module, Node, NodeId, ObjectLiteral,
+        ObjectPropertyKind, PropertyAccess, PropertyNameKind, Statement,
+        StatementKind, Variable,
     },
-    compile::{
-        Chunk, CompiledFunction, FunctionId, Instruction, JumpCondition,
-        ParsedProgram, Slot,
-    },
+    compile::{Chunk, CompiledFunction, FunctionId, ParsedProgram},
     error::{ParseError, ParseErrorKind, ParseErrors},
     source::SpanTable,
     value::{Function, Number},
@@ -22,7 +20,9 @@ use std::collections::HashMap;
 
 /// Compile a parsed program into a stack machine program
 ///
-/// TODO explain errors
+/// Most static errors are caught by parsing, but some are caught during
+/// compilation. Any invalid code that can be generated procedurally by
+/// directly build an AST can be caught here. For example, duplicate exports.
 pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
     let mut compiler = Compiler {
         compiled_functions: HashMap::new(),
@@ -36,14 +36,10 @@ pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
     };
     program.root_module.compile(&mut compiler);
     if compiler.errors.is_empty() {
-        // There should be exactly one chunk in the stack
         Ok(Program {
             functions: compiler.compiled_functions,
             main_chunk: compiler.main_chunk,
-            imported_modules: program.imported_modules,
-            root_module: program.root_module,
-            sources: program.sources,
-            spans: program.spans,
+            parsed: program,
         })
     } else {
         Err(ParseErrors {
@@ -53,7 +49,139 @@ pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
     }
 }
 
-/// TODO
+/// Executable instruction for the stack VM
+///
+/// A compiled program is a flat list of instructions.
+#[derive(Debug)]
+pub enum Instruction {
+    /// Pop the top two values and apply an operation to them
+    ///
+    /// Top value is the **right-hand** side, second value is left-hand side.
+    /// Result is pushed back onto the stack.
+    BinaryOperation(BinaryOperator),
+    /// Push a new call frame and invoke a function
+    ///
+    /// When this instruction is reached, the top two stack slots should contain
+    /// the function in the second slot and the argument array in the active
+    /// slot.
+    ///
+    /// Upon completion of the call, the active value will be the return value
+    /// of the function.
+    Call,
+    /// Move the active value to the default export
+    ///
+    /// Error if there is already a default export. Because `export default`
+    /// applies to an expression rather than a bound name, this consumes a
+    /// temporary from the stack.
+    ExportDefault,
+    /// Copy a local to a named export
+    ///
+    /// Error if the name is already exported.
+    ExportNamed {
+        /// Name to export: `None` for default, `Some` for named exports
+        identifier: Identifier,
+        /// Stack slot containing the value to export
+        slot: Slot,
+    },
+    /// Jump a fixed number of instructions backward or forward
+    Jump {
+        /// Jump if the condition is `None` or truthy
+        ///
+        /// The condition is evaluated on the active value. The value is *not*
+        /// popped off the stack.
+        condition: Option<JumpCondition>,
+        /// Number of instructions to jump
+        ///
+        /// Negative for backward, positive for forward. The program counter
+        /// will *not* be automatically incremented after a jump,
+        /// unless the offset is 0.
+        offset: i16,
+    },
+    /// Pop the active value
+    ///
+    /// The popped value is thrown away.
+    Pop,
+    /// Get a property from a value
+    ///
+    /// Active slot holds the property value, the slot under that holds the
+    /// target value (e.g. the object).
+    Property {
+        /// If `true` and the target is nullish, return the target
+        ///
+        /// If `false` and the target is nullish, return an error.
+        optional: bool,
+    },
+    /// Push a value onto the stack
+    Push(Value),
+    /// Pop `len` values off the stack, put them in an array, and push it back
+    PushArray {
+        /// Number of elements in the array literal
+        len: usize,
+        /// Indexes of elements that should be spread
+        ///
+        /// The corresponding values must be arrays, or there will be a runtime
+        /// error.
+        spreads: Box<[usize]>,
+    },
+    /// Pop `len` values off the stack, put them in an object, and push it back
+    ///
+    /// TODO explain values
+    PushObject {
+        /// Number of property elements in the input array
+        len_properties: usize,
+        /// Number of *values* pushed onto the stack for this object
+        ///
+        /// Key:value properties push two values (key+value), while spreads
+        /// push just one value. This will be in the range `[len_properties,
+        /// 2*len_properties]`.
+        len_values: usize,
+        /// Indexes of properties that should be spread
+        ///
+        /// The corresponding values must be objects, or there will be a
+        /// runtime error.
+        spreads: Box<[usize]>,
+    },
+    /// Copy the value of a global into the active slot
+    ///
+    /// Globals are provided by the engine while compilation is engine-agnostic,
+    /// so globals are referenced by identifier instead of stack slot (i.e.
+    /// late-bound). Any reference to an unbound local is assumed to be
+    /// global. If it's not provided by the engine at runtime, that's an error.
+    PushReferenceGlobal { identifier: Identifier },
+    /// Copy the value of a local into the active slot
+    ///
+    /// Locals are early-bound, meaning the compiler maps the identifier to a
+    /// stack slot. The VM references locals only by slot
+    PushReferenceLocal { slot: Slot },
+    /// Return from the current function
+    ///
+    /// The return value must be in the active slot when this is called.
+    Return,
+}
+
+/// Boolean condition to trigger a jump
+///
+/// Conditions are evaluated on the value in the active slot, but it will *not*
+/// be popped.
+#[derive(Copy, Clone, Debug)]
+pub enum JumpCondition {
+    /// Value is falsy
+    Falsy,
+    /// Value is `null` or `undefined`
+    Nullish,
+}
+
+/// Newtype for a slot index on the stack
+///
+/// Slot indexes are always relative to the start of the current call frame.
+#[derive(Copy, Clone, Debug)]
+pub struct Slot(pub usize);
+
+/// State for code generation
+///
+/// The compiler holds two types of state:
+/// - The built program being compiled (instructions and functions)
+/// - Transient state needed during compilation (e.g. locals)
 struct Compiler<'a> {
     /// Functions that have been completely compiled
     compiled_functions: HashMap<FunctionId, CompiledFunction>,
@@ -232,7 +360,8 @@ impl Compiler<'_> {
 
     /// Generate and register a compile error at a node
     fn register_error(&mut self, node: &impl Node, error: ParseErrorKind) {
-        let span = self.spans.get(node.id()).expect("TODO how handle");
+        // Span could be unknown if the AST was generated dynamically
+        let span = self.spans.get(node.id()).expect("TODO handle missing span");
         self.errors.push(ParseError { error, span });
     }
 }
@@ -260,7 +389,7 @@ struct JumpPatch {
     index: usize,
 }
 
-/// TODO
+/// Generate instructions for an AST node
 trait Compile: Node + Sized {
     /// Compile this node into instructions
     ///
@@ -274,7 +403,7 @@ trait Compile: Node + Sized {
         }
     }
 
-    /// Compile this node into instructions, return any errors
+    /// Compile this node into instructions, returning any errors
     fn compile_impl(
         &self,
         compiler: &mut Compiler,

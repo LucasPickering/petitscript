@@ -8,11 +8,10 @@ use crate::ast::{
     FunctionParameter, FunctionParameterRest, FunctionParameters, Identifier,
     IdentifierNode, If, ImportDeclaration, ImportModule, ImportModuleKind,
     ImportNamed, Literal, Module, NativeModuleName, ObjectLiteral,
-    ObjectPatternElement, ObjectProperty, ObjectPropertyKind,
-    OptionalPropertyAccess, PropertyAccess, PropertyName, PropertyNameKind,
-    Statement, StatementKind, TemplateChunk, TemplateChunkKind,
-    TemplateLiteral, TernaryConditional, UnaryOperation, UnaryOperator,
-    Variable,
+    ObjectPatternElement, ObjectProperty, ObjectPropertyKind, PropertyAccess,
+    PropertyName, PropertyNameKind, Statement, StatementKind, TemplateChunk,
+    TemplateChunkKind, TemplateLiteral, TernaryConditional, UnaryOperation,
+    UnaryOperator, Variable,
 };
 use std::{borrow::Cow, fmt};
 
@@ -246,7 +245,6 @@ impl DisplayIndent for &Expression {
             ExpressionKind::Identifier(identifier) => identifier.fmt(ind),
             ExpressionKind::Call(call) => call.fmt(ind),
             ExpressionKind::Property(property) => property.fmt(ind),
-            ExpressionKind::OptionalProperty(property) => property.fmt(ind),
             ExpressionKind::Function(function) => function.fmt(ind),
             ExpressionKind::Unary(operation) => operation.fmt(ind),
             ExpressionKind::Binary(operation) => operation.fmt(ind),
@@ -361,18 +359,14 @@ impl DisplayIndent for &PropertyAccess {
     fn fmt(self, ind: &mut Indenter) -> fmt::Result {
         match &self.property.kind {
             PropertyNameKind::Identifier(literal) => {
-                (&self.object, ".", literal).fmt(ind)
+                let infix = if self.optional { "?." } else { "." };
+                (&self.target, infix, literal).fmt(ind)
             }
             PropertyNameKind::Expression(expression) => {
-                (&self.object, "[", expression, "]").fmt(ind)
+                let infix = if self.optional { "?.[" } else { "[" };
+                (&self.target, infix, expression, "]").fmt(ind)
             }
         }
-    }
-}
-
-impl DisplayIndent for &OptionalPropertyAccess {
-    fn fmt(self, ind: &mut Indenter) -> fmt::Result {
-        (&self.object, "?.", &self.property).fmt(ind)
     }
 }
 
@@ -856,10 +850,9 @@ impl_display! {
     Module Statement Block Declaration Variable FunctionDefinition FunctionBody
     FunctionParameter If ImportDeclaration ImportModule ExportDeclaration
     Expression Literal TemplateLiteral TemplateChunk ArrayLiteral ObjectLiteral
-    ObjectProperty FunctionCall Argument PropertyAccess OptionalPropertyAccess
-    UnaryOperation UnaryOperator BinaryOperation BinaryOperator
-    TernaryConditional PropertyName Binding ObjectPatternElement
-    ArrayPatternElement
+    ObjectProperty FunctionCall Argument PropertyAccess  UnaryOperation
+    UnaryOperator BinaryOperation BinaryOperator TernaryConditional PropertyName
+    Binding ObjectPatternElement ArrayPatternElement
 }
 
 #[cfg(test)]
@@ -955,6 +948,7 @@ mod tests {
     #[test_case("`\\`${code}\\``"; "template escape")]
     #[test_case("function f() {}"; "function keyword")]
     #[test_case("function f(...z) {}"; "function varargs")]
+    #[test_case("x?.y"; "property access optional")]
     fn display_round_trip(source_code: &str) {
         let parsed = Source::raw(source_code).parse().unwrap_display();
         // This line is what we're testing!! The source codes won't be textually

@@ -4,9 +4,9 @@ use crate::{
     ast::{
         ArrayLiteral, BinaryOperation, BinaryOperator, Expression,
         ExpressionKind, FunctionCall, FunctionDefinition, FunctionParameters,
-        Literal, Node, ObjectLiteral, ObjectPropertyKind,
-        OptionalPropertyAccess, PropertyAccess, PropertyName, PropertyNameKind,
-        TemplateChunkKind, TemplateLiteral, UnaryOperation, UnaryOperator,
+        Literal, Node, ObjectLiteral, ObjectPropertyKind, PropertyAccess,
+        PropertyName, PropertyNameKind, TemplateChunkKind, TemplateLiteral,
+        UnaryOperation, UnaryOperator,
     },
     error::{RuntimeError, RuntimeErrorKind, ValueError},
     execute::{Fiber, exec::Execute, fiber::Location},
@@ -52,7 +52,6 @@ impl Evaluate for Expression {
             ExpressionKind::Function(function) => function.eval(fiber),
             ExpressionKind::Call(call) => call.eval(fiber),
             ExpressionKind::Property(access) => access.eval(fiber),
-            ExpressionKind::OptionalProperty(access) => access.eval(fiber),
             ExpressionKind::Unary(unary) => unary.eval(fiber),
             ExpressionKind::Binary(binary) => binary.eval(fiber),
             ExpressionKind::Ternary(conditional) => {
@@ -199,54 +198,50 @@ impl Evaluate for FunctionCall {
 /// Property access: `.` or `[...]`
 impl Evaluate for PropertyAccess {
     fn eval(&self, fiber: &mut Fiber<'_>) -> Result<Value, RuntimeError> {
-        let target = self.object.eval(fiber)?;
+        let target = self.target.eval(fiber)?;
         let property = self.property.eval(fiber)?;
-        get_property(fiber, target, property)
-            .map_err(|error| fiber.trace_error(error, self))
-    }
-}
 
-/// Optional object/array property access: `?.` or `?.[...]`
-impl Evaluate for OptionalPropertyAccess {
-    fn eval(&self, fiber: &mut Fiber<'_>) -> Result<Value, RuntimeError> {
-        match self.object.eval(fiber)? {
-            // Do NOT evaluate the property expression if the target is
-            // null/undefined
-            Value::Undefined | Value::Null => Ok(Value::Undefined),
-            target => {
-                let property = self.property.eval(fiber)?;
-                get_property(fiber, target, property).map_err(|error| {
-                    // Error should be impossible here, because we handled the
-                    // failure cases above
-                    let error = RuntimeErrorKind::internal(error);
-                    fiber.trace_error(error, self)
-                })
+        // First, check for a property directly on the value
+        let value = match (&target, &property) {
+            (Value::Undefined | Value::Null, _) if self.optional => {
+                Some(target.clone())
             }
-        }
-    }
-}
+            (Value::Undefined | Value::Null, _) => {
+                return Err(fiber.trace_error(
+                    RuntimeErrorKind::Property {
+                        value: Box::new(target),
+                        property: Box::new(property),
+                    },
+                    self,
+                ));
+            }
+            // TODO do we need to check whole number floats too?
+            (Value::Array(array), Value::Number(Number::Int(i))) => {
+                // If the index is positive and in the array, get the value
+                if let Ok(i) = usize::try_from(*i) {
+                    array.get(i).cloned()
+                } else {
+                    None
+                }
+            }
+            (Value::Object(object), Value::String(key)) => {
+                object.get(key).cloned()
+            }
+            _ => None,
+        };
 
-/// Get a property from a target
-///
-/// This will first check the value itself (for arrays/objects), then check
-/// its prototype. Error if `target` is `null`/`undefined`.
-fn get_property(
-    fiber: &mut Fiber<'_>,
-    target: Value,
-    property: Value,
-) -> Result<Value, RuntimeErrorKind> {
-    Ok(target
-        // Check for the property directly on the value
-        .get(&property)?
-        // Check the prototype
-        .or_else(|| {
-            // If the key isn't a string, we know it won't be in the prototype
-            // so we can bail out
-            let name = property.as_str()?;
-            let function = fiber.scope().get_prototype(target.type_(), name)?;
-            Some(Function::bound(name, function.clone(), target.clone()).into())
-        })
-        .unwrap_or_default())
+        // Then check the prototype
+        Ok(value
+            .or_else(|| {
+                // If the key isn't a string, we know it won't be in the
+                // prototype so we can bail out
+                let name = property.as_str()?;
+                let function =
+                    fiber.scope().get_prototype(target.type_(), name)?;
+                Some(Function::bound(name, function.clone(), target).into())
+            })
+            .unwrap_or_default())
+    }
 }
 
 impl Evaluate for UnaryOperation {

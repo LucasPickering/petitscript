@@ -6,9 +6,9 @@ use crate::ast::{
     FunctionParameter, FunctionParameterRest, FunctionParameters, Identifier,
     If, ImportDeclaration, ImportModule, ImportNamed, Literal, Module,
     ObjectLiteral, ObjectPatternElement, ObjectProperty, ObjectPropertyKind,
-    OptionalPropertyAccess, PropertyAccess, PropertyName, PropertyNameKind,
-    Statement, StatementKind, TemplateChunk, TemplateChunkKind,
-    TemplateLiteral, TernaryConditional, UnaryOperation, Variable,
+    PropertyAccess, PropertyName, PropertyNameKind, Statement, StatementKind,
+    TemplateChunk, TemplateChunkKind, TemplateLiteral, TernaryConditional,
+    UnaryOperation, Variable,
 };
 use std::ops::DerefMut;
 
@@ -155,11 +155,6 @@ pub trait AstVisitor {
     /// Called after walking down an [`ObjectProperty`]
     fn exit_object_property(&mut self, _: &mut ObjectProperty) {}
 
-    /// Called before walking down an [`OptionalPropertyAccess`]
-    fn enter_optional_property(&mut self, _: &mut OptionalPropertyAccess) {}
-    /// Called after walking down an [`OptionalPropertyAccess`]
-    fn exit_optional_property(&mut self, _: &mut OptionalPropertyAccess) {}
-
     /// Called before walking down a [`PropertyAccess`]
     fn enter_property_access(&mut self, _: &mut PropertyAccess) {}
     /// Called after walking down a [`PropertyAccess`]
@@ -284,9 +279,6 @@ impl Walk for Expression {
                 .visit_identifier(identifier, IdentifierPosition::Reference),
             ExpressionKind::Call(call) => call.walk(visitor),
             ExpressionKind::Property(property) => property.walk(visitor),
-            ExpressionKind::OptionalProperty(property) => {
-                property.walk(visitor);
-            }
             ExpressionKind::Function(function) => function.walk(visitor),
             ExpressionKind::Unary(unary) => unary.walk(visitor),
             ExpressionKind::Binary(binary) => binary.walk(visitor),
@@ -422,17 +414,8 @@ impl Walk for PropertyAccess {
     fn walk(&mut self, visitor: &mut dyn AstVisitor) {
         visitor.enter_property_access(self);
         self.property.walk(visitor);
-        self.object.walk(visitor);
+        self.target.walk(visitor);
         visitor.exit_property_access(self);
-    }
-}
-
-impl Walk for OptionalPropertyAccess {
-    fn walk(&mut self, visitor: &mut dyn AstVisitor) {
-        visitor.enter_optional_property(self);
-        self.property.walk(visitor);
-        self.object.walk(visitor);
-        visitor.exit_optional_property(self);
     }
 }
 

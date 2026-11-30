@@ -18,9 +18,9 @@ use crate::ast::{
     FunctionParameter, FunctionParameters, Identifier, IdentifierNode,
     ImportDeclaration, ImportModule, ImportModuleKind, ImportNamed, Literal,
     Module, Node, NodeId, ObjectLiteral, ObjectPatternElement, ObjectProperty,
-    ObjectPropertyKind, OptionalPropertyAccess, PropertyAccess, PropertyName,
-    PropertyNameKind, Statement, StatementKind, TemplateChunk,
-    TemplateChunkKind, TemplateLiteral, Variable,
+    ObjectPropertyKind, PropertyAccess, PropertyName, PropertyNameKind,
+    Statement, StatementKind, TemplateChunk, TemplateChunkKind,
+    TemplateLiteral, Variable,
 };
 use std::cell::Cell;
 
@@ -286,8 +286,9 @@ impl Expression {
     pub fn property(self, name: &str) -> Self {
         PropertyAccess {
             id: next_id(),
-            object: self.into(),
+            target: self.into(),
             property: PropertyName::identifier(name),
+            optional: false,
         }
         .into_expr()
     }
@@ -416,12 +417,6 @@ impl From<IdentifierNode> for ExpressionKind {
 impl From<PropertyAccess> for ExpressionKind {
     fn from(property: PropertyAccess) -> Self {
         ExpressionKind::Property(property)
-    }
-}
-
-impl From<OptionalPropertyAccess> for ExpressionKind {
-    fn from(property: OptionalPropertyAccess) -> Self {
-        ExpressionKind::OptionalProperty(property)
     }
 }
 

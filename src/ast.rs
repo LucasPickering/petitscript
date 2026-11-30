@@ -510,10 +510,8 @@ pub enum ExpressionKind {
     Identifier(IdentifierNode),
     /// Function call
     Call(FunctionCall),
-    /// The static or dynamic property accessors: `.` or `[]`
+    /// The static or dynamic property accessors: `.`, `[]`, `?.`, `?.[]`
     Property(PropertyAccess),
-    /// Optional chaining operator: `?.`
-    OptionalProperty(OptionalPropertyAccess),
     /// Function definition
     ///
     /// This is accessible via both function syntaxes:
@@ -739,49 +737,28 @@ impl Node for Argument {
     }
 }
 
-/// Access a property from an object: `o.x` or `o["x"]`
+/// Access a property from an object: `o.x`, `o["x"]`, `o?.x`, `o?.["x"]`
 ///
-/// If `object` is an object and the property is in that object, this will
-/// evaluate to the value of the corresponding property. If `object` is `null`
-/// or `undefined`, this will raise an error. If the property isn't in the
-/// object or if `object` is any other value (e.g. a number or function), it
-/// will evaluate to `undefined`.
+/// Properties can be properties in an object, elements in an array (in which
+/// case the property must be a number), or elements in a prototype.
+///
+/// If `target` is `null` or `undefined`, this will raise an error (unless
+/// `optional` is `true`). If the property isn't in the value or if `target` is
+/// any other value (e.g. a number or function), it will evaluate to
+/// `undefined`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropertyAccess {
     pub id: NodeId,
-    /// Object to access into
-    pub object: Box<Expression>,
+    /// Value to access
+    pub target: Box<Expression>,
     /// Property to access
     pub property: PropertyName,
+    /// If `true` and `target` is nullish, evaluate to `target` instead of
+    /// erroring
+    pub optional: bool,
 }
 
 impl Node for PropertyAccess {
-    fn id(&self) -> NodeId {
-        self.id
-    }
-}
-
-/// Access a property from an object,
-///
-/// This behaves the same as [`PropertyAccess`] **except**. In the case where
-/// `object` is `null` or `undefined`. Rather than raise an error, it will
-/// return the value of `object` instead.
-///
-/// ```notrust
-/// o?.x // o.x
-/// null?.x // null
-/// undefined?.x // undefined
-/// ```
-#[derive(Clone, Debug, PartialEq)]
-pub struct OptionalPropertyAccess {
-    pub id: NodeId,
-    /// Object to access into
-    pub object: Box<Expression>,
-    /// Property to access
-    pub property: PropertyName,
-}
-
-impl Node for OptionalPropertyAccess {
     fn id(&self) -> NodeId {
         self.id
     }

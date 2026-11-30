@@ -320,36 +320,6 @@ impl Value {
         }
     }
 
-    /// Get a property from this value
-    ///
-    /// Return `Ok(None)` if the property isn't present. If this value is `null`
-    /// or `undefined`, return an error.
-    pub(crate) fn get(
-        &self,
-        property: &Self,
-    ) -> Result<Option<Value>, RuntimeErrorKind> {
-        match (self, property) {
-            (Self::Array(array), Self::Number(Number::Int(i))) => {
-                // If the index is positive and in the array, get the value
-                if let Ok(i) = usize::try_from(*i) {
-                    Ok(array.get(i).cloned())
-                } else {
-                    Ok(None)
-                }
-            }
-            (Self::Object(object), Self::String(key)) => {
-                Ok(object.get(key).cloned())
-            }
-            (Self::Undefined | Self::Null, _) => {
-                Err(RuntimeErrorKind::Property {
-                    value: Box::new(self.clone()),
-                    property: Box::new(property.clone()),
-                })
-            }
-            _ => Ok(None),
-        }
-    }
-
     /// Logical AND operator (`&&`)
     ///
     /// If `self` is falsy, return `self`. Otherwise return `other`. This is

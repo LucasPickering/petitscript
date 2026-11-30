@@ -14,10 +14,10 @@ use crate::{
         FunctionParameterRest, FunctionParameters, Identifier, IdentifierNode,
         If, ImportDeclaration, ImportModule, ImportModuleKind, ImportNamed,
         Literal, Module, Node, NodeId, ObjectLiteral, ObjectPatternElement,
-        ObjectProperty, ObjectPropertyKind, OptionalPropertyAccess,
-        PropertyAccess, PropertyName, PropertyNameKind, Statement,
-        StatementKind, TemplateChunk, TemplateChunkKind, TemplateLiteral,
-        TernaryConditional, UnaryOperation, UnaryOperator, Variable,
+        ObjectProperty, ObjectPropertyKind, PropertyAccess, PropertyName,
+        PropertyNameKind, Statement, StatementKind, TemplateChunk,
+        TemplateChunkKind, TemplateLiteral, TernaryConditional, UnaryOperation,
+        UnaryOperator, Variable,
     },
     compile::{SUPPORTED_EXTENSIONS, parse::ParseContext},
     error::{ParseError, ParseErrorKind, Unsupported},
@@ -1537,11 +1537,12 @@ impl Transform for oxc::ComputedMemberExpression<'_> {
         let property = self.expression.transform(context)?;
         Ok(PropertyAccess {
             id: context.id(self),
-            object: object.into(),
+            target: object.into(),
             property: PropertyName {
                 id: context.id_from(&property),
                 kind: PropertyNameKind::Expression(Box::new(property)),
             },
+            optional: false,
         })
     }
 }
@@ -1558,11 +1559,12 @@ impl Transform for oxc::StaticMemberExpression<'_> {
 
         Ok(PropertyAccess {
             id: context.id(self),
-            object: object.into(),
+            target: object.into(),
             property: PropertyName {
                 id: context.id_from(&property),
                 kind: PropertyNameKind::Identifier(property),
             },
+            optional: false,
         })
     }
 }
@@ -1583,16 +1585,12 @@ impl Transform for oxc::ChainExpression<'_> {
         context: &mut ParseContext,
     ) -> Result<Self::Output, Reg> {
         let from_property_access = |context: &mut ParseContext,
-                                    property_access: PropertyAccess|
+                                    mut property_access: PropertyAccess|
          -> Expression {
-            let access = OptionalPropertyAccess {
-                id: property_access.id,
-                object: property_access.object,
-                property: property_access.property,
-            };
+            property_access.optional = true;
             Expression {
-                id: context.id_from(&access),
-                kind: ExpressionKind::OptionalProperty(access),
+                id: context.id_from(&property_access),
+                kind: ExpressionKind::Property(property_access),
             }
         };
 

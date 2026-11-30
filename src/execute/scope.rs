@@ -217,6 +217,17 @@ impl GlobalEnvironment {
         );
     }
 
+    /// Get a function definition from a specific type's prototype
+    pub fn get_prototype(
+        &self,
+        value_type: ValueType,
+        name: &str,
+    ) -> Option<&BoundFunction> {
+        self.prototypes
+            .get(&value_type)
+            .and_then(|prototype| prototype.0.get(name))
+    }
+
     /// Create a new lexical scope with this global environment as the parent
     pub fn scope(self: Arc<Self>) -> Scope {
         Scope {

@@ -248,6 +248,16 @@ pub enum Instruction {
     ///
     /// The popped value is thrown away.
     Pop,
+    /// Get a property from a value
+    ///
+    /// Active slot holds the property value, the slot under that holds the
+    /// target value (e.g. the object).
+    Property {
+        /// If `true` and the target is nullish, return the target
+        ///
+        /// If `false` and the target is nullish, return an error.
+        optional: bool,
+    },
     /// Push a value onto the stack
     Push(Value),
     /// Pop `len` values off the stack, put them in an array, and push it back

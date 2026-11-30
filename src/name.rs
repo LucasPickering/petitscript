@@ -1,7 +1,11 @@
 //! Names and identifiers. These are building blocks for the AST, but are in a
 //! separate file to keep parsing logic from cluttering up the AST definitions
 
-use crate::error::{IdentifierError, ModuleNameError};
+use crate::{
+    Value,
+    error::{IdentifierError, ModuleNameError},
+    value::PetitString,
+};
 use std::{borrow::Borrow, str::FromStr};
 
 /// The name of a variable, function, or property
@@ -23,6 +27,11 @@ impl Identifier {
     /// Get a reference to the identifier's string value
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Stringify this identifier, then wrap with [`Value::String`]
+    pub(crate) fn to_value(&self) -> Value {
+        PetitString::from(&*self.0).into()
     }
 }
 

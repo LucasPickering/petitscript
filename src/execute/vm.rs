@@ -5,7 +5,7 @@ use crate::{
     ast::{BinaryOperator, Identifier},
     compile::{Chunk, CompiledFunction, Instruction, JumpCondition, Slot},
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
-    value::{Array, Object, function::FunctionInner},
+    value::{Array, Function, Number, Object, function::FunctionInner},
 };
 use std::{collections::VecDeque, iter, vec::Drain};
 
@@ -111,6 +111,7 @@ impl<'world> VirtualMachine<'world> {
             Instruction::Pop => {
                 self.pop();
             }
+            Instruction::Property { optional } => self.property(*optional)?,
             Instruction::Push(value) => self.push(value.clone()),
             Instruction::PushArray { len, spreads } => {
                 // Elements are sliced off in the order they were pushed, so we
@@ -331,11 +332,6 @@ impl<'world> VirtualMachine<'world> {
         self.value_stack.last().expect("TODO")
     }
 
-    /// Push a value onto the top of the stack
-    fn push(&mut self, value: Value) {
-        self.value_stack.push(value);
-    }
-
     /// Remove the active value from the top of the stack
     fn pop(&mut self) -> Value {
         self.value_stack.pop().expect("TODO")
@@ -353,6 +349,64 @@ impl<'world> VirtualMachine<'world> {
         let len = self.value_stack.len() - self.current_frame_start();
         assert!(n <= len, "TODO");
         StackSlice(self.value_stack.drain((len - n)..))
+    }
+
+    /// Get a property from a value
+    ///
+    /// The property is the active value, the target is the value below that.
+    /// Both will be popped, and the accessed value is pushed to the active
+    /// slot.
+    fn property(&mut self, optional: bool) -> Result<(), RuntimeErrorKind> {
+        let property = self.pop();
+        let target = self.pop();
+
+        // First, check for a property directly on the value
+        let value = match (&target, &property) {
+            (Value::Undefined | Value::Null, _) if optional => {
+                Some(target.clone())
+            }
+            (Value::Undefined | Value::Null, _) => {
+                return Err(RuntimeErrorKind::Property {
+                    value: Box::new(target),
+                    property: Box::new(property),
+                });
+            }
+            // TODO do we need to check whole number floats too?
+            (Value::Array(array), Value::Number(Number::Int(i))) => {
+                // If the index is positive and in the array, get the value
+                if let Ok(i) = usize::try_from(*i) {
+                    array.get(i).cloned()
+                } else {
+                    None
+                }
+            }
+            (Value::Object(object), Value::String(key)) => {
+                object.get(key).cloned()
+            }
+            _ => None,
+        };
+
+        // Then check the prototype
+        let value = value
+            .or_else(|| {
+                // If the key isn't a string, we know it won't be in the
+                // prototype so we can bail out
+                let name = property.as_str()?;
+                let function = self
+                    .world
+                    .engine
+                    .globals
+                    .get_prototype(target.type_(), name)?;
+                Some(Function::bound(name, function.clone(), target).into())
+            })
+            .unwrap_or_default();
+        self.push(value);
+        Ok(())
+    }
+
+    /// Push a value onto the top of the stack
+    fn push(&mut self, value: Value) {
+        self.value_stack.push(value);
     }
 
     /// Return from the current function

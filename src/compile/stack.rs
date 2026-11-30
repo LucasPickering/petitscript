@@ -8,7 +8,7 @@ use crate::{
         ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
         FunctionParameters, Identifier, IdentifierNode, If, ImportDeclaration,
         Literal, Module, Node, NodeId, ObjectLiteral, ObjectPropertyKind,
-        PropertyName, PropertyNameKind, Statement, StatementKind, Variable,
+        PropertyAccess, PropertyNameKind, Statement, StatementKind, Variable,
     },
     compile::{
         Chunk, CompiledFunction, FunctionId, Instruction, JumpCondition,
@@ -231,6 +231,11 @@ impl Compiler<'_> {
         JumpPatch { index }
     }
 
+    /// Push a `PUSH` instruction to push a value
+    fn push_value(&mut self, value: Value) {
+        self.push(Instruction::Push(value));
+    }
+
     /// Generate and register a compile error at a node
     fn register_error(&mut self, node: &impl Node, error: ParseErrorKind) {
         let span = self.spans.get(node.id()).expect("TODO how handle");
@@ -326,7 +331,7 @@ impl Compile for Statement {
                 if let Some(expression) = expression {
                     expression.compile(compiler);
                 } else {
-                    compiler.push(Instruction::Push(Value::Undefined));
+                    compiler.push_value(Value::Undefined);
                 }
                 compiler.push(Instruction::Return);
             }
@@ -419,6 +424,8 @@ impl Compile for ExportDeclaration {
 }
 
 impl Compile for Expression {
+    /// An expression's instructions will **always** leave a single additional
+    /// value on the top of the stack, which is the expression's resolved value
     fn compile_impl(
         &self,
         compiler: &mut Compiler,
@@ -445,7 +452,7 @@ impl Compile for Expression {
                         return Ok(());
                     }
                 };
-                compiler.push(Instruction::Push(value));
+                compiler.push_value(value);
             }
             ExpressionKind::Template(_) => todo!(),
             ExpressionKind::Identifier(identifier) => {
@@ -454,8 +461,7 @@ impl Compile for Expression {
                 compiler.push(Instruction::PushReference { slot: Slot(slot) });
             }
             ExpressionKind::Call(call) => call.compile(compiler),
-            ExpressionKind::Property(_) => todo!(),
-            ExpressionKind::OptionalProperty(_) => todo!(),
+            ExpressionKind::Property(access) => access.compile(compiler),
             ExpressionKind::Function(function) => function.compile(compiler),
             ExpressionKind::Unary(_) => todo!(),
             ExpressionKind::Binary(binary) => binary.compile(compiler),
@@ -501,7 +507,15 @@ impl Compile for ObjectLiteral {
                     expression,
                 } => {
                     // Each of these should push one value
-                    property.compile(compiler);
+                    match &property.kind {
+                        PropertyNameKind::Identifier(identifier) => {
+                            compiler.push_value(identifier.to_value());
+                        }
+                        PropertyNameKind::Expression(expression) => {
+                            expression.compile(compiler);
+                        }
+                    }
+
                     expression.compile(compiler);
                     len_values += 2;
                 }
@@ -517,23 +531,6 @@ impl Compile for ObjectLiteral {
             len_values,
             spreads: spreads.into(),
         });
-        Ok(())
-    }
-}
-
-impl Compile for PropertyName {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
-        match &self.kind {
-            PropertyNameKind::Identifier(identifier) => {
-                compiler.push(Instruction::Push(identifier.as_str().into()));
-            }
-            PropertyNameKind::Expression(expression) => {
-                expression.compile(compiler);
-            }
-        }
         Ok(())
     }
 }
@@ -566,7 +563,7 @@ impl Compile for FunctionDefinition {
                 .as_ref()
                 .map(|identifier| identifier.as_str().into()),
         );
-        compiler.push(Instruction::Push(Value::Function(function_value)));
+        compiler.push_value(Value::Function(function_value));
         Ok(())
     }
 }
@@ -645,6 +642,28 @@ impl Compile for FunctionCall {
             compiler.backpatch_jump(index);
         }
 
+        Ok(())
+    }
+}
+
+impl Compile for PropertyAccess {
+    fn compile_impl(
+        &self,
+        compiler: &mut Compiler,
+    ) -> Result<(), ParseErrorKind> {
+        // Property goes on top of the stack, target goes below
+        self.target.compile(compiler);
+        match &self.property.kind {
+            PropertyNameKind::Identifier(identifier) => {
+                compiler.push_value(identifier.to_value());
+            }
+            PropertyNameKind::Expression(expression) => {
+                expression.compile(compiler);
+            }
+        }
+        compiler.push(Instruction::Property {
+            optional: self.optional,
+        });
         Ok(())
     }
 }

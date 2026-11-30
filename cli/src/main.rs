@@ -7,9 +7,17 @@ use std::{path::PathBuf, process::ExitCode};
 struct Args {
     /// Path to a PetitScript file
     path: PathBuf,
-    /// Parse and print the AST instead of executing
+    /// Don't execute the program
+    ///
+    /// This does nothing unless `--print-ast` or `--print-code` is use.
     #[arg(long)]
-    parse: bool,
+    no_execute: bool,
+    /// Print the parsed abstract syntax tree
+    #[arg(long)]
+    print_ast: bool,
+    /// Print the program's generated instructions
+    #[arg(long)]
+    print_code: bool,
 }
 
 fn main() -> ExitCode {
@@ -37,14 +45,18 @@ fn run(args: Args) -> Result<(), petitscript::Error> {
     let source = Source::file(&args.path)?;
     let program = source.parse()?;
 
-    if args.parse {
-        println!("{:#?}", program.root_source());
-        Ok(())
-    } else {
+    // TODO print other modules as well
+    if args.print_ast {
+        print!("{}", program.root_source(),);
+    }
+    if args.print_code {
+        print!("{}", program.root());
+    }
+    if !args.no_execute {
         let engine = Engine::default();
         let world = engine.instantiate(program);
         let exports = world.run()?;
         println!("Exported:\n{exports:#}");
-        Ok(())
     }
+    Ok(())
 }

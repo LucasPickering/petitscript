@@ -15,7 +15,10 @@ use crate::{
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    fmt::{self, Display},
+};
 
 /// A compiled program
 ///
@@ -173,6 +176,39 @@ impl CompiledModule {
         self.functions.get(&id).expect("TODO unknown function")
     }
 }
+
+impl Display for CompiledModule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "## main:\n{}", self.main_chunk)?;
+        for function in self.functions.values() {
+            write!(f, "{function}")?;
+        }
+        Ok(())
+    }
+}
+
+/// TODO
+#[derive(Debug, Default)]
+pub struct Chunk {
+    pub instructions: Vec<Instruction>,
+}
+
+impl Chunk {
+    /// Get the number of instructions in the chunk
+    pub fn len(&self) -> usize {
+        self.instructions.len()
+    }
+}
+
+impl Display for Chunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for instruction in &self.instructions {
+            writeln!(f, "{instruction}")?;
+        }
+        Ok(())
+    }
+}
+
 /// Outcome of parsing a program
 ///
 /// This is an intermediate AST that has been constructed/parsed and is ready
@@ -202,18 +238,5 @@ impl ParsedProgram {
         for module in self.imports.values_mut() {
             module.walk(visitor);
         }
-    }
-}
-
-/// TODO
-#[derive(Debug, Default)]
-pub struct Chunk {
-    pub instructions: Vec<Instruction>,
-}
-
-impl Chunk {
-    /// Get the number of instructions in the chunk
-    pub fn len(&self) -> usize {
-        self.instructions.len()
     }
 }

@@ -18,7 +18,10 @@ use crate::{
     source::SourceId,
     value::{Function, Number},
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    fmt::{self, Display},
+};
 
 /// Compile a parsed program into a stack machine program
 ///
@@ -76,9 +79,37 @@ pub enum Instruction {
     /// the function in the second slot and the argument array in the active
     /// slot.
     ///
-    /// Upon completion of the call, the active value will be the return value
+    /// Upon return to the call site, the active slot will hold the return value
     /// of the function.
     Call,
+    /// Pop `len` values off the stack, put them in an array, and push it back
+    CollectArray {
+        /// Number of elements in the array literal
+        len: usize,
+        /// Indexes of elements that should be spread
+        ///
+        /// The corresponding values must be arrays, or there will be a runtime
+        /// error.
+        spreads: Box<[usize]>,
+    },
+    /// Pop `len` values off the stack, put them in an object, and push it back
+    ///
+    /// TODO explain values
+    CollectObject {
+        /// Number of property elements in the input array
+        len_properties: usize,
+        /// Number of *values* pushed onto the stack for this object
+        ///
+        /// Key:value properties push two values (key+value), while spreads
+        /// push just one value. This will be in the range `[len_properties,
+        /// 2*len_properties]`.
+        len_values: usize,
+        /// Indexes of properties that should be spread
+        ///
+        /// The corresponding values must be objects, or there will be a
+        /// runtime error.
+        spreads: Box<[usize]>,
+    },
     /// Move the active value to the default export
     ///
     /// Error if there is already a default export. Because `export default`
@@ -151,40 +182,66 @@ pub enum Instruction {
     },
     /// Push a value onto the stack
     Push(Value),
-    /// Pop `len` values off the stack, put them in an array, and push it back
-    PushArray {
-        /// Number of elements in the array literal
-        len: usize,
-        /// Indexes of elements that should be spread
-        ///
-        /// The corresponding values must be arrays, or there will be a runtime
-        /// error.
-        spreads: Box<[usize]>,
-    },
-    /// Pop `len` values off the stack, put them in an object, and push it back
-    ///
-    /// TODO explain values
-    PushObject {
-        /// Number of property elements in the input array
-        len_properties: usize,
-        /// Number of *values* pushed onto the stack for this object
-        ///
-        /// Key:value properties push two values (key+value), while spreads
-        /// push just one value. This will be in the range `[len_properties,
-        /// 2*len_properties]`.
-        len_values: usize,
-        /// Indexes of properties that should be spread
-        ///
-        /// The corresponding values must be objects, or there will be a
-        /// runtime error.
-        spreads: Box<[usize]>,
-    },
     /// Copy the value pointed to by a reference into the active slot
     PushReference(Reference),
     /// Return from the current function
     ///
     /// The return value must be in the active slot when this is called.
     Return,
+}
+
+impl Display for Instruction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Instruction::BinaryOperation(op) => write!(f, "BINARY {op}"),
+            Instruction::Call => write!(f, "CALL"),
+            Instruction::CollectArray { len, spreads } => {
+                write!(f, "COLLECT_ARRAY len={len} spreads={spreads:?}")
+            }
+            Instruction::CollectObject {
+                len_properties,
+                len_values,
+                spreads,
+            } => write!(
+                f,
+                "COLLECT_OBJECT len_properties={len_properties} \
+                len_values={len_values} spreads={spreads:?}"
+            ),
+            Instruction::ExportDefault => write!(f, "EXPORT_DEFAULT"),
+            Instruction::ExportNamed { identifier, slot } => {
+                write!(f, "EXPORT_NAMED identfier={identifier} slot={slot}")
+            }
+            Instruction::ImportLocal {
+                source,
+                default,
+                names,
+            } => write!(
+                f,
+                "IMPORT_LOCAL source={source:?} default={default} names={names:?}"
+            ),
+            Instruction::Jump {
+                condition: None,
+                offset,
+            } => {
+                write!(f, "JUMP {offset}")
+            }
+            Instruction::Jump {
+                condition: Some(condition),
+                offset,
+            } => {
+                write!(f, "JUMP {offset} condition={condition}")
+            }
+            Instruction::Pop => write!(f, "POP"),
+            Instruction::Property { optional } => {
+                write!(f, "PROPERTY optional={optional}")
+            }
+            Instruction::Push(value) => write!(f, "PUSH {value}"),
+            Instruction::PushReference(reference) => {
+                write!(f, "PUSH_REFERENCE {reference}")
+            }
+            Instruction::Return => write!(f, "RETURN"),
+        }
+    }
 }
 
 /// Boolean condition to trigger a jump
@@ -197,6 +254,15 @@ pub enum JumpCondition {
     Falsy,
     /// Value is `null` or `undefined`
     Nullish,
+}
+
+impl Display for JumpCondition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            JumpCondition::Falsy => write!(f, "falsy"),
+            JumpCondition::Nullish => write!(f, "nullish"),
+        }
+    }
 }
 
 /// Reference to a bound value
@@ -215,11 +281,28 @@ pub enum Reference {
     Local(Slot),
 }
 
+impl Display for Reference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reference::Global(identifier) => write!(f, "{identifier}"),
+            Reference::Local(slot) => write!(f, "{slot}"),
+        }
+    }
+}
+
 /// Newtype for a slot index on the stack
 ///
 /// Slot indexes are always relative to the start of the current call frame.
+/// Slot 0 is the first (lowest) slot in the call frame, slot 1 is above that,
+/// etc.
 #[derive(Copy, Clone, Debug)]
 pub struct Slot(pub usize);
+
+impl Display for Slot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{}", self.0)
+    }
+}
 
 /// State for code generation
 ///
@@ -687,7 +770,7 @@ impl Compile for ArrayLiteral {
                 spreads.push(i);
             }
         }
-        compiler.push(Instruction::PushArray {
+        compiler.push(Instruction::CollectArray {
             len: self.elements.len(),
             spreads: spreads.into(),
         });
@@ -729,7 +812,7 @@ impl Compile for ObjectLiteral {
                 }
             }
         }
-        compiler.push(Instruction::PushObject {
+        compiler.push(Instruction::CollectObject {
             len_properties: self.properties.len(),
             len_values,
             spreads: spreads.into(),
@@ -746,6 +829,10 @@ impl Compile for FunctionDefinition {
         // All this function's instructions go in a new chunk
         let function = CompiledFunction {
             id: compiler.function_id(),
+            name: self
+                .name
+                .as_ref()
+                .map(|identifier| identifier.as_str().into()),
             arity: self.parameters.parameters.len(), // Do NOT include ...rest
             rest: self.parameters.rest.is_some(),
             chunk: Chunk::default(),
@@ -836,7 +923,7 @@ impl Compile for FunctionCall {
                 spreads.push(i);
             }
         }
-        compiler.push(Instruction::PushArray {
+        compiler.push(Instruction::CollectArray {
             len: self.arguments.len(),
             spreads: spreads.into(),
         });

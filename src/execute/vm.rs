@@ -127,27 +127,7 @@ impl<'world> VirtualMachine<'world> {
                 self.binary_operator(*operator);
             }
             Instruction::Call => self.call()?,
-            Instruction::ExportDefault => self.export_default()?,
-            Instruction::ExportNamed {
-                identifier: name,
-                slot,
-            } => {
-                self.export_named(name.clone(), *slot)?;
-            }
-            Instruction::ImportLocal {
-                source,
-                default,
-                names,
-            } => self.import(*source, *default, names)?,
-            Instruction::Jump { condition, offset } => {
-                self.jump(*condition, *offset);
-            }
-            Instruction::Pop => {
-                self.pop();
-            }
-            Instruction::Property { optional } => self.property(*optional)?,
-            Instruction::Push(value) => self.push(value.clone()),
-            Instruction::PushArray { len, spreads } => {
+            Instruction::CollectArray { len, spreads } => {
                 // Elements are sliced off in the order they were pushed, so we
                 // don't need to reverse
                 let mut values = self.pop_n(*len);
@@ -165,7 +145,7 @@ impl<'world> VirtualMachine<'world> {
                 drop(values);
                 self.push(array.into());
             }
-            Instruction::PushObject {
+            Instruction::CollectObject {
                 len_properties,
                 len_values,
                 spreads,
@@ -187,6 +167,26 @@ impl<'world> VirtualMachine<'world> {
                 drop(values);
                 self.push(object.into());
             }
+            Instruction::ExportDefault => self.export_default()?,
+            Instruction::ExportNamed {
+                identifier: name,
+                slot,
+            } => {
+                self.export_named(name.clone(), *slot)?;
+            }
+            Instruction::ImportLocal {
+                source,
+                default,
+                names,
+            } => self.import(*source, *default, names)?,
+            Instruction::Jump { condition, offset } => {
+                self.jump(*condition, *offset);
+            }
+            Instruction::Pop => {
+                self.pop();
+            }
+            Instruction::Property { optional } => self.property(*optional)?,
+            Instruction::Push(value) => self.push(value.clone()),
             Instruction::PushReference(reference) => {
                 let value = match reference {
                     // This identifier isn't bound to a local, so hopefully it's
@@ -559,7 +559,10 @@ impl StackSlice<'_> {
 
 impl Drop for StackSlice<'_> {
     fn drop(&mut self) {
-        assert!(self.0.next().is_none(), "TODO");
+        assert!(
+            self.0.next().is_none(),
+            "Stack slice has uncollected elements",
+        );
     }
 }
 

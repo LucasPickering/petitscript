@@ -8,8 +8,10 @@ use crate::{
         Variable,
     },
     compile::Chunk,
+    value::Function,
 };
 use indexmap::IndexSet;
+use std::fmt::{self, Display};
 
 /// TODO
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
@@ -22,6 +24,10 @@ pub struct FunctionId(pub(super) u16);
 #[derive(Debug)]
 pub struct CompiledFunction {
     pub id: FunctionId,
+    /// Descriptive name for this function
+    ///
+    /// This is inferred from its declaration.
+    pub name: Option<Box<str>>,
     /// Number of parameters accepted
     ///
     /// This does **not** include the rest parameter if present.
@@ -30,6 +36,19 @@ pub struct CompiledFunction {
     pub rest: bool,
     /// Body code
     pub chunk: Chunk,
+}
+
+impl Display for CompiledFunction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "## {name} arity={arity} rest={rest}:\n{chunk}",
+            name = self.name.as_deref().unwrap_or(Function::ANONYMOUS),
+            arity = self.arity,
+            rest = self.rest,
+            chunk = self.chunk
+        )
+    }
 }
 
 /// A convenience compiler step to apply a name to functions

@@ -212,8 +212,6 @@ pub enum Instruction {
     ///
     /// Upon completion of the call, the active value will be the return value
     /// of the function.
-    ///
-    /// TODO use registers instead of stack slots for this?
     Call,
     /// Move the active value to the default export
     ///
@@ -226,7 +224,7 @@ pub enum Instruction {
     /// Error if the name is already exported.
     ExportNamed {
         /// Name to export: `None` for default, `Some` for named exports
-        name: Identifier,
+        identifier: Identifier,
         /// Stack slot containing the value to export
         slot: Slot,
     },
@@ -288,9 +286,24 @@ pub enum Instruction {
         /// runtime error.
         spreads: Box<[usize]>,
     },
-    /// Copy the value of a local onto the stack
-    PushReference {
-        /// Stack slot containing the local value
+    /// Copy the value of a global into the active slot
+    ///
+    /// TODO
+    PushReferenceGlobal {
+        /// Identifier of the referenced value
+        ///
+        /// References are late-bound, meaning the lookup doesn't occur until
+        /// runtime. This mirrors JS behavior and enables globals to be defined
+        /// (via the engine) *after* a program is parsed.
+        ///
+        /// TODO update thing
+        identifier: Identifier,
+    },
+    /// Copy the value of a local into the active slot
+    ///
+    /// TODO
+    PushReferenceLocal {
+        /// TODO
         slot: Slot,
     },
     /// Return from the current function

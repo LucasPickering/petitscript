@@ -14,10 +14,7 @@ use crate::{
     Engine, Source,
     compile::Program,
     error::{DuplicateAppData, RuntimeError, RuntimeErrorKind, UnknownAppData},
-    execute::{
-        exec::Execute,
-        fiber::{Fiber, Location},
-    },
+    execute::fiber::{Fiber, Location},
     name::NativeModuleName,
     value::{FromPetitArgs, IntoPetitResult, Value, function::Function},
 };
@@ -122,10 +119,7 @@ impl World {
     /// Return an error if the execution fails. See [`RuntimeError`] for
     /// possible errors.
     pub fn run(&self) -> Result<Exports, RuntimeError> {
-        let mut fiber = self.create_fiber();
-        self.program.root().exec(&mut fiber)?;
-        // Exporting is available here because we're in the root scope
-        Ok(fiber.into_exports().unwrap())
+        vm::run(self)
     }
 
     /// Call a function that originated from this world

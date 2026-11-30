@@ -102,7 +102,10 @@ impl<'world> VirtualMachine<'world> {
             }
             Instruction::Call => self.call()?,
             Instruction::ExportDefault => self.export_default()?,
-            Instruction::ExportNamed { name, slot } => {
+            Instruction::ExportNamed {
+                identifier: name,
+                slot,
+            } => {
                 self.export_named(name.clone(), *slot)?;
             }
             Instruction::Jump { condition, offset } => {
@@ -153,8 +156,13 @@ impl<'world> VirtualMachine<'world> {
                 drop(values);
                 self.push(object.into());
             }
-            Instruction::PushReference { slot } => {
+            Instruction::PushReferenceLocal { slot } => {
                 self.push(self.local(*slot).clone());
+            }
+            Instruction::PushReferenceGlobal { identifier } => {
+                // This identifier isn't bound to a local, so hopefully it's a
+                // global provided by the engine. If not, that's an error.
+                self.push(self.global(identifier)?);
             }
             Instruction::Return => self.return_(),
         }
@@ -290,11 +298,30 @@ impl<'world> VirtualMachine<'world> {
     /// Export a named value
     fn export_named(
         &mut self,
-        name: Identifier,
+        identifier: Identifier,
         slot: Slot,
     ) -> Result<(), RuntimeErrorKind> {
         let value = self.local(slot).clone();
-        self.exports.export(name.into(), value)
+        self.exports.export(identifier.into(), value)
+    }
+
+    /// Look up a global value by its identifier
+    ///
+    /// ## Errors
+    ///
+    /// Return an error if the identifier is not bound by the engine.
+    fn global(
+        &self,
+        identifier: &Identifier,
+    ) -> Result<Value, RuntimeErrorKind> {
+        self.world
+            .engine
+            .globals
+            .get(identifier)
+            .cloned()
+            .ok_or_else(|| RuntimeErrorKind::UnboundReference {
+                identifier: identifier.clone(),
+            })
     }
 
     /// Jump a fixed number of instructions backward/forward

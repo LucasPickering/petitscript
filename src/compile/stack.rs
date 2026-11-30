@@ -190,23 +190,17 @@ impl Compiler<'_> {
     /// Get the slot index of a local variable by identifier
     ///
     /// This gets the *innermost* (highest) stack slot matching the identifier,
-    /// so that inner scopes shadow outer scopes.
-    ///
-    /// ## Errors
-    ///
-    /// Error if the identifier is not in the locals.
-    fn local_slot(
-        &self,
-        identifier: &Identifier,
-    ) -> Result<usize, ParseErrorKind> {
+    /// so that inner scopes shadow outer scopes. Return `None` if the
+    /// identifier is not bound. In that case, it is either invalid or
+    /// refers to a late-bound global.
+    fn local_slot(&self, identifier: &Identifier) -> Option<Slot> {
         // The index of the local in the locals list is equal to its index in
         // the value stack
+        // TODO slots must be relative to the stack frame
         self.locals
             .iter()
             .rposition(|local| &local.identifier == identifier)
-            .ok_or_else(|| ParseErrorKind::UnboundReference {
-                identifier: identifier.clone(),
-            })
+            .map(Slot)
     }
 
     /// Push an instruction into the current chunk
@@ -408,7 +402,7 @@ impl Compile for ExportDeclaration {
                 for slot in start_len..compiler.locals.len() {
                     let identifier = &compiler.locals[slot].identifier;
                     compiler.push(Instruction::ExportNamed {
-                        name: identifier.clone(),
+                        identifier: identifier.clone(),
                         // TODO slots must be relative to stack frame
                         slot: Slot(slot),
                     });
@@ -456,9 +450,15 @@ impl Compile for Expression {
             }
             ExpressionKind::Template(_) => todo!(),
             ExpressionKind::Identifier(identifier) => {
-                let slot = compiler.local_slot(&identifier.identifier)?;
-                // TODO slots must be relative to stack frame
-                compiler.push(Instruction::PushReference { slot: Slot(slot) });
+                if let Some(slot) = compiler.local_slot(identifier) {
+                    compiler.push(Instruction::PushReferenceLocal { slot });
+                } else {
+                    // Identifier isn't known, so hopefully it's a global. If
+                    // not we'll get a runtime error.
+                    compiler.push(Instruction::PushReferenceGlobal {
+                        identifier: identifier.identifier.clone(),
+                    });
+                }
             }
             ExpressionKind::Call(call) => call.compile(compiler),
             ExpressionKind::Property(access) => access.compile(compiler),

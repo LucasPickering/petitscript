@@ -243,10 +243,6 @@ pub enum ParseErrorKind {
     #[error(transparent)]
     Source(#[from] SourceError),
 
-    /// Referenced an unbound identifier
-    #[error("unbound identifier `{identifier}`")]
-    UnboundReference { identifier: Identifier },
-
     /// AST node type wasn't handled
     ///
     /// This occurs when a node is downcast (using oxc's AST inheritance
@@ -639,10 +635,9 @@ pub enum RuntimeErrorKind {
         property: Box<Value>,
     },
 
-    // TODO remove
     /// Reference to an identifier that isn't bound
-    #[error("`{name}` is not defined")]
-    Reference { name: String },
+    #[error("`{identifier}` is not defined")]
+    UnboundReference { identifier: Identifier },
 
     /// Attempt to import a name that a module doesn't export
     #[error(

@@ -87,8 +87,8 @@ impl Scope {
         // Search up the chain until we find the name
         self.chain()
             .find_map(|environment| environment.get(name).cloned())
-            .ok_or_else(|| RuntimeErrorKind::Reference {
-                name: name.to_owned(),
+            .ok_or_else(|| RuntimeErrorKind::UnboundReference {
+                identifier: todo!(),
             })
     }
 
@@ -133,10 +133,7 @@ impl Scope {
 
     /// Get an iterator over all environments in the scope, bottom-to-top
     fn chain(&self) -> impl DoubleEndedIterator<Item = &Environment> {
-        self.stack
-            .iter()
-            .rev()
-            .chain([&self.root, &self.globals.environment])
+        self.stack.iter().rev()
     }
 }
 
@@ -167,7 +164,8 @@ impl Display for Scope {
 /// shared cheaply.
 #[derive(Debug, Default)]
 pub struct GlobalEnvironment {
-    environment: Environment,
+    /// Values bound by name
+    bindings: IndexMap<Identifier, Value>,
     /// A set of bindings scoped to a particular type, such as `Array.map`.
     /// Prototypes are restricted to only storing functions, as there is no use
     /// for constants in the prototype. Prototypes cannot be extended or
@@ -179,27 +177,25 @@ impl GlobalEnvironment {
     /// Declare a single name in this scope and bind it to a value
     pub fn declare(
         &mut self,
-        name: impl Into<String>,
+        identifier: impl Into<Identifier>,
         value: impl Into<Value>,
     ) {
-        self.environment.declare(name.into(), value.into());
+        self.bindings.insert(identifier.into(), value.into());
     }
 
     /// Declare a native function in this scope
     pub fn declare_fn<F, Args, Out>(
         &mut self,
-        name: impl Into<String>,
+        identifier: impl Into<Identifier>,
         function: F,
     ) where
         F: 'static + Fn(&World, Args) -> Out + Send + Sync,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {
-        let name = name.into();
-        self.environment.declare(
-            name.clone(),
-            Value::from(Function::native(name, function)),
-        );
+        let identifier = identifier.into();
+        let function = Function::native(identifier.as_str(), function);
+        self.bindings.insert(identifier, Value::from(function));
     }
 
     /// Set the entire prototype for a single type
@@ -215,6 +211,11 @@ impl GlobalEnvironment {
             inserted.is_none(),
             "Prototype already defined for type {value_type}"
         );
+    }
+
+    /// Get a global value by name
+    pub fn get(&self, identifier: &Identifier) -> Option<&Value> {
+        self.bindings.get(identifier)
     }
 
     /// Get a function definition from a specific type's prototype

@@ -50,7 +50,12 @@ fn console_log(_: &World, Varargs(values): Varargs) {
         if i > 0 {
             print!(" ");
         }
-        print!("{value}");
+        // PetitString::Display includes quotes, but we don't want them here
+        if let Value::String(s) = value {
+            print!("{}", s.as_str());
+        } else {
+            print!("{value}");
+        }
     }
     println!();
 }

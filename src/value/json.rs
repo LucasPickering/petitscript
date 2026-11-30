@@ -29,7 +29,7 @@ pub fn write_json(buf: &mut String, value: &Value) {
         Value::Undefined | Value::Null => write!(buf, "null").unwrap(),
         Value::Boolean(b) => write!(buf, "{b}").unwrap(),
         Value::Number(number) => write!(buf, "{number}").unwrap(),
-        Value::String(s) => write!(buf, "\"{s}\"").unwrap(),
+        Value::String(s) => write!(buf, "{s}").unwrap(),
         Value::Array(array) => {
             write!(buf, "[").unwrap();
             for (i, element) in array.iter().enumerate() {

@@ -33,7 +33,8 @@ impl Deref for PetitString {
 
 impl Display for PetitString {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        // TODO escape quotes
+        write!(f, "\"{}\"", self.0)
     }
 }
 

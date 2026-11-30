@@ -7,4 +7,5 @@ function add(a, b) {
   return a + b;
 }
 
-export default call(add, ...[1, 2]); // 1 + 2 = 3
+export default call(add, ...[1, 2]);
+export const expected = 3;

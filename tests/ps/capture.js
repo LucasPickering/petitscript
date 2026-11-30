@@ -9,4 +9,5 @@ const f = () => {
 };
 
 const g = f();
-export default g(4); // 2 + 3 + 4 = 9
+export default g(4);
+export const expected = 9; // 2 + 3 + 4 = 9

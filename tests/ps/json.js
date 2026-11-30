@@ -5,8 +5,7 @@ const o = {
 };
 
 const s = JSON.stringify(o);
-console.log(s);
-const o2 = JSON.parse(s);
+const parsed = JSON.parse(s);
 
-console.log(typeof o, typeof o2);
-export default o === o2;
+export default parsed;
+export const expected = o;

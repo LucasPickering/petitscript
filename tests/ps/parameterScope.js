@@ -3,4 +3,5 @@
 
 const f = (a, b = a + 1, c = a + b + 1) => a + b + c;
 
-export default f(1); // Should be 7
+export default f(1);
+export const expected = 7;

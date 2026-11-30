@@ -1,6 +1,5 @@
-use indexmap::IndexMap;
 use petitscript::{
-    Engine, Exports, Source, Value, World, error::RuntimeError, value::Number,
+    Engine, Exports, Source, World, error::RuntimeError, value::Number,
 };
 use pretty_assertions::assert_eq;
 use std::{path::Path, sync::LazyLock};
@@ -23,52 +22,28 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
 /// Test a full compile+execution pipeline for an external PS file
 ///
 /// This expects the script to both compile and execute successfully, and
-/// asserts on the *default* export of each script. If we need to assert on
-/// multiple values, export an object.
-#[test_case(
-    "bindings.js",
-    [
-        // Object bindings
-        ("a", Value::from(1)),
-        ("b", 2.into()),
-        ("cd", [("c", 3), ("d", 4)].into()),
-        // Arr bindings
-        ("j", 1.into()),
-        ("k", 2.into()),
-        ("lm", [3, 4].into()),
-        // Plain const bindings
-        ("x", 1.into()),
-        ("y", 2.into()),
-        ("objDef", 7.into()),
-        ("arrDef", 7.into()),
-        ("skip", [1, 3].into()),
-    ];
-    "bindings"
-)]
-#[test_case("capture.js", 9; "capture")]
-#[test_case("importLocal.js", 9; "import_local")]
-#[test_case("importNative.js", 9; "import_native")]
-#[test_case("json.js", true; "json")]
-#[test_case("parameterScope.js", 7; "parameter_scope")]
-#[test_case(
-    "propertyAccess.js",
-    [
-        ("id", 1.into()),
-        ("opt", 2.into()),
-        ("expr", 3.into()),
-        ("missing", Value::Undefined),
-    ];
-    "property_access"
-)]
-#[test_case("prototype.js", true; "prototype")]
+/// compares the `default` export to the export named `expected`. Storing the
+/// expectation in the script makes the test cases easier to read.
+#[test_case("bindings.js"; "bindings")]
+#[test_case("capture.js"; "capture")]
+#[test_case("importLocal.js"; "import_local")]
+#[test_case("importNative.js"; "import_native")]
+#[test_case("json.js"; "json")]
+#[test_case("parameterScope.js"; "parameter_scope")]
+#[test_case("propertyAccess.js"; "property_access")]
+#[test_case("prototype.js"; "prototype")]
 // TODO enable recursion test case
 // #[test_case("recursion.js", [("direct", 0), ("mutual", 0)]; "recursion")]
-#[test_case("varargs.js", 3; "varargs")]
-fn execution(file_name: &'static str, expected: impl Into<Value>) {
-    let exported = execute(format!("tests/ps/{file_name}"))
+#[test_case("varargs.js"; "varargs")]
+fn execution(file_name: &'static str) {
+    let exports = execute(format!("tests/ps/{file_name}"))
         .unwrap_or_else(|error| panic!("{error:#}"));
-    let expected_default = expected.into();
-    assert_eq!(exported, expected_default);
+    let actual = exports.default.as_ref().expect("Expected default export");
+    let expected = exports
+        .named
+        .get("expected")
+        .expect("Expected `expected` export");
+    assert_eq!(actual, expected);
 }
 
 /// Test error cases during execution
@@ -130,7 +105,7 @@ error: `x` is not defined
 ///
 /// If the program succeeds, expected no named exports and return the default
 /// export.
-fn execute(path: impl AsRef<Path>) -> Result<Value, RuntimeError> {
+fn execute(path: impl AsRef<Path>) -> Result<Exports, RuntimeError> {
     let path = path.as_ref();
     // Sanity check
     assert!(path.exists(), "Path {} does not exist", path.display());
@@ -138,13 +113,5 @@ fn execute(path: impl AsRef<Path>) -> Result<Value, RuntimeError> {
     let source = Source::file(path).unwrap();
     let program = source.parse().unwrap();
     let world = ENGINE.instantiate(program);
-    let exports = world.run()?;
-
-    assert_eq!(
-        exports.named,
-        IndexMap::new(),
-        "Named exports should be empty"
-    );
-
-    Ok(exports.default.expect("Expected default export"))
+    world.run()
 }

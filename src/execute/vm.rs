@@ -19,7 +19,8 @@ use std::{
 
 /// TODO
 pub fn run(world: &World) -> Result<Exports, RuntimeError> {
-    let mut vm = VirtualMachine::default();
+    let mut imports = HashMap::new();
+    let mut vm = VirtualMachine::new(&mut imports);
     vm.execute(world, world.program.root()).map_err(|error| {
         RuntimeError {
             error,
@@ -40,8 +41,8 @@ pub fn run(world: &World) -> Result<Exports, RuntimeError> {
 ///
 /// One VM instance is created for each executed module. This ensures they keep
 /// isolated state.
-#[derive(Debug, Default)]
-struct VirtualMachine {
+#[derive(Debug)]
+struct VirtualMachine<'imp> {
     /// Function call frames
     ///
     /// A new frame is pushed when a function is called, and popped when the
@@ -57,7 +58,10 @@ struct VirtualMachine {
     /// When a local module is imported for the first time, its instructions
     /// are executed to generate exports. Each module gets its own VM, and
     /// nested imports are flattened up to the root VM.
-    imports: HashMap<SourceId, Exports>,
+    ///
+    /// This is a mutable reference so it can be shared across the VM for each
+    /// module. That allows import deduplication across the whole program.
+    imports: &'imp mut HashMap<SourceId, Exports>,
     /// Index of the next instruction to execute
     ///
     /// Execution ends when this reaches the end of the instruction list. This
@@ -74,7 +78,17 @@ struct VirtualMachine {
     value_stack: Vec<Value>,
 }
 
-impl VirtualMachine {
+impl<'imp> VirtualMachine<'imp> {
+    fn new(imports: &'imp mut HashMap<SourceId, Exports>) -> Self {
+        Self {
+            call_stack: vec![],
+            exports: Exports::default(),
+            imports,
+            program_counter: 0,
+            value_stack: vec![],
+        }
+    }
+
     /// Execute the machine to completion
     ///
     /// This takes `world` and `module` as arguments rather than storing them
@@ -355,16 +369,15 @@ impl VirtualMachine {
         names: &[Identifier],
     ) -> Result<(), RuntimeErrorKind> {
         if !self.imports.contains_key(&source) {
-            // Module is already imported; subsequent imports do nothing
+            // Module is not yet imports imported; execute it
             let module = world.program.module(source).expect("TODO");
-            // Spawn a sub-VM
-            // TODO initialize sub-VM with our imports to de-duplicate
-            // E.g. a -> b, a -> c -> b: b should only import once
-            let mut vm = VirtualMachine::default();
+            // Spawn a sub-VM. Share our imports with the child so the cache
+            // can be universal
+            let mut vm = VirtualMachine::new(self.imports);
             vm.execute(world, module)?;
-            // Flatten sub-imports, then add the executed module
-            self.imports.extend(vm.imports);
-            self.imports.insert(source, vm.exports);
+            let exports = vm.exports;
+            // Flatten add the executed module as an import
+            self.imports.insert(source, exports);
         }
 
         let exports = self.imports.get(&source).expect("TODO");

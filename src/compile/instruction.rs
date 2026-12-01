@@ -42,7 +42,7 @@ pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
     }
 }
 
-/// TODO
+/// Compile a single module into instructions
 fn compile_module(
     program: &ParsedProgram,
     module: &Module,

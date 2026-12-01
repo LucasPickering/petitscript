@@ -5,7 +5,7 @@ use crate::{
     ast::{BinaryOperator, Identifier},
     compile::{
         Chunk, CompiledFunction, CompiledModule, FunctionId, Instruction,
-        JumpCondition, Reference, Slot,
+        InstructionKind, JumpCondition, Reference, Slot,
     },
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
     source::SourceId,
@@ -20,12 +20,13 @@ use std::{
 /// TODO
 pub fn run(world: &World) -> Result<Exports, RuntimeError> {
     let mut vm = VirtualMachine::default();
-    vm.execute(world, world.program.root())
-        .map_err(|error| RuntimeError {
+    vm.execute(world, world.program.root()).map_err(|error| {
+        RuntimeError {
             error,
             sources: world.program.sources().clone(),
             trace: StackTrace::default(), // TODO
-        })?;
+        }
+    })?;
     Ok(vm.exports)
 }
 
@@ -104,12 +105,12 @@ impl VirtualMachine {
         instruction: &Instruction,
     ) -> Result<(), RuntimeErrorKind> {
         let pc = self.program_counter;
-        match instruction {
-            Instruction::BinaryOperation(operator) => {
+        match &instruction.kind {
+            InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator);
             }
-            Instruction::Call => self.call(world, module)?,
-            Instruction::CollectArray { len, spreads } => {
+            InstructionKind::Call => self.call(world, module)?,
+            InstructionKind::CollectArray { len, spreads } => {
                 // Elements are sliced off in the order they were pushed, so we
                 // don't need to reverse
                 let mut values = self.pop_n(*len);
@@ -127,7 +128,7 @@ impl VirtualMachine {
                 drop(values);
                 self.push(array.into());
             }
-            Instruction::CollectObject {
+            InstructionKind::CollectObject {
                 len_properties,
                 len_values,
                 spreads,
@@ -149,29 +150,29 @@ impl VirtualMachine {
                 drop(values);
                 self.push(object.into());
             }
-            Instruction::ExportDefault => self.export_default()?,
-            Instruction::ExportNamed {
+            InstructionKind::ExportDefault => self.export_default()?,
+            InstructionKind::ExportNamed {
                 identifier: name,
                 slot,
             } => {
                 self.export_named(name.clone(), *slot)?;
             }
-            Instruction::ImportLocal {
+            InstructionKind::ImportLocal {
                 source,
                 default,
                 names,
             } => self.import(world, *source, *default, names)?,
-            Instruction::Jump { condition, offset } => {
+            InstructionKind::Jump { condition, offset } => {
                 self.jump(*condition, *offset);
             }
-            Instruction::Pop => {
+            InstructionKind::Pop => {
                 self.pop();
             }
-            Instruction::Property { optional } => {
+            InstructionKind::Property { optional } => {
                 self.property(world, *optional)?;
             }
-            Instruction::Push(value) => self.push(value.clone()),
-            Instruction::PushReference(reference) => {
+            InstructionKind::Push(value) => self.push(value.clone()),
+            InstructionKind::PushReference(reference) => {
                 let value = match reference {
                     // This identifier isn't bound to a local, so hopefully it's
                     // a global provided by the engine. If
@@ -183,7 +184,7 @@ impl VirtualMachine {
                 };
                 self.push(value.clone());
             }
-            Instruction::Return => self.return_(),
+            InstructionKind::Return => self.return_(),
         }
 
         // If the PC wasn't modified (i.e. it wasn't a jump), advance it

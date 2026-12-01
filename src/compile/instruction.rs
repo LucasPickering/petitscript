@@ -49,7 +49,7 @@ fn compile_module(
 ) -> Result<(CompiledModule, HashMap<SourceId, CompiledModule>), Vec<ParseError>>
 {
     let mut compiler = Compiler::new(program);
-    module.compile(&mut compiler);
+    compiler.compile(module);
     if compiler.errors.is_empty() {
         Ok((
             CompiledModule {
@@ -65,9 +65,26 @@ fn compile_module(
 
 /// Executable instruction for the stack VM
 ///
-/// A compiled program is a flat list of instructions.
+/// A compiled module is composed of instructions.
 #[derive(Debug)]
-pub enum Instruction {
+pub struct Instruction {
+    /// Instruction content
+    pub kind: InstructionKind,
+    /// ID of the AST node that generated this instruction
+    ///
+    /// This is used to map executed code back to source locations.
+    pub source_node: NodeId,
+}
+
+impl Display for Instruction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.kind, self.source_node)
+    }
+}
+
+/// Variants of [`Instruction`]
+#[derive(Debug)]
+pub enum InstructionKind {
     /// Pop the top two values and apply an operation to them
     ///
     /// Top value is the **right-hand** side, second value is left-hand side.
@@ -190,15 +207,15 @@ pub enum Instruction {
     Return,
 }
 
-impl Display for Instruction {
+impl Display for InstructionKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Instruction::BinaryOperation(op) => write!(f, "BINARY {op}"),
-            Instruction::Call => write!(f, "CALL"),
-            Instruction::CollectArray { len, spreads } => {
+            InstructionKind::BinaryOperation(op) => write!(f, "BINARY {op}"),
+            InstructionKind::Call => write!(f, "CALL"),
+            InstructionKind::CollectArray { len, spreads } => {
                 write!(f, "COLLECT_ARRAY len={len} spreads={spreads:?}")
             }
-            Instruction::CollectObject {
+            InstructionKind::CollectObject {
                 len_properties,
                 len_values,
                 spreads,
@@ -207,11 +224,11 @@ impl Display for Instruction {
                 "COLLECT_OBJECT len_properties={len_properties} \
                 len_values={len_values} spreads={spreads:?}"
             ),
-            Instruction::ExportDefault => write!(f, "EXPORT_DEFAULT"),
-            Instruction::ExportNamed { identifier, slot } => {
+            InstructionKind::ExportDefault => write!(f, "EXPORT_DEFAULT"),
+            InstructionKind::ExportNamed { identifier, slot } => {
                 write!(f, "EXPORT_NAMED identfier={identifier} slot={slot}")
             }
-            Instruction::ImportLocal {
+            InstructionKind::ImportLocal {
                 source,
                 default,
                 names,
@@ -219,27 +236,27 @@ impl Display for Instruction {
                 f,
                 "IMPORT_LOCAL source={source:?} default={default} names={names:?}"
             ),
-            Instruction::Jump {
+            InstructionKind::Jump {
                 condition: None,
                 offset,
             } => {
                 write!(f, "JUMP {offset}")
             }
-            Instruction::Jump {
+            InstructionKind::Jump {
                 condition: Some(condition),
                 offset,
             } => {
                 write!(f, "JUMP {offset} condition={condition}")
             }
-            Instruction::Pop => write!(f, "POP"),
-            Instruction::Property { optional } => {
+            InstructionKind::Pop => write!(f, "POP"),
+            InstructionKind::Property { optional } => {
                 write!(f, "PROPERTY optional={optional}")
             }
-            Instruction::Push(value) => write!(f, "PUSH {value}"),
-            Instruction::PushReference(reference) => {
+            InstructionKind::Push(value) => write!(f, "PUSH {value}"),
+            InstructionKind::PushReference(reference) => {
                 write!(f, "PUSH_REFERENCE {reference}")
             }
-            Instruction::Return => write!(f, "RETURN"),
+            InstructionKind::Return => write!(f, "RETURN"),
         }
     }
 }
@@ -350,6 +367,12 @@ struct Compiler<'program> {
     main_chunk: Chunk,
     /// ID of the next function to define
     next_function_id: u16,
+    /// Track the node being compiled
+    ///
+    /// Each new node in the AST is compiled is pushed onto the stack. This
+    /// connects each generated instruction back to its source AST node. The
+    /// node is popped when it's done compiling.
+    node_stack: Vec<NodeId>,
     /// Program being compiled
     program: &'program ParsedProgram,
 }
@@ -365,6 +388,7 @@ impl<'program> Compiler<'program> {
             locals: vec![],
             main_chunk: Chunk::default(),
             next_function_id: 0,
+            node_stack: vec![],
             program,
         }
     }
@@ -381,8 +405,8 @@ impl<'program> Compiler<'program> {
         let index = patch.index;
         let chunk = self.chunk_mut();
         let len = chunk.len();
-        match &mut chunk.instructions[index] {
-            Instruction::Jump { offset, .. } => {
+        match &mut chunk.instructions[index].kind {
+            InstructionKind::Jump { offset, .. } => {
                 *offset = (len - index) as i16;
             }
             instruction => panic!(
@@ -398,6 +422,32 @@ impl<'program> Compiler<'program> {
             .last_mut()
             .map(|function| &mut function.chunk)
             .unwrap_or(&mut self.main_chunk)
+    }
+
+    /// Compile a node, adding its instructions to the list
+    ///
+    /// TODO explain node tracking
+    ///
+    /// If an error occurs during compilation, it will be registered in the
+    /// compiler. Node types implement [`Compile::compile`], which fails
+    /// fast if a child has an error. This registers the error instead of
+    /// propagating it so parent and sibling nodes can keep compiling.
+    fn compile(&mut self, node: &impl Compile) {
+        self.node_stack.push(node.id());
+        let result = node.compile(self);
+        if let Err(error) = result {
+            self.register_error(error);
+        }
+        self.node_stack.pop();
+    }
+
+    /// Get the ID of the node currently being compiled
+    ///
+    /// # Panics
+    ///
+    /// Panic if no node is being compiled currently.
+    fn current_node(&self) -> NodeId {
+        *self.node_stack.last().expect("No node being compiled")
     }
 
     /// Declare an identifier for a local on the stack
@@ -452,7 +502,7 @@ impl<'program> Compiler<'program> {
             .unwrap_or(self.locals.len());
         let len = self.locals.drain(index..).count();
         for _ in 0..len {
-            self.push(Instruction::Pop);
+            self.push(InstructionKind::Pop);
         }
     }
 
@@ -480,8 +530,15 @@ impl<'program> Compiler<'program> {
     }
 
     /// Push an instruction into the current chunk
-    fn push(&mut self, instruction: Instruction) {
-        self.chunk_mut().instructions.push(instruction);
+    ///
+    /// This instruction will be attributed to the [current
+    /// node](Self::current_node).
+    fn push(&mut self, instruction: InstructionKind) {
+        let source_node = self.current_node();
+        self.chunk_mut().instructions.push(Instruction {
+            kind: instruction,
+            source_node,
+        });
     }
 
     /// Push a jump instruction into the current chunk
@@ -494,7 +551,7 @@ impl<'program> Compiler<'program> {
     fn push_jump(&mut self, condition: Option<JumpCondition>) -> JumpPatch {
         let chunk = self.chunk_mut();
         let index = chunk.len();
-        chunk.instructions.push(Instruction::Jump {
+        self.push(InstructionKind::Jump {
             condition,
             offset: 0,
         });
@@ -503,13 +560,13 @@ impl<'program> Compiler<'program> {
 
     /// Push a `PUSH` instruction to push a value
     fn push_value(&mut self, value: Value) {
-        self.push(Instruction::Push(value));
+        self.push(InstructionKind::Push(value));
     }
 
-    /// Generate and register a compile error at a node
-    fn register_error(&mut self, node: &impl Node, error: ParseErrorKind) {
+    /// Generate and register a compile error at the current node
+    fn register_error(&mut self, error: ParseErrorKind) {
         // Span could be unknown if the AST was generated dynamically
-        let span = self.program.spans.get(node.id());
+        let span = self.program.spans.get(self.current_node());
         self.errors.push(ParseError { error, span });
     }
 }
@@ -544,74 +601,63 @@ struct JumpPatch {
 /// Not all `Node` implementors must implement `Compile`. Sometimes it's easiest
 /// for a single implementation to handle multiple levels of the AST together.
 trait Compile: Node + Sized {
-    /// Compile this node into instructions
-    ///
-    /// If an error occurs during compilation, it will be registered in the
-    /// compiler. Node types implement [`Compile::compile_impl`], which fails
-    /// fast if a child has an error. This registers the error instead of
-    /// propagating it so parent and sibling nodes can keep compiling.
-    fn compile(&self, compiler: &mut Compiler) {
-        if let Err(error) = self.compile_impl(compiler) {
-            compiler.register_error(self, error);
-        }
-    }
-
     /// Compile this node into instructions, returning any errors
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind>;
+    ///
+    /// This should **not** be called directly from a parent node. Use
+    /// [`Compiler::compile`] instead, which will handle span tracking and
+    /// errors correctly.
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind>;
+}
+
+impl<T: Compile> Compile for Box<T> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+        (**self).compile(compiler)
+    }
 }
 
 impl Compile for Module {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         for statement in &self.statements {
-            statement.compile(compiler);
+            compiler.compile(statement);
         }
         Ok(())
     }
 }
 
 impl Compile for Statement {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         match &self.kind {
             StatementKind::Block(block) => {
                 compiler.enter_scope();
-                block.compile(compiler);
+                compiler.compile(block);
                 compiler.exit_scope();
             }
             StatementKind::Declaration(declaration) => {
-                declaration.compile(compiler);
+                compiler.compile(declaration);
             }
             StatementKind::Empty => {}
             StatementKind::Export(export_declaration) => {
-                export_declaration.compile(compiler);
+                compiler.compile(export_declaration);
             }
             StatementKind::Expression(expression) => {
-                expression.compile(compiler);
+                compiler.compile(expression);
                 // We don't need the resolved value, so toss it
-                compiler.push(Instruction::Pop);
+                compiler.push(InstructionKind::Pop);
             }
             StatementKind::If(if_statement) => {
-                if_statement.compile(compiler);
+                compiler.compile(if_statement);
             }
             StatementKind::Import(import_declaration) => {
-                import_declaration.compile(compiler);
+                compiler.compile(import_declaration);
             }
             StatementKind::Return(expression) => {
                 // Return value goes in the active slot
                 if let Some(expression) = expression {
-                    expression.compile(compiler);
+                    compiler.compile(expression);
                 } else {
                     compiler.push_value(Value::Undefined);
                 }
-                compiler.push(Instruction::Return);
+                compiler.push(InstructionKind::Return);
             }
         }
         Ok(())
@@ -619,49 +665,37 @@ impl Compile for Statement {
 }
 
 impl Compile for Block {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // New scope is NOT declared here, because this could be a function
         // body in which case it shares its scope with the parameters.
         for statement in &self.statements {
-            statement.compile(compiler);
+            compiler.compile(statement);
         }
         Ok(())
     }
 }
 
 impl Compile for Declaration {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         for variable in &self.variables {
-            variable.compile(compiler);
+            compiler.compile(variable);
         }
         Ok(())
     }
 }
 
 impl Compile for Variable {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // First put the value on the stack
-        self.init.compile(compiler);
+        compiler.compile(&self.init);
         // Then bind it
-        self.binding.compile(compiler);
+        compiler.compile(&self.binding);
         Ok(())
     }
 }
 
 impl Compile for Binding {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         match &self.kind {
             BindingKind::Identifier(identifier) => compiler.declare(identifier),
             BindingKind::Object { .. } => todo!("object binding"),
@@ -671,10 +705,7 @@ impl Compile for Binding {
 }
 
 impl Compile for ExportDeclaration {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // Exports are only allowed at the root scope, but the parser will
         // reject any other exports so we don't have to check here
         match &self.kind {
@@ -682,10 +713,10 @@ impl Compile for ExportDeclaration {
                 // Collect the set of names to export by checking what's added
                 // to the locals list
                 let start_len = compiler.locals.len();
-                declaration.compile(compiler);
+                compiler.compile(declaration);
                 for slot in start_len..compiler.locals.len() {
                     let identifier = &compiler.locals[slot].identifier;
-                    compiler.push(Instruction::ExportNamed {
+                    compiler.push(InstructionKind::ExportNamed {
                         identifier: identifier.clone(),
                         // TODO slots must be relative to stack frame
                         slot: Slot(slot),
@@ -693,8 +724,8 @@ impl Compile for ExportDeclaration {
                 }
             }
             ExportDeclarationKind::DefaultExpression(expression) => {
-                expression.compile(compiler);
-                compiler.push(Instruction::ExportDefault);
+                compiler.compile(expression);
+                compiler.push(InstructionKind::ExportDefault);
             }
         }
         Ok(())
@@ -704,13 +735,10 @@ impl Compile for ExportDeclaration {
 impl Compile for Expression {
     /// An expression's instructions will **always** leave a single additional
     /// value on the top of the stack, which is the expression's resolved value
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         match &self.kind {
             ExpressionKind::Parenthesized(expression) => {
-                expression.compile(compiler);
+                compiler.compile(expression);
             }
             ExpressionKind::Literal(literal) => {
                 let value = match literal {
@@ -722,11 +750,11 @@ impl Compile for Expression {
                     Literal::Int(i) => Value::Number(Number::Int(*i)),
                     // These two do NOT get the push instruction at the bottom
                     Literal::Array(array_literal) => {
-                        array_literal.compile(compiler);
+                        compiler.compile(array_literal);
                         return Ok(());
                     }
                     Literal::Object(object_literal) => {
-                        object_literal.compile(compiler);
+                        compiler.compile(object_literal);
                         return Ok(());
                     }
                 };
@@ -735,22 +763,22 @@ impl Compile for Expression {
             ExpressionKind::Template(_) => todo!(),
             ExpressionKind::Identifier(identifier) => {
                 if let Some(slot) = compiler.local_slot(identifier) {
-                    compiler.push(Instruction::PushReference(
+                    compiler.push(InstructionKind::PushReference(
                         Reference::Local(slot),
                     ));
                 } else {
                     // Identifier isn't known, so hopefully it's a global. If
                     // not we'll get a runtime error.
-                    compiler.push(Instruction::PushReference(
+                    compiler.push(InstructionKind::PushReference(
                         Reference::Global(identifier.identifier.clone()),
                     ));
                 }
             }
-            ExpressionKind::Call(call) => call.compile(compiler),
-            ExpressionKind::Property(access) => access.compile(compiler),
-            ExpressionKind::Function(function) => function.compile(compiler),
+            ExpressionKind::Call(call) => compiler.compile(call),
+            ExpressionKind::Property(access) => compiler.compile(access),
+            ExpressionKind::Function(function) => compiler.compile(function),
             ExpressionKind::Unary(_) => todo!(),
-            ExpressionKind::Binary(binary) => binary.compile(compiler),
+            ExpressionKind::Binary(binary) => compiler.compile(binary),
             ExpressionKind::Ternary(_) => todo!(),
         }
         Ok(())
@@ -758,19 +786,16 @@ impl Compile for Expression {
 }
 
 impl Compile for ArrayLiteral {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // Evaluate each element
         let mut spreads = vec![];
         for (i, element) in self.elements.iter().enumerate() {
-            element.expression.compile(compiler);
+            compiler.compile(&element.expression);
             if element.spread {
                 spreads.push(i);
             }
         }
-        compiler.push(Instruction::CollectArray {
+        compiler.push(InstructionKind::CollectArray {
             len: self.elements.len(),
             spreads: spreads.into(),
         });
@@ -779,10 +804,7 @@ impl Compile for ArrayLiteral {
 }
 
 impl Compile for ObjectLiteral {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // TODO explain
         let mut len_values = 0;
         let mut spreads = vec![];
@@ -798,21 +820,21 @@ impl Compile for ObjectLiteral {
                             compiler.push_value(identifier.to_value());
                         }
                         PropertyNameKind::Expression(expression) => {
-                            expression.compile(compiler);
+                            compiler.compile(expression);
                         }
                     }
 
-                    expression.compile(compiler);
+                    compiler.compile(expression);
                     len_values += 2;
                 }
                 ObjectPropertyKind::Spread(expression) => {
-                    expression.compile(compiler);
+                    compiler.compile(expression);
                     spreads.push(i);
                     len_values += 1;
                 }
             }
         }
-        compiler.push(Instruction::CollectObject {
+        compiler.push(InstructionKind::CollectObject {
             len_properties: self.properties.len(),
             len_values,
             spreads: spreads.into(),
@@ -822,10 +844,7 @@ impl Compile for ObjectLiteral {
 }
 
 impl Compile for FunctionDefinition {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // All this function's instructions go in a new chunk
         let function = CompiledFunction {
             id: compiler.function_id(),
@@ -841,8 +860,8 @@ impl Compile for FunctionDefinition {
         // Compile into the new function, then complete it
         compiler.function_stack.push(function);
         compiler.enter_scope(); // Each function is its own scope
-        self.parameters.compile(compiler);
-        self.body.compile(compiler);
+        compiler.compile(&self.parameters);
+        compiler.compile(&self.body);
         compiler.exit_scope();
         let function = compiler.function_stack.pop().expect("TODO");
         let id = function.id;
@@ -861,45 +880,36 @@ impl Compile for FunctionDefinition {
 }
 
 impl Compile for FunctionParameters {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // Args are passed as locals on the new frame: bind them
         for parameter in &self.parameters {
-            parameter.binding.compile(compiler);
+            compiler.compile(&parameter.binding);
             // TODO how handle init expression?
         }
         if let Some(rest) = &self.rest {
-            rest.binding.compile(compiler);
+            compiler.compile(&rest.binding);
         }
         Ok(())
     }
 }
 
 impl Compile for FunctionBody {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // Parameters should be on the stack already
         match self {
             FunctionBody::Expression(expression) => {
-                expression.compile(compiler);
+                compiler.compile(expression);
             }
-            FunctionBody::Block(block) => block.compile(compiler),
+            FunctionBody::Block(block) => compiler.compile(block),
         }
         Ok(())
     }
 }
 
 impl Compile for FunctionCall {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // Load the function pointer into the active slot
-        self.function.compile(compiler);
+        compiler.compile(&self.function);
 
         // If optional and fn is nullish, we'll skip the arg eval/call
         let jump_patch = if self.optional {
@@ -918,16 +928,16 @@ impl Compile for FunctionCall {
         // array literal instruction
         let mut spreads = vec![];
         for (i, argument) in self.arguments.iter().enumerate() {
-            argument.expression.compile(compiler);
+            compiler.compile(&argument.expression);
             if argument.spread {
                 spreads.push(i);
             }
         }
-        compiler.push(Instruction::CollectArray {
+        compiler.push(InstructionKind::CollectArray {
             len: self.arguments.len(),
             spreads: spreads.into(),
         });
-        compiler.push(Instruction::Call);
+        compiler.push(InstructionKind::Call);
 
         // Backpatch the jump offset
         if let Some(index) = jump_patch {
@@ -939,21 +949,18 @@ impl Compile for FunctionCall {
 }
 
 impl Compile for PropertyAccess {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // Property goes on top of the stack, target goes below
-        self.target.compile(compiler);
+        compiler.compile(&self.target);
         match &self.property.kind {
             PropertyNameKind::Identifier(identifier) => {
                 compiler.push_value(identifier.to_value());
             }
             PropertyNameKind::Expression(expression) => {
-                expression.compile(compiler);
+                compiler.compile(expression);
             }
         }
-        compiler.push(Instruction::Property {
+        compiler.push(InstructionKind::Property {
             optional: self.optional,
         });
         Ok(())
@@ -961,24 +968,18 @@ impl Compile for PropertyAccess {
 }
 
 impl Compile for BinaryOperation {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // Push the two operands on the stack
         // TODO some binary operators must short-circuit
-        self.lhs.compile(compiler);
-        self.rhs.compile(compiler);
-        compiler.push(Instruction::BinaryOperation(self.operator));
+        compiler.compile(&self.lhs);
+        compiler.compile(&self.rhs);
+        compiler.push(InstructionKind::BinaryOperation(self.operator));
         Ok(())
     }
 }
 
 impl Compile for If {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // https://craftinginterpreters.com/jumping-back-and-forth.html
         //
         // PUSH <condition>
@@ -987,13 +988,13 @@ impl Compile for If {
         // JUMP -----------+   |
         // ...else body... | <-+
         // ...rest... <----+
-        self.condition.compile(compiler);
+        compiler.compile(&self.condition);
 
         // We'll need to backpatch this offset
         let if_patch = compiler.push_jump(Some(JumpCondition::Falsy));
-        compiler.push(Instruction::Pop); // Toss the condition value
+        compiler.push(InstructionKind::Pop); // Toss the condition value
 
-        self.body.compile(compiler);
+        compiler.compile(&self.body);
 
         if let Some(else_body) = &self.else_body {
             // Add a jump from the end of the `then` to skip the `else`
@@ -1002,7 +1003,7 @@ impl Compile for If {
             // Initial jump must point to *after* the second jump
             compiler.backpatch_jump(if_patch);
 
-            else_body.compile(compiler);
+            compiler.compile(else_body);
             compiler.backpatch_jump(else_patch);
         } else {
             compiler.backpatch_jump(if_patch);
@@ -1013,10 +1014,7 @@ impl Compile for If {
 }
 
 impl Compile for ImportDeclaration {
-    fn compile_impl(
-        &self,
-        compiler: &mut Compiler,
-    ) -> Result<(), ParseErrorKind> {
+    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // Compile the module first
         match &self.module.kind {
             ImportModuleKind::Native(_) => {
@@ -1037,7 +1035,7 @@ impl Compile for ImportDeclaration {
                     Err(errors) => compiler.errors.extend(errors),
                 }
                 // Tell the VM to load that module and import from it
-                compiler.push(Instruction::ImportLocal {
+                compiler.push(InstructionKind::ImportLocal {
                     source: *source,
                     default: self.default.is_some(),
                     names: self

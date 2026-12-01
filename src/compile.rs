@@ -5,7 +5,9 @@ mod instruction;
 mod parse;
 
 pub use function::{CompiledFunction, FunctionId};
-pub use instruction::{Instruction, JumpCondition, Reference, Slot};
+pub use instruction::{
+    Instruction, InstructionKind, JumpCondition, Reference, Slot,
+};
 pub use parse::SUPPORTED_EXTENSIONS;
 
 use crate::{

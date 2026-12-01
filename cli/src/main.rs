@@ -47,7 +47,7 @@ fn run(args: Args) -> Result<(), petitscript::Error> {
 
     // TODO print other modules as well
     if args.print_ast {
-        print!("{}", program.root_source());
+        println!("{:#?}", program.root_source());
     }
     if args.print_code {
         print!("{}", program.root());

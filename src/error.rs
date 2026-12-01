@@ -547,7 +547,7 @@ impl RuntimeError {
             .primary_title(self.error.to_string())
             .element(Level::NOTE.message("most recent call last"))
             .elements(self.trace.iter().map(|frame| {
-                if let Some(span) = frame.span {
+                if let Some(span) = frame.called_from {
                     let source = self.sources.get(span.source_id);
                     Element::from(
                         Snippet::source(source.text())
@@ -743,8 +743,11 @@ pub struct StackTraceFrame {
     /// Location from which this function was *invoked*
     ///
     /// `None` if the function was invoked from native code, or if the span
-    /// couldn't be located. The latter indicates an internal bug.
-    pub span: Option<Span>,
+    /// couldn't be located. The latter indicates the AST was build
+    /// procedurally.
+    ///
+    /// TODO differentiate native code from built ASTs
+    pub called_from: Option<Span>,
     /// Name of the invoked function
     pub function_name: String,
 }

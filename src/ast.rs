@@ -128,7 +128,7 @@ pub use walk::{AstVisitor, IdentifierPosition, Walk};
 use crate::{name::NativeModuleName, source::SourceId};
 use std::{
     cell::Cell,
-    fmt::{self, Debug},
+    fmt::{self, Debug, Display},
     hash::Hash,
     ops::{Deref, DerefMut},
 };
@@ -1094,7 +1094,13 @@ impl NodeId {
 impl Debug for NodeId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The wrapper provides no debugging value, just clutter
-        self.0.fmt(f)
+        Display::fmt(self, f)
+    }
+}
+
+impl Display for NodeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "${}", self.0)
     }
 }
 
@@ -1114,4 +1120,10 @@ impl PartialEq for NodeId {
 pub trait Node {
     /// Get this node's ID
     fn id(&self) -> NodeId;
+}
+
+impl<T: Node> Node for Box<T> {
+    fn id(&self) -> NodeId {
+        (**self).id()
+    }
 }

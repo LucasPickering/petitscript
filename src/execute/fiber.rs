@@ -154,7 +154,7 @@ impl<'world> Fiber<'world> {
                     .unwrap_or(Function::ANONYMOUS)
                     .to_owned();
                 StackTraceFrame {
-                    span,
+                    called_from: span,
                     function_name,
                 }
             })

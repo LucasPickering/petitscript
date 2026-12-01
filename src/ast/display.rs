@@ -859,12 +859,11 @@ impl_display! {
 mod tests {
     use super::*;
     use crate::{
-        Source,
         ast::{IntoExpression, IntoStatement},
         util::ResultExt,
     };
     use pretty_assertions::assert_eq;
-    use std::{fmt::Display, sync::Arc};
+    use std::fmt::Display;
     use test_case::test_case;
 
     /// Test stringification of AST nodes
@@ -950,18 +949,13 @@ mod tests {
     #[test_case("function f(...z) {}"; "function varargs")]
     #[test_case("x?.y"; "property access optional")]
     fn display_round_trip(source_code: &str) {
-        let parsed = Source::raw(source_code).parse().unwrap_display();
+        let parsed = source_code.parse::<Module>().unwrap_display();
         // This line is what we're testing!! The source codes won't be textually
         // equal, but they should be semantically equal
-        let stringified: Arc<str> = parsed.root_source().to_string().into();
-        let reparsed =
-            Source::raw(stringified.clone()).parse().unwrap_display();
+        let stringified = parsed.to_string();
+        let reparsed = stringified.parse::<Module>().unwrap_display();
         // Node IDs should all match because the AST is parsed in the same order
-        assert_eq!(
-            parsed.root_source(),
-            reparsed.root_source(),
-            "{stringified}"
-        );
+        assert_eq!(parsed, reparsed, "{stringified}");
     }
 
     /// Test `Escape`

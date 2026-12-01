@@ -87,7 +87,7 @@ macro_rules! as_expression {
     };
 }
 
-impl ParseContext<'_> {
+impl ParseContext {
     /// Generate and register a transformation error at a node
     fn register_error(
         &mut self,
@@ -107,7 +107,7 @@ impl ParseContext<'_> {
     /// This will convert the given oxc node's span to [`Span`], then insert it
     /// into the table. Use this for all transformed nodes.
     fn id(&mut self, node: &impl GetSpan) -> NodeId {
-        self.node_id_inner(self.map_span(node.span()))
+        self.id_inner(self.map_span(node.span()))
     }
 
     /// Generate a new node ID for a node overlapping an *already transformed
@@ -122,13 +122,12 @@ impl ParseContext<'_> {
             .spans
             .get(node.id())
             .expect("TODO error! node should already be in the map");
-        self.node_id_inner(span)
+        self.id_inner(span)
     }
 
-    // TODO combine with node_id(). Maybe a separate fn to map oxc->our Span
-    fn node_id_inner(&mut self, span: Span) -> NodeId {
-        let id = NodeId(*self.next_node_id);
-        *self.next_node_id += 1;
+    fn id_inner(&mut self, span: Span) -> NodeId {
+        let id = NodeId(self.next_node_id);
+        self.next_node_id += 1;
         self.spans.insert(id, span);
         id
     }
@@ -965,7 +964,6 @@ impl Transform for oxc::Function<'_> {
         };
 
         let identifier = identifier.transform(context)?;
-        let name = identifier.identifier.clone();
         let binding = Binding {
             id: context.id_from(&identifier),
             kind: BindingKind::Identifier(identifier),
@@ -982,10 +980,11 @@ impl Transform for oxc::Function<'_> {
         // declaration in the PS AST, for simplicity
         let function = FunctionDefinition {
             id: context.id(self),
-            name: Some(name),
             parameters,
             body,
-            captures: [].into(), // Captures are populated post-parse
+            // Name and captures are populated downstream in the compiler
+            name: None,
+            captures: [].into(),
         };
         let init = Expression {
             id: context.id_from(&function),

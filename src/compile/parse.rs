@@ -18,7 +18,7 @@ use oxc_allocator::Allocator;
 use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_span::SourceType;
-use std::{borrow::Cow, collections::HashMap};
+use std::{borrow::Cow, collections::HashMap, str::FromStr};
 
 /// File extensions that can be imported as a local module
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["js", "ts"];
@@ -28,17 +28,7 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &["js", "ts"];
 /// Collect all imported sources along the way as well, inserting them into the
 /// source table.
 pub fn parse(source: Source) -> Result<ParsedProgram, ParseErrors> {
-    let mut sources = SourceTable::new(source);
-    let source_id = sources.root_id();
-    let mut spans = SpanTable::default();
-    let mut context = ParseContext {
-        sources: &mut sources,
-        current_source_id: source_id,
-        next_node_id: &mut 0,
-        unparsed_modules: vec![],
-        errors: vec![],
-        spans: &mut spans,
-    };
+    let mut context = ParseContext::new(source);
     // Parse the root
     let root_module = parse_module(&mut context);
     // Parse all imported modules until there's nothing left to parse
@@ -51,22 +41,13 @@ pub fn parse(source: Source) -> Result<ParsedProgram, ParseErrors> {
     }
 
     // If any errors occurred, the returned module is invalid
-    if context.errors.is_empty() {
-        Ok(ParsedProgram {
-            imports: imported_modules,
-            root: root_module,
-            sources,
-            spans,
-        })
-    } else {
-        Err(ParseErrors {
-            errors: context.errors,
-            // Store the entire source table. We pack all parse errors together,
-            // so we need access to all sources during error rendering. See
-            // SourceTable's impl of miette::SourceCode
-            sources: context.sources.clone(),
-        })
-    }
+    let context = context.check_errors()?;
+    Ok(ParsedProgram {
+        imports: imported_modules,
+        root: root_module,
+        sources: context.sources,
+        spans: context.spans,
+    })
 }
 
 /// Helper for parsing a single module
@@ -113,9 +94,9 @@ fn parse_module(context: &mut ParseContext) -> Module {
 /// Context object to be passed around to every transformation. Each parsed
 /// source gets a new context, but the mutable references are passed between
 /// contexts.
-struct ParseContext<'a> {
+struct ParseContext {
     /// All sources that have been reached so far in the parse
-    sources: &'a mut SourceTable,
+    sources: SourceTable,
     /// The source of the module currently being parsed
     current_source_id: SourceId,
     /// Next node ID to hand out
@@ -124,21 +105,35 @@ struct ParseContext<'a> {
     /// assign it this ID then increment this count. This is a mutable
     /// reference so we can share it between contexts of different sources,
     /// allowing node IDs to be unique across the entire AST.
-    next_node_id: &'a mut u32,
+    next_node_id: u32,
+    /// TODO explain error collection
+    errors: Vec<ParseError>,
+    /// A map of each transformed node's source span. This will contain an
+    /// entry for every node ID that's been handed out.
+    spans: SpanTable,
     /// FILO queue of imported local modules that have yet to be parsed
     ///
     /// Imports push onto this queue and the root parse operation pops off
     /// until the queue is empty. This does *not* include the module currently
     /// being parsed.
     unparsed_modules: Vec<SourceId>,
-    /// TODO explain error collection
-    errors: Vec<ParseError>,
-    /// A map of each transformed node's source span. This will contain an
-    /// entry for every node ID that's been handed out.
-    spans: &'a mut SpanTable,
 }
 
-impl ParseContext<'_> {
+impl ParseContext {
+    fn new(root_source: Source) -> Self {
+        let sources = SourceTable::new(root_source);
+        let source_id = sources.root_id();
+        let spans = SpanTable::default();
+        Self {
+            sources,
+            current_source_id: source_id,
+            next_node_id: 0,
+            errors: vec![],
+            spans,
+            unparsed_modules: vec![],
+        }
+    }
+
     /// Current source being parsed
     fn current_source(&self) -> &Source {
         self.sources.get(self.current_source_id)
@@ -149,6 +144,24 @@ impl ParseContext<'_> {
         let id = self.sources.insert(source);
         self.unparsed_modules.push(id);
         id
+    }
+
+    /// Check if any errors occurred during parsing
+    ///
+    /// If there are errors, pack them into a [`ParseErrors`]. If not, return
+    /// `self` unmodified.
+    fn check_errors(self) -> Result<Self, ParseErrors> {
+        if self.errors.is_empty() {
+            Ok(self)
+        } else {
+            Err(ParseErrors {
+                errors: self.errors,
+                // Store the entire source table. We pack all parse errors
+                // together, so we need access to all sources during error
+                // rendering.
+                sources: self.sources.clone(),
+            })
+        }
     }
 
     /// Map an [`oxc_span::Span`] to a PetitScript [`Span`]
@@ -179,6 +192,18 @@ impl ParseContext<'_> {
             error,
             span: Some(span),
         }
+    }
+}
+
+impl FromStr for Module {
+    type Err = ParseErrors;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let mut context = ParseContext::new(s.into());
+        // Parse just the root module. If it imports stuff, we'll ignore them
+        let module = parse_module(&mut context);
+        context.check_errors()?;
+        Ok(module)
     }
 }
 

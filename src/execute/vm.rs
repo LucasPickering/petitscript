@@ -4,8 +4,8 @@ use crate::{
     Exports, Value, World,
     ast::{BinaryOperator, Identifier},
     compile::{
-        Chunk, CompiledFunction, CompiledModule, Instruction, JumpCondition,
-        Reference, Slot,
+        Chunk, CompiledFunction, CompiledModule, FunctionId, Instruction,
+        JumpCondition, Reference, Slot,
     },
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
     source::SourceId,
@@ -19,48 +19,33 @@ use std::{
 
 /// TODO
 pub fn run(world: &World) -> Result<Exports, RuntimeError> {
-    let mut stack = VirtualMachine::new(world.program.root(), world);
-    stack.execute().map_err(|error| RuntimeError {
-        error,
-        sources: world.program.sources().clone(),
-        trace: StackTrace::default(), // TODO
-    })?;
-
-    /*
-    TODO keep this? needs to be adapted for locals
-    // Every STATEMENT execution should be zero-sum on the stack, so it must be
-    // empty by the end. Anything else indicates a bug.
-    assert_eq!(
-        stack.stack.as_slice(),
-        [],
-        "Stack must be empty after execution"
-    );
-    */
-
-    Ok(stack.exports)
+    let mut vm = VirtualMachine::default();
+    vm.execute(world, world.program.root())
+        .map_err(|error| RuntimeError {
+            error,
+            sources: world.program.sources().clone(),
+            trace: StackTrace::default(), // TODO
+        })?;
+    Ok(vm.exports)
 }
 
-/// A stack-based virtual machine for executing a compiled PetitScript program
+/// A stack-based virtual machine for executing a compiled PetitScript module
 ///
 /// This is loosely modeled on the [bytecode virtual machine from Crafting
 /// Interpreters](https://craftinginterpreters.com/a-bytecode-virtual-machine.html).
 /// Rather than representing instructions as encoded bytes, this uses the
 /// [`Instruction`] enum. This works because compiled programs never need to be
 /// represented on disk. Programs are always parsed and compiled JIT.
-#[derive(Debug)]
-struct VirtualMachine<'world> {
-    /// Module currently executing
+///
+/// One VM instance is created for each executed module. This ensures they keep
+/// isolated state.
+#[derive(Debug, Default)]
+struct VirtualMachine {
+    /// Function call frames
     ///
-    /// Each local module gets its own VM instance. When an imported module is
-    /// done executing, its VM is tossed with the imports rolled up into the
-    /// parent.
-    module: &'world CompiledModule,
-    /// World that this machine is executing in
-    world: &'world World,
-
-    // Mutable state
-    /// TODO
-    call_stack: Vec<CallFrame<'world>>,
+    /// A new frame is pushed when a function is called, and popped when the
+    /// function returns.
+    call_stack: Vec<CallFrame>,
     /// Exported values
     ///
     /// This is built procedurally as we execute and is the final result of
@@ -83,33 +68,28 @@ struct VirtualMachine<'world> {
     /// temporaries (for expression evaluation) as well as locals. This is akin
     /// to The Stack (of Stack & Heap fame) for native programs.
     ///
-    /// TODO explain frames
+    /// The stack is delineated into frames, with one frame per function call.
+    /// `self.call_stack` defines the boundaries between frames.
     value_stack: Vec<Value>,
 }
 
-impl<'world> VirtualMachine<'world> {
-    fn new(module: &'world CompiledModule, world: &'world World) -> Self {
-        Self {
-            module,
-            world,
-            call_stack: vec![],
-            exports: Exports::default(),
-            imports: HashMap::new(),
-            program_counter: 0,
-            value_stack: vec![],
-        }
-    }
-
+impl VirtualMachine {
     /// Execute the machine to completion
-    fn execute(&mut self) -> Result<(), RuntimeErrorKind> {
+    ///
+    /// This takes `world` and `module` as arguments rather than storing them
+    /// in the VM to detach their lifetimes from the mutable VM state.
+    fn execute(
+        &mut self,
+        world: &World,
+        module: &CompiledModule,
+    ) -> Result<(), RuntimeErrorKind> {
         // This loop runs until we hit the end of the current chunk. Instruction
         // execution can push/pop chunks and modify the program counter, so this
         // is not necessarily linear start-to-finish.
         while let Some(instruction) =
-            self.chunk().instructions.get(self.program_counter)
+            self.chunk(module).instructions.get(self.program_counter)
         {
-            // TODO remove clone - requires separating program from vm state
-            self.execute_one(&instruction.clone())?;
+            self.execute_one(world, module, instruction)?;
         }
         Ok(())
     }
@@ -119,6 +99,8 @@ impl<'world> VirtualMachine<'world> {
     /// This will automatically advance the program counter
     fn execute_one(
         &mut self,
+        world: &World,
+        module: &CompiledModule,
         instruction: &Instruction,
     ) -> Result<(), RuntimeErrorKind> {
         let pc = self.program_counter;
@@ -126,7 +108,7 @@ impl<'world> VirtualMachine<'world> {
             Instruction::BinaryOperation(operator) => {
                 self.binary_operator(*operator);
             }
-            Instruction::Call => self.call()?,
+            Instruction::Call => self.call(world, module)?,
             Instruction::CollectArray { len, spreads } => {
                 // Elements are sliced off in the order they were pushed, so we
                 // don't need to reverse
@@ -178,21 +160,25 @@ impl<'world> VirtualMachine<'world> {
                 source,
                 default,
                 names,
-            } => self.import(*source, *default, names)?,
+            } => self.import(world, *source, *default, names)?,
             Instruction::Jump { condition, offset } => {
                 self.jump(*condition, *offset);
             }
             Instruction::Pop => {
                 self.pop();
             }
-            Instruction::Property { optional } => self.property(*optional)?,
+            Instruction::Property { optional } => {
+                self.property(world, *optional)?;
+            }
             Instruction::Push(value) => self.push(value.clone()),
             Instruction::PushReference(reference) => {
                 let value = match reference {
                     // This identifier isn't bound to a local, so hopefully it's
                     // a global provided by the engine. If
                     // not, that's an error.
-                    Reference::Global(identifier) => self.global(identifier)?,
+                    Reference::Global(identifier) => {
+                        self.global(world, identifier)?
+                    }
                     Reference::Local(slot) => self.local(*slot),
                 };
                 self.push(value.clone());
@@ -208,7 +194,7 @@ impl<'world> VirtualMachine<'world> {
 
         // When we hit the end of the current function, implicitly return
         if !self.call_stack.is_empty()
-            && self.program_counter >= self.chunk().len()
+            && self.program_counter >= self.chunk(module).len()
         {
             self.push(Value::Undefined); // Push return value
             self.return_();
@@ -244,29 +230,30 @@ impl<'world> VirtualMachine<'world> {
     /// Call a function
     ///
     /// The args should be the active value with the function right under that.
-    fn call(&mut self) -> Result<(), RuntimeErrorKind> {
+    fn call(
+        &mut self,
+        world: &World,
+        module: &CompiledModule,
+    ) -> Result<(), RuntimeErrorKind> {
         // TODO it's an internal error if this isn't an array - panic?
         let arguments = Vec::from_iter(self.pop().try_into_array()?);
         let function = self.pop().try_into_function()?;
         match function.inner() {
             FunctionInner::User { .. } => todo!(),
             FunctionInner::UserVm { id, .. } => {
-                let function = self.module.function(*id);
+                let function = module.function(*id);
                 self.call_user_fn(function, arguments);
             }
             // TODO make sure these are traced
             FunctionInner::Native { function, .. } => {
-                let return_value = function.call(self.world, arguments)?;
+                let return_value = function.call(world, arguments)?;
                 self.push(return_value);
             }
             FunctionInner::Bound {
                 function, receiver, ..
             } => {
-                let return_value = function.call(
-                    self.world,
-                    Value::clone(receiver),
-                    arguments,
-                )?;
+                let return_value =
+                    function.call(world, Value::clone(receiver), arguments)?;
                 self.push(return_value);
             }
         }
@@ -280,12 +267,12 @@ impl<'world> VirtualMachine<'world> {
     /// counter to it.
     fn call_user_fn(
         &mut self,
-        function: &'world CompiledFunction,
+        function: &CompiledFunction,
         arguments: Vec<Value>,
     ) {
         // Init a new stack frame to put the args in
         self.call_stack.push(CallFrame {
-            function,
+            function: function.id,
             value_index: self.value_stack.len(),
             return_index: self.program_counter + 1,
         });
@@ -307,11 +294,11 @@ impl<'world> VirtualMachine<'world> {
     }
 
     /// Get the chunk currently executing
-    fn chunk(&self) -> &Chunk {
+    fn chunk<'world>(&self, module: &'world CompiledModule) -> &'world Chunk {
         self.call_stack
             .last()
-            .map(|frame| &frame.function.chunk)
-            .unwrap_or(self.module.main_chunk())
+            .map(|frame| &module.function(frame.function).chunk)
+            .unwrap_or(module.main_chunk())
     }
 
     /// Get the start index of the current frame on the stack
@@ -343,11 +330,12 @@ impl<'world> VirtualMachine<'world> {
     /// ## Errors
     ///
     /// Return an error if the identifier is not bound by the engine.
-    fn global(
+    fn global<'world>(
         &self,
+        world: &'world World,
         identifier: &Identifier,
-    ) -> Result<&Value, RuntimeErrorKind> {
-        self.world.engine.globals.get(identifier).ok_or_else(|| {
+    ) -> Result<&'world Value, RuntimeErrorKind> {
+        world.engine.globals.get(identifier).ok_or_else(|| {
             RuntimeErrorKind::UnboundReference {
                 identifier: identifier.clone(),
             }
@@ -360,18 +348,19 @@ impl<'world> VirtualMachine<'world> {
     /// See [`Instruction::ImportLocal`] to explain the params.
     fn import(
         &mut self,
+        world: &World,
         source: SourceId,
         default: bool,
         names: &[Identifier],
     ) -> Result<(), RuntimeErrorKind> {
         if !self.imports.contains_key(&source) {
             // Module is already imported; subsequent imports do nothing
-            let module = self.world.program.module(source).expect("TODO");
+            let module = world.program.module(source).expect("TODO");
             // Spawn a sub-VM
             // TODO initialize sub-VM with our imports to de-duplicate
             // E.g. a -> b, a -> c -> b: b should only import once
-            let mut vm = VirtualMachine::new(module, self.world);
-            vm.execute()?;
+            let mut vm = VirtualMachine::default();
+            vm.execute(world, module)?;
             // Flatten sub-imports, then add the executed module
             self.imports.extend(vm.imports);
             self.imports.insert(source, vm.exports);
@@ -456,7 +445,11 @@ impl<'world> VirtualMachine<'world> {
     /// The property is the active value, the target is the value below that.
     /// Both will be popped, and the accessed value is pushed to the active
     /// slot.
-    fn property(&mut self, optional: bool) -> Result<(), RuntimeErrorKind> {
+    fn property(
+        &mut self,
+        world: &World,
+        optional: bool,
+    ) -> Result<(), RuntimeErrorKind> {
         let property = self.pop();
         let target = self.pop();
 
@@ -492,11 +485,8 @@ impl<'world> VirtualMachine<'world> {
                 // If the key isn't a string, we know it won't be in the
                 // prototype so we can bail out
                 let name = property.as_str()?;
-                let function = self
-                    .world
-                    .engine
-                    .globals
-                    .get_prototype(target.type_(), name)?;
+                let function =
+                    world.engine.globals.get_prototype(target.type_(), name)?;
                 Some(Function::bound(name, function.clone(), target).into())
             })
             .unwrap_or_default();
@@ -527,8 +517,11 @@ impl<'world> VirtualMachine<'world> {
 
 /// TODO
 #[derive(Debug)]
-struct CallFrame<'world> {
-    function: &'world CompiledFunction,
+struct CallFrame {
+    /// ID of the called function
+    ///
+    /// Can't store the actual function here because of lifetime woes.
+    function: FunctionId,
     /// Index of the first value on the value stack included in this frame
     value_index: usize,
     /// Index of the instruction to return to in the parent call frame's chunk

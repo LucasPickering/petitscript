@@ -66,7 +66,7 @@ fn compile_module(
 /// Executable instruction for the stack VM
 ///
 /// A compiled program is a flat list of instructions.
-#[derive(Clone, Debug)] // TODO remove clone
+#[derive(Debug)]
 pub enum Instruction {
     /// Pop the top two values and apply an operation to them
     ///
@@ -248,7 +248,7 @@ impl Display for Instruction {
 ///
 /// Conditions are evaluated on the value in the active slot, but it will *not*
 /// be popped.
-#[derive(Copy, Clone, Debug)] // TODO remove clone
+#[derive(Copy, Clone, Debug)]
 pub enum JumpCondition {
     /// Value is falsy
     Falsy,
@@ -266,7 +266,7 @@ impl Display for JumpCondition {
 }
 
 /// Reference to a bound value
-#[derive(Clone, Debug)] // TODO remove clone
+#[derive(Debug)]
 pub enum Reference {
     /// Reference a global value by identifier
     ///

@@ -125,7 +125,7 @@ pub use crate::name::Identifier;
 pub use build::{IntoExpression, IntoNode, IntoStatement};
 pub use walk::{AstVisitor, IdentifierPosition, Walk};
 
-use crate::{name::NativeModuleName, source::SourceId};
+use crate::{name::NativeModuleName, source::SourceId, util::impl_id};
 use std::{
     cell::Cell,
     fmt::{self, Debug, Display},
@@ -1049,8 +1049,8 @@ impl Node for IdentifierNode {
 // Hash is safe because PartialEq is non-standard only in a very limited and
 // intentional context.
 #[expect(clippy::derived_hash_with_manual_eq)]
-#[derive(Copy, Clone, Eq, Hash)]
-pub struct NodeId(pub u32);
+#[derive(Copy, Clone, Default, Eq, Hash)]
+pub struct NodeId(u32);
 
 impl NodeId {
     thread_local! {
@@ -1090,6 +1090,8 @@ impl NodeId {
         out
     }
 }
+
+impl_id!(NodeId);
 
 impl Debug for NodeId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

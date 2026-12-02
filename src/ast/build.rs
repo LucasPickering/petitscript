@@ -10,19 +10,23 @@
 //!
 //! TODO that's not actually true, but it's aspirational ^
 
-use crate::ast::{
-    Argument, ArrayElement, ArrayLiteral, ArrayPatternElement,
-    ArrayPatternElementKind, BinaryOperation, BinaryOperator, Binding,
-    BindingKind, Block, Declaration, ExportDeclaration, ExportDeclarationKind,
-    Expression, ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
-    FunctionParameter, FunctionParameters, Identifier, IdentifierNode,
-    ImportDeclaration, ImportModule, ImportModuleKind, ImportNamed, Literal,
-    Module, Node, NodeId, ObjectLiteral, ObjectPatternElement, ObjectProperty,
-    ObjectPropertyKind, PropertyAccess, PropertyName, PropertyNameKind,
-    Statement, StatementKind, TemplateChunk, TemplateChunkKind,
-    TemplateLiteral, Variable,
+use crate::{
+    ast::{
+        Argument, ArrayElement, ArrayLiteral, ArrayPatternElement,
+        ArrayPatternElementKind, BinaryOperation, BinaryOperator, Binding,
+        BindingKind, Block, Declaration, ExportDeclaration,
+        ExportDeclarationKind, Expression, ExpressionKind, FunctionBody,
+        FunctionCall, FunctionDefinition, FunctionParameter,
+        FunctionParameters, Identifier, IdentifierNode, ImportDeclaration,
+        ImportModule, ImportModuleKind, ImportNamed, Literal, Module, Node,
+        NodeId, ObjectLiteral, ObjectPatternElement, ObjectProperty,
+        ObjectPropertyKind, PropertyAccess, PropertyName, PropertyNameKind,
+        Statement, StatementKind, TemplateChunk, TemplateChunkKind,
+        TemplateLiteral, Variable,
+    },
+    util::Id,
 };
-use std::cell::Cell;
+use std::cell::RefCell;
 
 /// Generate a new [`NodeId`]
 ///
@@ -34,12 +38,10 @@ use std::cell::Cell;
 /// To ignore IDs on equality checks, see [`NodeId::with_equal_ids`].
 fn next_id() -> NodeId {
     thread_local! {
-        static NEXT_NODE_ID: Cell<u32> = const { Cell::new(0) };
+        static NEXT_NODE_ID: RefCell<NodeId> = RefCell::default();
     }
 
-    let id = NEXT_NODE_ID.get();
-    NEXT_NODE_ID.set(id + 1);
-    NodeId(id)
+    NEXT_NODE_ID.with_borrow_mut(NodeId::increment)
 }
 
 impl Block {

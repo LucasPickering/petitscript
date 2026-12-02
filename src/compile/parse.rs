@@ -9,10 +9,11 @@ mod transform;
 
 use crate::{
     Source,
-    ast::Module,
+    ast::{Module, NodeId},
     compile::ParsedProgram,
     error::{ParseError, ParseErrorKind, ParseErrors},
     source::{SourceId, SourceTable, Span, SpanTable},
+    util::Id,
 };
 use oxc_allocator::Allocator;
 use oxc_diagnostics::OxcDiagnostic;
@@ -105,7 +106,7 @@ struct ParseContext {
     /// assign it this ID then increment this count. This is a mutable
     /// reference so we can share it between contexts of different sources,
     /// allowing node IDs to be unique across the entire AST.
-    next_node_id: u32,
+    next_node_id: NodeId,
     /// TODO explain error collection
     errors: Vec<ParseError>,
     /// A map of each transformed node's source span. This will contain an
@@ -127,7 +128,7 @@ impl ParseContext {
         Self {
             sources,
             current_source_id: source_id,
-            next_node_id: 0,
+            next_node_id: NodeId::INITIAL,
             errors: vec![],
             spans,
             unparsed_modules: vec![],

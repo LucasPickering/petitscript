@@ -22,7 +22,7 @@ use crate::{
     compile::{SUPPORTED_EXTENSIONS, parse::ParseContext},
     error::{ParseError, ParseErrorKind, Unsupported},
     source::Span,
-    util::OptionExt,
+    util::{Id, OptionExt},
 };
 use oxc_ast::ast::{self as oxc};
 use oxc_span::GetSpan;
@@ -126,8 +126,7 @@ impl ParseContext {
     }
 
     fn id_inner(&mut self, span: Span) -> NodeId {
-        let id = NodeId(self.next_node_id);
-        self.next_node_id += 1;
+        let id = self.next_node_id.increment();
         self.spans.insert(id, span);
         id
     }

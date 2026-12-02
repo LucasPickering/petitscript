@@ -16,6 +16,7 @@ use crate::{
     },
     error::{ParseError, ParseErrorKind, ParseErrors},
     source::SourceId,
+    util::Id,
     value::{Function, Number},
 };
 use std::{
@@ -366,7 +367,7 @@ struct Compiler<'program> {
     /// instructions go in `self.functions`.
     main_chunk: Chunk,
     /// ID of the next function to define
-    next_function_id: u16,
+    next_function_id: FunctionId,
     /// Track the node being compiled
     ///
     /// Each new node in the AST is compiled is pushed onto the stack. This
@@ -387,7 +388,7 @@ impl<'program> Compiler<'program> {
             imports: HashMap::new(),
             locals: vec![],
             main_chunk: Chunk::default(),
-            next_function_id: 0,
+            next_function_id: FunctionId::INITIAL,
             node_stack: vec![],
             program,
         }
@@ -504,13 +505,6 @@ impl<'program> Compiler<'program> {
         for _ in 0..len {
             self.push(InstructionKind::Pop);
         }
-    }
-
-    /// Generate a new unique function ID
-    fn function_id(&mut self) -> FunctionId {
-        let id = self.next_function_id;
-        self.next_function_id += 1;
-        FunctionId(id)
     }
 
     /// Get the slot index of a local variable by identifier
@@ -847,7 +841,7 @@ impl Compile for FunctionDefinition {
     fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // All this function's instructions go in a new chunk
         let function = CompiledFunction {
-            id: compiler.function_id(),
+            id: compiler.next_function_id.increment(),
             name: self
                 .name
                 .as_ref()

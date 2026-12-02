@@ -8,6 +8,7 @@ use crate::{
         Variable,
     },
     compile::Chunk,
+    util::impl_id,
     value::Function,
 };
 use indexmap::IndexSet;
@@ -15,7 +16,9 @@ use std::fmt::{self, Display};
 
 /// TODO
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
-pub struct FunctionId(pub(super) u16);
+pub struct FunctionId(u16);
+
+impl_id!(FunctionId);
 
 /// A function compiled to its instructions
 ///

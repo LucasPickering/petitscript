@@ -31,21 +31,22 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &["js", "ts"];
 pub fn parse(source: Source) -> Result<ParsedProgram, ParseErrors> {
     let mut context = ParseContext::new(source);
     // Parse the root
-    let root_module = parse_module(&mut context);
-    // Parse all imported modules until there's nothing left to parse
     // TODO detect import cycles here
-    let mut imported_modules = HashMap::new();
+    let root_module = parse_module(&mut context);
+    let root_module_id = context.sources.root_id().into();
+    let mut modules = HashMap::from_iter([(root_module_id, root_module)]);
+    // Keep parsing imported modules until there's nothing left to parse
     while let Some(source_id) = context.unparsed_modules.pop() {
         context.current_source_id = source_id;
         let module = parse_module(&mut context);
-        imported_modules.insert(source_id, module);
+        modules.insert(source_id.into(), module);
     }
 
     // If any errors occurred, the returned module is invalid
     let context = context.check_errors()?;
     Ok(ParsedProgram {
-        imports: imported_modules,
-        root: root_module,
+        modules,
+        root_module_id,
         sources: context.sources,
         spans: context.spans,
     })
@@ -96,10 +97,10 @@ fn parse_module(context: &mut ParseContext) -> Module {
 /// source gets a new context, but the mutable references are passed between
 /// contexts.
 struct ParseContext {
-    /// All sources that have been reached so far in the parse
-    sources: SourceTable,
     /// The source of the module currently being parsed
     current_source_id: SourceId,
+    /// TODO explain error collection
+    errors: Vec<ParseError>,
     /// Next node ID to hand out
     ///
     /// Each AST node gets a unique ID. Every time we generate a new node, we
@@ -107,8 +108,8 @@ struct ParseContext {
     /// reference so we can share it between contexts of different sources,
     /// allowing node IDs to be unique across the entire AST.
     next_node_id: NodeId,
-    /// TODO explain error collection
-    errors: Vec<ParseError>,
+    /// All sources that have been reached so far in the parse
+    sources: SourceTable,
     /// A map of each transformed node's source span. This will contain an
     /// entry for every node ID that's been handed out.
     spans: SpanTable,
@@ -123,13 +124,12 @@ struct ParseContext {
 impl ParseContext {
     fn new(root_source: Source) -> Self {
         let sources = SourceTable::new(root_source);
-        let source_id = sources.root_id();
         let spans = SpanTable::default();
         Self {
-            sources,
-            current_source_id: source_id,
-            next_node_id: NodeId::INITIAL,
+            current_source_id: sources.root_id(),
             errors: vec![],
+            next_node_id: NodeId::INITIAL,
+            sources,
             spans,
             unparsed_modules: vec![],
         }
@@ -233,7 +233,7 @@ mod tests {
         // Put it in a block to treat it as an expression.
         let expected = Module::new([Block::new([expected.into_expr()])]);
         let actual = parse(format!("{{ {source}; }}").into()).unwrap_display();
-        NodeId::with_all_equal(|| assert_eq!(actual.root, expected));
+        NodeId::with_all_equal(|| assert_eq!(actual.root(), &expected));
     }
 
     /// If multiple AST nodes cannot be transformed, we should get errors for

@@ -14,11 +14,19 @@ use crate::{
 use indexmap::IndexSet;
 use std::fmt::{self, Display};
 
-/// TODO
-#[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+/// Unique ID for a function
+///
+/// This ID is unique among all functions, across all modules, in a program.
+#[derive(Copy, Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct FunctionId(u16);
 
 impl_id!(FunctionId);
+
+impl Display for FunctionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "f{}", self.0)
+    }
+}
 
 /// A function compiled to its instructions
 ///
@@ -321,7 +329,7 @@ mod tests {
             expected_statement_2,
             expected_statement_3,
         ]);
-        NodeId::with_all_equal(|| assert_eq!(program.root, expected));
+        NodeId::with_all_equal(|| assert_eq!(program.root(), &expected));
     }
 
     /// Test closure capturing
@@ -394,6 +402,6 @@ mod tests {
             )
             .into_stmt(),
         ]);
-        NodeId::with_all_equal(|| assert_eq!(program.root, expected));
+        NodeId::with_all_equal(|| assert_eq!(program.root(), &expected));
     }
 }

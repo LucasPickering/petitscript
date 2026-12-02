@@ -41,7 +41,7 @@
 //! Overall, storing IDs inline and metadata separately adds flexibility to
 //! cover the two main use cases:
 //! - ASTs parsed from source code
-//! - ASTs generated programatically
+//! - ASTs generated programatically (constructed ASTs)
 //!
 //! # Collection Types
 //!

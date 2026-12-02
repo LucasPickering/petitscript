@@ -1,14 +1,13 @@
 //! Stack machine interpreter
 
 use crate::{
-    Exports, Value, World,
+    Exports, Program, Value, World,
     ast::{BinaryOperator, Identifier},
     compile::{
-        Chunk, CompiledFunction, CompiledModule, FunctionId, Instruction,
-        InstructionKind, JumpCondition, Reference, Slot,
+        CompiledFunction, FunctionId, Instruction, InstructionKind,
+        JumpCondition, ModuleId, Reference, Slot,
     },
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
-    source::SourceId,
     value::{Array, Function, Number, Object, function::FunctionInner},
 };
 use std::{
@@ -19,16 +18,13 @@ use std::{
 
 /// TODO
 pub fn run(world: &World) -> Result<Exports, RuntimeError> {
-    let mut imports = HashMap::new();
-    let mut vm = VirtualMachine::new(&mut imports);
-    vm.execute(world, world.program.root()).map_err(|error| {
-        RuntimeError {
-            error,
-            sources: world.program.sources().clone(),
-            trace: StackTrace::default(), // TODO
-        }
+    let mut vm = VirtualMachine::new(&world.program);
+    vm.execute(world).map_err(|error| RuntimeError {
+        error,
+        sources: world.program.sources().clone(),
+        trace: StackTrace::default(), // TODO
     })?;
-    Ok(vm.exports)
+    Ok(vm.into_root_exports())
 }
 
 /// A stack-based virtual machine for executing a compiled PetitScript module
@@ -40,33 +36,28 @@ pub fn run(world: &World) -> Result<Exports, RuntimeError> {
 /// represented on disk. Programs are always parsed and compiled JIT.
 ///
 /// One VM instance is created for each executed module. This ensures they keep
-/// isolated state.
+/// isolated state. TODO update that; not true!
 #[derive(Debug)]
-struct VirtualMachine<'imp> {
-    /// Function call frames
+struct VirtualMachine {
+    /// TODO
+    chunk_stack: Vec<StackFrame>,
+    /// Exported values for each module
     ///
-    /// A new frame is pushed when a function is called, and popped when the
-    /// function returns.
-    call_stack: Vec<CallFrame>,
-    /// Exported values
+    /// The final result of a script execution will be the exports for the
+    /// root module. This is also used to *import* from submodules.
     ///
-    /// This is built procedurally as we execute and is the final result of
-    /// execution.
-    exports: Exports,
-    /// Executed local modules
+    /// # Invariants
     ///
-    /// When a local module is imported for the first time, its instructions
-    /// are executed to generate exports. Each module gets its own VM, and
-    /// nested imports are flattened up to the root VM.
-    ///
-    /// This is a mutable reference so it can be shared across the VM for each
-    /// module. That allows import deduplication across the whole program.
-    imports: &'imp mut HashMap<SourceId, Exports>,
-    /// Index of the next instruction to execute
+    /// - Always contains the key [`ModuleId::ROOT`]
+    /// - Contains every module that is in, or has been in, `self.chunk_stack`
+    exports: HashMap<ModuleId, Exports>,
+    /// Pointer to the next instruction to execute
     ///
     /// Execution ends when this reaches the end of the instruction list. This
     /// **always** points to the [active chunk](Self::chunk).
-    program_counter: usize,
+    program_counter: InstructionPointer,
+    /// ID of the entrypoint module
+    root_module_id: ModuleId,
     /// Working stack of values
     ///
     /// The top value of this is called the "active" value. This stores both
@@ -78,44 +69,58 @@ struct VirtualMachine<'imp> {
     value_stack: Vec<Value>,
 }
 
-impl<'imp> VirtualMachine<'imp> {
-    fn new(imports: &'imp mut HashMap<SourceId, Exports>) -> Self {
+impl VirtualMachine {
+    fn new(program: &Program) -> Self {
+        let root_module_id = program.root_module_id();
         Self {
-            call_stack: vec![],
-            exports: Exports::default(),
-            imports,
-            program_counter: 0,
+            chunk_stack: vec![],
+            exports: HashMap::from_iter([(root_module_id, Exports::default())]),
+            program_counter: InstructionPointer {
+                chunk: ChunkId::Module(root_module_id),
+                index: 0,
+            },
+            root_module_id,
             value_stack: vec![],
         }
     }
 
-    /// Execute the machine to completion
+    /// Execute a module to completion
     ///
     /// This takes `world` and `module` as arguments rather than storing them
     /// in the VM to detach their lifetimes from the mutable VM state.
-    fn execute(
-        &mut self,
-        world: &World,
-        module: &CompiledModule,
-    ) -> Result<(), RuntimeErrorKind> {
+    fn execute(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
         // This loop runs until we hit the end of the current chunk. Instruction
         // execution can push/pop chunks and modify the program counter, so this
         // is not necessarily linear start-to-finish.
-        while let Some(instruction) =
-            self.chunk(module).instructions.get(self.program_counter)
-        {
-            self.execute_one(world, module, instruction)?;
+        loop {
+            // This loop runs into we reach the end of a chunk. It could execute
+            // across multiple chunks though, if we hit a call/import. It will
+            // only finish the innermost chunk before exiting.
+            while let Some(instruction) =
+                self.program_counter.get(&world.program)
+            {
+                self.execute_one(world, instruction)?;
+            }
+
+            // When hitting the end of a chunk, pop it off the stack
+            if self.chunk_stack.is_empty() {
+                // This was the root chunk - we're done
+                break;
+            }
+
+            // Close out the current chunk
+            self.push(Value::Undefined); // Push return value
+            self.return_();
         }
         Ok(())
     }
 
     /// Execute one instruction
     ///
-    /// This will automatically advance the program counter
+    /// This will automatically advance the program counter.
     fn execute_one(
         &mut self,
         world: &World,
-        module: &CompiledModule,
         instruction: &Instruction,
     ) -> Result<(), RuntimeErrorKind> {
         let pc = self.program_counter;
@@ -123,7 +128,7 @@ impl<'imp> VirtualMachine<'imp> {
             InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator);
             }
-            InstructionKind::Call => self.call(world, module)?,
+            InstructionKind::Call => self.call(world)?,
             InstructionKind::CollectArray { len, spreads } => {
                 // Elements are sliced off in the order they were pushed, so we
                 // don't need to reverse
@@ -172,10 +177,10 @@ impl<'imp> VirtualMachine<'imp> {
                 self.export_named(name.clone(), *slot)?;
             }
             InstructionKind::ImportLocal {
-                source,
                 default,
+                module,
                 names,
-            } => self.import(world, *source, *default, names)?,
+            } => self.import(world, *module, *default, names)?,
             InstructionKind::Jump { condition, offset } => {
                 self.jump(*condition, *offset);
             }
@@ -204,18 +209,29 @@ impl<'imp> VirtualMachine<'imp> {
         // If the PC wasn't modified (i.e. it wasn't a jump), advance it
         // automatically
         if self.program_counter == pc {
-            self.program_counter += 1;
-        }
-
-        // When we hit the end of the current function, implicitly return
-        if !self.call_stack.is_empty()
-            && self.program_counter >= self.chunk(module).len()
-        {
-            self.push(Value::Undefined); // Push return value
-            self.return_();
+            self.program_counter = self.program_counter.next();
         }
 
         Ok(())
+    }
+
+    /// Get the [`Exports`] for the current module
+    fn active_exports(&mut self) -> &mut Exports {
+        // Find the topmost module on the stack
+        let module_id = self
+            .chunk_stack
+            .iter()
+            .filter_map(|frame| match frame.chunk {
+                ChunkId::Module(id) => Some(id),
+                ChunkId::Function(_) => None,
+            })
+            .next_back()
+            // Root module doesn't have a frame
+            .unwrap_or(self.root_module_id);
+        // Exports should always be inserted for every module on the stack
+        self.exports
+            .get_mut(&module_id)
+            .unwrap_or_else(|| panic!("Missing module {module_id}"))
     }
 
     /// Apply a binary operator
@@ -245,19 +261,15 @@ impl<'imp> VirtualMachine<'imp> {
     /// Call a function
     ///
     /// The args should be the active value with the function right under that.
-    fn call(
-        &mut self,
-        world: &World,
-        module: &CompiledModule,
-    ) -> Result<(), RuntimeErrorKind> {
+    fn call(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
         // TODO it's an internal error if this isn't an array - panic?
         let arguments = Vec::from_iter(self.pop().try_into_array()?);
         let function = self.pop().try_into_function()?;
         match function.inner() {
             FunctionInner::User { .. } => todo!(),
             FunctionInner::UserVm { id, .. } => {
-                let function = module.function(*id);
-                self.call_user_fn(function, arguments);
+                let function = world.program.function(*id);
+                self.call_user(function, arguments);
             }
             // TODO make sure these are traced
             FunctionInner::Native { function, .. } => {
@@ -280,18 +292,13 @@ impl<'imp> VirtualMachine<'imp> {
     /// This pushes a new stack frame and unpacks the args into them. It does
     /// not actually execute any function code, it just points the instruction
     /// counter to it.
-    fn call_user_fn(
+    fn call_user(
         &mut self,
         function: &CompiledFunction,
         arguments: Vec<Value>,
     ) {
         // Init a new stack frame to put the args in
-        self.call_stack.push(CallFrame {
-            function: function.id,
-            value_index: self.value_stack.len(),
-            return_index: self.program_counter + 1,
-        });
-        self.program_counter = 0; // Start at the top of the function's chunk
+        self.push_stack_frame(ChunkId::Function(function.id));
 
         // Allow front popping. This doesn't rellocate
         let mut arguments: VecDeque<Value> = arguments.into();
@@ -308,17 +315,9 @@ impl<'imp> VirtualMachine<'imp> {
         }
     }
 
-    /// Get the chunk currently executing
-    fn chunk<'world>(&self, module: &'world CompiledModule) -> &'world Chunk {
-        self.call_stack
-            .last()
-            .map(|frame| &module.function(frame.function).chunk)
-            .unwrap_or(module.main_chunk())
-    }
-
     /// Get the start index of the current frame on the stack
     fn current_frame_start(&self) -> usize {
-        self.call_stack
+        self.chunk_stack
             .last()
             .map(|frame| frame.value_index)
             .unwrap_or(0)
@@ -327,7 +326,7 @@ impl<'imp> VirtualMachine<'imp> {
     /// Pop the top value and export it as the default
     fn export_default(&mut self) -> Result<(), RuntimeErrorKind> {
         let value = self.pop();
-        self.exports.export_default(value)
+        self.active_exports().export_default(value)
     }
 
     /// Export a named value
@@ -337,7 +336,7 @@ impl<'imp> VirtualMachine<'imp> {
         slot: Slot,
     ) -> Result<(), RuntimeErrorKind> {
         let value = self.local(slot).clone();
-        self.exports.export(identifier.into(), value)
+        self.active_exports().export(identifier.into(), value)
     }
 
     /// Look up a global value by its identifier
@@ -364,23 +363,19 @@ impl<'imp> VirtualMachine<'imp> {
     fn import(
         &mut self,
         world: &World,
-        source: SourceId,
+        module_id: ModuleId,
         default: bool,
         names: &[Identifier],
     ) -> Result<(), RuntimeErrorKind> {
-        if !self.imports.contains_key(&source) {
-            // Module is not yet imports imported; execute it
-            let module = world.program.module(source).expect("TODO");
-            // Spawn a sub-VM. Share our imports with the child so the cache
-            // can be universal
-            let mut vm = VirtualMachine::new(self.imports);
-            vm.execute(world, module)?;
-            let exports = vm.exports;
-            // Flatten add the executed module as an import
-            self.imports.insert(source, exports);
+        if !self.exports.contains_key(&module_id) {
+            // Module is not yet imports imported; execute it. Do this in a new
+            // frame so we get a clean set of locals.
+            self.push_stack_frame(ChunkId::Module(module_id));
+            self.execute(world)?;
         }
 
-        let exports = self.imports.get(&source).expect("TODO");
+        // Module is guaranteed to be present now
+        let exports = self.exports.get(&module_id).expect("TODO");
         if default {
             let value = exports.default.as_ref().ok_or_else(|| {
                 RuntimeErrorKind::UnknownImport { identifier: None }
@@ -400,6 +395,15 @@ impl<'imp> VirtualMachine<'imp> {
         Ok(())
     }
 
+    /// Get the exports of the root module
+    ///
+    /// This is the final result of script execution.
+    fn into_root_exports(mut self) -> Exports {
+        self.exports
+            .remove(&self.root_module_id)
+            .expect("Missing root module")
+    }
+
     /// Jump a fixed number of instructions backward/forward
     fn jump(&mut self, condition: Option<JumpCondition>, offset: i16) {
         let do_it = condition.is_none_or(|condition| {
@@ -410,9 +414,7 @@ impl<'imp> VirtualMachine<'imp> {
             }
         });
         if do_it {
-            self.program_counter
-                .checked_add_signed(offset.into())
-                .expect("Out-of-bounds jump");
+            self.program_counter = self.program_counter.jump(offset);
         }
     }
 
@@ -513,6 +515,24 @@ impl<'imp> VirtualMachine<'imp> {
         self.value_stack.push(value);
     }
 
+    /// Push a new stack frame to execute the specified chunk
+    ///
+    /// Could be a module *or* function chunk.
+    fn push_stack_frame(&mut self, chunk_id: ChunkId) {
+        // Return to the instruction AFTER the call/import
+        let return_ = self.program_counter.next();
+        // Start at the top of the function's chunk
+        self.program_counter = InstructionPointer {
+            chunk: chunk_id,
+            index: 0,
+        };
+        self.chunk_stack.push(StackFrame {
+            chunk: self.program_counter.chunk,
+            value_index: self.value_stack.len(),
+            return_,
+        });
+    }
+
     /// Return from the current function
     ///
     /// When called, then return value **must** be in the active slot. It will
@@ -520,29 +540,80 @@ impl<'imp> VirtualMachine<'imp> {
     fn return_(&mut self) {
         let return_value = self.pop();
         // `return` in the module root is illegal - caught at compile time
-        let frame = self.call_stack.pop().expect("Not in function");
+        let frame = self.chunk_stack.pop().expect("Not in function");
         // Pop the call frame, then put the rv back for the parent frame
         self.value_stack.drain(frame.value_index..);
         self.push(return_value);
         // Go back to the old code
-        self.program_counter = frame.return_index;
+        self.program_counter = frame.return_;
     }
 }
 
 /// TODO
 #[derive(Debug)]
-struct CallFrame {
-    /// ID of the called function
-    ///
-    /// Can't store the actual function here because of lifetime woes.
-    function: FunctionId,
+struct StackFrame {
+    /// TODO
+    chunk: ChunkId,
     /// Index of the first value on the value stack included in this frame
     value_index: usize,
-    /// Index of the instruction to return to in the parent call frame's chunk
+    /// Pointer to the instruction to return to in the parent call frame's
+    /// chunk
     ///
     /// This will point to the instruction *after* the `CALL` that created this
     /// frame.
-    return_index: usize,
+    return_: InstructionPointer,
+}
+
+/// Pointer to an instruction in a specific chunk
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+struct InstructionPointer {
+    /// Which chunk is executing?
+    chunk: ChunkId,
+    /// Index of the next instruction to execute in the chunk
+    ///
+    /// When this reaches the length of the chunk, the chunk is complete and
+    /// the VM should return to the previous chunk.
+    index: usize,
+}
+
+impl InstructionPointer {
+    /// Look up an instruction in a program
+    fn get(self, program: &Program) -> Option<&Instruction> {
+        let chunk = match self.chunk {
+            ChunkId::Module(id) => program.module(id),
+            ChunkId::Function(id) => &program.function(id).chunk,
+        };
+        // Returns None once we've run past the end of the chunk
+        chunk.instructions.get(self.index)
+    }
+
+    /// Get a pointer to an instruction offset from this one
+    fn jump(self, offset: i16) -> Self {
+        Self {
+            chunk: self.chunk,
+            index: self
+                .index
+                .checked_add_signed(offset.into())
+                .expect("Out-of-bounds jump"),
+        }
+    }
+
+    /// Get a pointer to the instruction after this one
+    fn next(self) -> Self {
+        Self {
+            chunk: self.chunk,
+            index: self.index + 1,
+        }
+    }
+}
+
+/// Unique identifier for a chunk in a program
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum ChunkId {
+    /// Main chunk of a module
+    Module(ModuleId),
+    /// Function chunk
+    Function(FunctionId),
 }
 
 /// A slice of values drained off the end of the stack

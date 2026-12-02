@@ -1,4 +1,4 @@
-//! Utilities for building ASTs programatically
+//! Utilities for constructing ASTs programatically
 //!
 //! See example in the parent module.
 //!

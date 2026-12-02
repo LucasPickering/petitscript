@@ -144,10 +144,7 @@ impl Execute for ImportModule {
                 .cloned()
                 .map_err(|error| fiber.trace_error(error, self)),
             ImportModuleKind::Local { source, .. } => {
-                let module = fiber
-                    .program()
-                    .module_source(*source)
-                    .expect("TODO error - miscompiled program");
+                let module = fiber.program().module_ast((*source).into());
                 // Spawn another fiber
                 let mut fiber = fiber.world().create_fiber();
                 module.exec(&mut fiber)?;

@@ -11,11 +11,8 @@ use crate::{
         ObjectLiteral, ObjectPropertyKind, PropertyAccess, PropertyNameKind,
         Statement, StatementKind, Variable,
     },
-    compile::{
-        Chunk, CompiledFunction, CompiledModule, FunctionId, ParsedProgram,
-    },
+    compile::{Chunk, CompiledFunction, FunctionId, ModuleId, ParsedProgram},
     error::{ParseError, ParseErrorKind, ParseErrors},
-    source::SourceId,
     util::Id,
     value::{Function, Number},
 };
@@ -30,38 +27,34 @@ use std::{
 /// compilation. Any invalid code that can be generated procedurally by
 /// directly build an AST can be caught here. For example, duplicate exports.
 pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
-    match compile_module(&program, &program.root) {
-        Ok((root, imports)) => Ok(Program {
-            imports,
-            root,
+    // TODO explain
+    let mut shared = SharedState::default();
+    compile_module(&program, program.root_module_id, &mut shared);
+    if shared.errors.is_empty() {
+        Ok(Program {
+            modules: shared.modules,
+            functions: shared.functions,
             ast: program,
-        }),
-        Err(errors) => Err(ParseErrors {
-            errors,
+        })
+    } else {
+        Err(ParseErrors {
+            errors: shared.errors,
             sources: program.sources,
-        }),
+        })
     }
 }
 
 /// Compile a single module into instructions
 fn compile_module(
     program: &ParsedProgram,
-    module: &Module,
-) -> Result<(CompiledModule, HashMap<SourceId, CompiledModule>), Vec<ParseError>>
-{
-    let mut compiler = Compiler::new(program);
+    module_id: ModuleId, // ID of the module to compile
+    shared: &mut SharedState,
+) {
+    let module = program.module(module_id);
+    let mut compiler = Compiler::new(program, shared);
     compiler.compile(module);
-    if compiler.errors.is_empty() {
-        Ok((
-            CompiledModule {
-                functions: compiler.compiled_functions,
-                main_chunk: compiler.main_chunk,
-            },
-            compiler.imports,
-        ))
-    } else {
-        Err(compiler.errors)
-    }
+    let chunk = compiler.main_chunk;
+    shared.modules.insert(module_id, chunk);
 }
 
 /// Executable instruction for the stack VM
@@ -153,15 +146,13 @@ pub enum InstructionKind {
     /// each imported name to a stack slot. This instruction tells the VM what
     /// order to push the corresponding values onto the stack.
     ImportLocal {
-        /// ID to the module to import
-        ///
-        /// Modules and sources are 1:1.
-        source: SourceId,
         /// Import the default export?
         ///
         /// If `true`, the default export value will be pushed onto the stack
         /// *before* all named imports.
         default: bool,
+        /// ID of the module to import
+        module: ModuleId,
         /// Names to import, in the order of import
         ///
         /// Each corresponding value should be copied from the module's exports
@@ -230,7 +221,7 @@ impl Display for InstructionKind {
                 write!(f, "EXPORT_NAMED identfier={identifier} slot={slot}")
             }
             InstructionKind::ImportLocal {
-                source,
+                module: source,
                 default,
                 names,
             } => write!(
@@ -329,30 +320,18 @@ impl Display for Slot {
 /// - Transient state needed during compilation (e.g. locals)
 ///
 /// A new compiler is built for each module to make sure state stays isolated.
-struct Compiler<'program> {
-    /// Functions that have been completely compiled
-    compiled_functions: HashMap<FunctionId, CompiledFunction>,
+struct Compiler<'prog> {
     /// Scope depth of the AST node currently being compiled
     ///
     /// `0` for the global scope and increasing by `1` for each block/function
     /// body (each pair of `{}`).
     current_scope: u16,
-    /// Error(s) that have occurred during compilation
-    ///
-    /// If this is non-empty at the end of compilation, the compilation will
-    /// fail.
-    errors: Vec<ParseError>,
     /// Partially compiled function(s)
     ///
     /// Empty when compiling in the module root. A new function is pushed when
     /// entering a function definition. When exiting that definition, it's
     /// popped and transferred to `self.compiled_functions`.
     function_stack: Vec<CompiledFunction>,
-    /// Compiled local modules
-    ///
-    /// This stores just the modules imported by the compiled module. These
-    /// bubble up to the root module's compiler.
-    imports: HashMap<SourceId, CompiledModule>,
     /// List of bindings accessible in the current scope
     ///
     /// TODO explain how this correponds to slots on the stack
@@ -366,8 +345,6 @@ struct Compiler<'program> {
     /// This encompasses all instructions outside of any function. Function
     /// instructions go in `self.functions`.
     main_chunk: Chunk,
-    /// ID of the next function to define
-    next_function_id: FunctionId,
     /// Track the node being compiled
     ///
     /// Each new node in the AST is compiled is pushed onto the stack. This
@@ -375,22 +352,24 @@ struct Compiler<'program> {
     /// node is popped when it's done compiling.
     node_stack: Vec<NodeId>,
     /// Program being compiled
-    program: &'program ParsedProgram,
+    program: &'prog ParsedProgram,
+    /// Output state shared among all modules
+    shared: &'prog mut SharedState,
 }
 
-impl<'program> Compiler<'program> {
-    fn new(program: &'program ParsedProgram) -> Self {
+impl<'prog> Compiler<'prog> {
+    fn new(
+        program: &'prog ParsedProgram,
+        shared: &'prog mut SharedState,
+    ) -> Self {
         Compiler {
-            compiled_functions: HashMap::new(),
             current_scope: 0,
-            errors: vec![],
             function_stack: vec![],
-            imports: HashMap::new(),
             locals: vec![],
             main_chunk: Chunk::default(),
-            next_function_id: FunctionId::INITIAL,
             node_stack: vec![],
             program,
+            shared,
         }
     }
 
@@ -561,8 +540,32 @@ impl<'program> Compiler<'program> {
     fn register_error(&mut self, error: ParseErrorKind) {
         // Span could be unknown if the AST was generated dynamically
         let span = self.program.spans.get(self.current_node());
-        self.errors.push(ParseError { error, span });
+        self.shared.errors.push(ParseError { error, span });
     }
+}
+
+/// State shared across all [`Compiler`] instances of a program
+///
+/// This is everything shared across all modules. It holds the eventual outputs
+/// of a program's compilation.
+#[derive(Debug, Default)]
+struct SharedState {
+    /// Error(s) that have occurred during compilation
+    ///
+    /// If this is non-empty at the end of compilation, the compilation will
+    /// fail.
+    errors: Vec<ParseError>,
+    /// Functions that have been completely compiled
+    functions: HashMap<FunctionId, CompiledFunction>,
+    /// Modules that have been completely compiled
+    ///
+    /// Each module is just its main chunk. Functions are stored in the global
+    /// function table.
+    modules: HashMap<ModuleId, Chunk>,
+    /// ID of the next function to define
+    ///
+    /// Function IDs are global across the program, so this is shared.
+    next_function_id: FunctionId,
 }
 
 /// TODO
@@ -841,7 +844,7 @@ impl Compile for FunctionDefinition {
     fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // All this function's instructions go in a new chunk
         let function = CompiledFunction {
-            id: compiler.next_function_id.increment(),
+            id: compiler.shared.next_function_id.increment(),
             name: self
                 .name
                 .as_ref()
@@ -859,7 +862,7 @@ impl Compile for FunctionDefinition {
         compiler.exit_scope();
         let function = compiler.function_stack.pop().expect("TODO");
         let id = function.id;
-        compiler.compiled_functions.insert(id, function);
+        compiler.shared.functions.insert(id, function);
 
         // Emit the function value
         let function_value = Function::user_vm(
@@ -1017,20 +1020,18 @@ impl Compile for ImportDeclaration {
                 todo!()
             }
             ImportModuleKind::Local { source, .. } => {
+                let source = *source;
                 // Compile the local module
-                let module =
-                    compiler.program.imports.get(source).expect("TODO");
-                match compile_module(compiler.program, module) {
-                    Ok((module, imports)) => {
-                        // Store the compile module AND its compiled imports
-                        compiler.imports.extend(imports);
-                        compiler.imports.insert(*source, module);
-                    }
-                    Err(errors) => compiler.errors.extend(errors),
-                }
+                // If the module fails to compile, it'll register errors and
+                // the whole thing will fail eventually.
+                compile_module(
+                    compiler.program,
+                    source.into(),
+                    compiler.shared,
+                );
                 // Tell the VM to load that module and import from it
                 compiler.push(InstructionKind::ImportLocal {
-                    source: *source,
+                    module: source.into(),
                     default: self.default.is_some(),
                     names: self
                         .named

@@ -54,13 +54,13 @@ use std::{
 /// ```
 #[derive(Debug)]
 pub struct Program {
-    /// Additional local modules, each keyed by its source
+    /// Main chunk for each compiled module
+    modules: HashMap<ModuleId, Chunk>,
+    /// Compiled functions keyed by their ID
     ///
-    /// These modules are all imported by `import ... from './local'`. All
-    /// imported modules are flattened into this list.
-    imports: HashMap<SourceId, CompiledModule>,
-    /// Entrypoint module
-    root: CompiledModule,
+    /// Each ID is unique across the whole program, so all functions across all
+    /// modules can be stored in a single map.
+    functions: HashMap<FunctionId, CompiledFunction>,
     /// Program metadata provided by parsing
     ///
     /// This is everything other than what's generated during codegen.
@@ -83,8 +83,8 @@ impl Program {
 
     /// Compile a constructed abstract syntax tree into a program
     ///
-    /// This is helpful for environments where an AST is built programatically
-    /// rather than by parsing source code.
+    /// This is helpful for environments where an AST is constructed rather
+    /// than by parsing source code.
     ///
     /// ## Errors
     ///
@@ -93,10 +93,12 @@ impl Program {
     /// possible to construct an AST for, but would not be valid syntax in
     /// source code.
     pub fn compile(module: Module) -> Result<Self, ParseErrors> {
+        let sources = SourceTable::default();
+        let root_module_id = ModuleId::Constructed;
         let program = ParsedProgram {
-            root: module,
-            imports: HashMap::new(),
-            sources: SourceTable::default(),
+            modules: HashMap::from_iter([(root_module_id, module)]),
+            root_module_id,
+            sources,
             spans: SpanTable::default(),
         };
         Self::compile_inner(program)
@@ -111,32 +113,60 @@ impl Program {
         instruction::compile(program)
     }
 
-    /// Get a compiled local module by its source ID
+    /// Get a compiled function by ID
     ///
-    /// TODO remove this
-    pub(crate) fn module(&self, source: SourceId) -> Option<&CompiledModule> {
-        self.imports.get(&source)
+    /// # Panics
+    ///
+    /// Panic if the function isn't in the map. This indicates a compilation
+    /// bug, or the function ID is from a different program.
+    /// TODO add some mechanism to make the program match.
+    pub(crate) fn function(&self, id: FunctionId) -> &CompiledFunction {
+        self.functions
+            .get(&id)
+            .unwrap_or_else(|| panic!("Missing function {id}"))
     }
 
-    /// Get a local module by its source ID
+    /// Get a compiled local module by its source ID
     ///
-    /// TODO remove this
-    pub(crate) fn module_source(&self, source: SourceId) -> Option<&Module> {
-        self.ast.imports.get(&source)
+    /// # Panics
+    ///
+    /// Panic if the module isn't in the map.
+    pub(crate) fn module(&self, id: ModuleId) -> &Chunk {
+        self.modules
+            .get(&id)
+            .unwrap_or_else(|| panic!("Missing module {id}"))
+    }
+
+    /// Get a local module AST by its source ID
+    ///
+    /// # Panics
+    ///
+    /// Panic if the module isn't in the map.
+    pub(crate) fn module_ast(&self, id: ModuleId) -> &Module {
+        self.ast.module(id)
     }
 
     /// Get the root compiled module of the program
-    pub fn root(&self) -> &CompiledModule {
-        &self.root
+    ///
+    /// # Panics
+    ///
+    /// Panic if the root module isn't in the map.
+    pub fn root(&self) -> &Chunk {
+        self.module(self.ast.root_module_id)
+    }
+
+    /// Get the ID of the root module
+    pub fn root_module_id(&self) -> ModuleId {
+        self.ast.root_module_id
     }
 
     /// Get the root source module of the program
     ///
-    /// This is the root of the abstract syntax tree that composes the program.
+    /// # Panics
     ///
-    /// TODO rename or remove
-    pub fn root_source(&self) -> &Module {
-        &self.ast.root
+    /// Panic if the root module isn't in the map.
+    pub fn root_ast(&self) -> &Module {
+        self.ast.root()
     }
 
     /// Get the sources parsed to make this program
@@ -150,42 +180,37 @@ impl Program {
     }
 }
 
-/// Instructions from a single module
-#[derive(Debug)]
-pub struct CompiledModule {
-    /// Compiled functions keyed by their ID
-    functions: HashMap<FunctionId, CompiledFunction>,
-    /// Compiled instructions for the main script body
+/// Unique ID for a module in a program
+///
+/// This is very similar to [`SourceId`], but can also be used to track
+/// constructed modules. Sources specifically refer to source code, and not all
+/// modules derive from source code.
+#[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+pub enum ModuleId {
+    /// ID for a module parsed from source code.
     ///
-    /// This includes everything outside a function.
-    main_chunk: Chunk,
+    /// Source IDs are already unique in a program, so we can defer to that.
+    /// This makes it easy to get a module ID from a source ID.
+    Source(SourceId),
+    /// ID for a module constructed programatically
+    ///
+    /// Constructed modules cannot be imported, therefore there is at most one
+    /// constructed module per program (the root module).
+    Constructed,
 }
 
-impl CompiledModule {
-    /// TODO
-    pub(crate) fn main_chunk(&self) -> &Chunk {
-        &self.main_chunk
-    }
-
-    /// Get a compiled function by ID
-    ///
-    /// ## Panics
-    ///
-    /// Panic if the function isn't in the map. This indicates a compilation
-    /// error, or the function ID is from a different program.
-    /// TODO add some mechanism to make the program match.
-    pub(crate) fn function(&self, id: FunctionId) -> &CompiledFunction {
-        self.functions.get(&id).expect("TODO unknown function")
-    }
-}
-
-impl Display for CompiledModule {
+impl Display for ModuleId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "## main:\n{}", self.main_chunk)?;
-        for function in self.functions.values() {
-            write!(f, "{function}")?;
+        match self {
+            ModuleId::Source(source_id) => write!(f, "{source_id}"),
+            ModuleId::Constructed => write!(f, "cnstr"),
         }
-        Ok(())
+    }
+}
+
+impl From<SourceId> for ModuleId {
+    fn from(source_id: SourceId) -> Self {
+        Self::Source(source_id)
     }
 }
 
@@ -218,13 +243,17 @@ impl Display for Chunk {
 /// each module is independent for the rest of the compilation pipeline.
 #[derive(Debug)]
 struct ParsedProgram {
-    /// Additional local modules, each keyed by its source
+    /// Parsed local module
     ///
-    /// These modules are all imported by `import ... from './local'`. All
-    /// imported modules are flattened into this list.
-    imports: HashMap<SourceId, Module>,
-    /// Entrypoint module
-    root: Module,
+    /// This includes the root module. Use [`self.root_module_id`] (or
+    /// [`Self::root`]) to get it. Generally each module will map to a
+    /// source, but constructed modules do not have any sources.
+    modules: HashMap<ModuleId, Module>,
+    /// ID of the root module
+    ///
+    /// For constructed modules this will be [`Module::Constructed`]. For
+    /// parsed root modules, it will be `self.sources.root_id()`.
+    root_module_id: ModuleId,
     /// Source(s) that were parsed to make this program
     sources: SourceTable,
     /// A debug table of source spans for each node
@@ -234,10 +263,29 @@ struct ParsedProgram {
 }
 
 impl ParsedProgram {
+    /// Get a local module by its source ID
+    ///
+    /// # Panics
+    ///
+    /// Panic if the module isn't in the map. Indicates a compilation bug.
+    fn module(&self, id: ModuleId) -> &Module {
+        self.modules
+            .get(&id)
+            .unwrap_or_else(|| panic!("Missing module {id}"))
+    }
+
+    /// Get the root module of the program
+    ///
+    /// # Panics
+    ///
+    /// Panic if the root module isn't in the map. Indicates a compilation bug.
+    fn root(&self) -> &Module {
+        self.module(self.root_module_id)
+    }
+
     /// Apply an AST visitor to each module in the collection
     fn walk_all(&mut self, visitor: &mut dyn AstVisitor) {
-        self.root.walk(visitor);
-        for module in self.imports.values_mut() {
+        for module in self.modules.values_mut() {
             module.walk(visitor);
         }
     }

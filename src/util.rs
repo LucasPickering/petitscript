@@ -72,7 +72,9 @@ pub trait Id: Copy {
     ///
     /// This *could* just use `Default`, but then it would allow external
     /// consumers of the crate to create IDs. This trait is private, so it
-    /// restricts ID creation just to crate code.
+    /// restricts ID creation just to crate code. ID types can choose to
+    /// implement `Default`, but it should not be implemented for ID types that
+    /// are exposed externally.
     const INITIAL: Self;
 
     /// Increment *this* ID, returning the **previous** value

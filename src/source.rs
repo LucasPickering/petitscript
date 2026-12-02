@@ -9,7 +9,7 @@ use normalize_path::NormalizePath;
 use std::{
     collections::HashMap,
     env,
-    fmt::Debug,
+    fmt::{self, Debug, Display},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -138,18 +138,24 @@ impl From<String> for Source {
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 pub struct SourceId(u16);
 
+impl Display for SourceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "s{}", self.0)
+    }
+}
+
 /// A table of [`Source`]s for a single program
 ///
 /// The parser builds, uses, and returns this as a centralized store of all
 /// source code that produced a program. Each source (each file typically) is
 /// assigned an ID that can be used in [`Span`] throughout the AST.
-#[derive(Clone, Debug, Default)] // TODO remove Default?
+#[derive(Clone, Debug, Default)]
 pub(crate) struct SourceTable(HashMap<SourceId, Source>);
 
 impl SourceTable {
     /// TODO
     pub fn new(source: Source) -> Self {
-        let mut sources = Self(HashMap::default());
+        let mut sources = Self::default();
         sources.insert(source);
         sources
     }

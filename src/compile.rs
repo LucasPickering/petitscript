@@ -1,13 +1,11 @@
 //! The compile pipeline turns source code into an executable program.
 
+mod asm;
 mod function;
-mod instruction;
 mod parse;
 
+pub use asm::{Instruction, InstructionKind, JumpCondition, Reference, Slot};
 pub use function::{CompiledFunction, FunctionId};
-pub use instruction::{
-    Instruction, InstructionKind, JumpCondition, Reference, Slot,
-};
 pub use parse::SUPPORTED_EXTENSIONS;
 
 use crate::{
@@ -24,16 +22,17 @@ use std::{
 
 /// A compiled program
 ///
-/// This is produced by [`Source::parse`] and contains all the static
-/// information needed to run a program. It is not itself executable though;
-/// that requires a [`World`](crate::World).
+/// This is produced by [`Program::parse`] or [`Source::parse`] and contains all
+/// the static information needed to run a program. It is not itself executable
+/// though; that requires a [`World`](crate::World).
+///
+/// A compiled program contains both the parsed [abstract syntax
+/// tree](crate::ast) and executable [assembly instructions](Instruction).
 ///
 /// # Introspection
 ///
-/// TODO update this doc comment
-///
-/// You can inspect the [abstract syntax tree](crate::ast) of a parsed program
-/// with [`Program::root`].
+/// You can inspect the abstract syntax tree of a parsed program with
+/// [`Program::root_ast`] and [`Program::module_ast`].
 ///
 /// ```
 /// use petitscript::{
@@ -47,7 +46,7 @@ use std::{
 /// // ignore node IDs, making the comparison just structural.
 /// NodeId::with_all_equal(|| {
 ///     assert_eq!(
-///         program.root(),
+///         program.root_ast(),
 ///         &Module::new([3.into_expr().export_default()])
 ///     );
 /// });
@@ -110,7 +109,7 @@ impl Program {
         program.walk_all(&mut LabelFunctions);
         program.walk_all(&mut CaptureFunctions::new());
         // Compile to instructions
-        instruction::compile(program)
+        asm::compile(program)
     }
 
     /// Get a compiled function by ID

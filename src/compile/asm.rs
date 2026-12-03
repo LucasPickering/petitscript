@@ -1,4 +1,4 @@
-//! VM instruction definition and codegen
+//! VM assembly instructions and codegen
 
 use crate::{
     Program, Value,
@@ -21,7 +21,7 @@ use std::{
     fmt::{self, Display},
 };
 
-/// Compile a parsed program into a stack machine program
+/// Compile a parsed program into a VM assembly program
 ///
 /// Most static errors are caught by parsing, but some are caught during
 /// compilation. Any invalid code that can be generated procedurally by

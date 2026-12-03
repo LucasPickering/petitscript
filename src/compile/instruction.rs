@@ -366,7 +366,7 @@ impl<'prog> Compiler<'prog> {
             current_scope: 0,
             function_stack: vec![],
             locals: vec![],
-            main_chunk: Chunk::default(),
+            main_chunk: Chunk::new(program.root_module_id.into()),
             node_stack: vec![],
             program,
             shared,
@@ -843,15 +843,16 @@ impl Compile for ObjectLiteral {
 impl Compile for FunctionDefinition {
     fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
         // All this function's instructions go in a new chunk
+        let id = compiler.shared.next_function_id.increment();
         let function = CompiledFunction {
-            id: compiler.shared.next_function_id.increment(),
+            id,
             name: self
                 .name
                 .as_ref()
                 .map(|identifier| identifier.as_str().into()),
             arity: self.parameters.parameters.len(), // Do NOT include ...rest
             rest: self.parameters.rest.is_some(),
-            chunk: Chunk::default(),
+            chunk: Chunk::new(id.into()),
         };
 
         // Compile into the new function, then complete it

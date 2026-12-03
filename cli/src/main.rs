@@ -45,12 +45,12 @@ fn run(args: Args) -> Result<(), petitscript::Error> {
     let source = Source::file(&args.path)?;
     let program = source.parse()?;
 
-    // TODO print other modules as well
     if args.print_ast {
+        // TODO print other modules as well
         println!("{:#?}", program.root_ast());
     }
     if args.print_code {
-        print!("{}", program.root());
+        print!("{program}");
     }
     if !args.no_execute {
         let engine = Engine::default();

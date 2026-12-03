@@ -151,12 +151,12 @@ impl Program {
     /// # Panics
     ///
     /// Panic if the root module isn't in the map.
-    pub fn root(&self) -> &Chunk {
+    pub(crate) fn root(&self) -> &Chunk {
         self.module(self.ast.root_module_id)
     }
 
     /// Get the ID of the root module
-    pub fn root_module_id(&self) -> ModuleId {
+    pub(crate) fn root_module_id(&self) -> ModuleId {
         self.ast.root_module_id
     }
 
@@ -180,13 +180,25 @@ impl Program {
     }
 }
 
+impl Display for Program {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for chunk in self.modules.values() {
+            writeln!(f, "{chunk}")?;
+        }
+        for function in self.functions.values() {
+            writeln!(f, "{}", function.chunk)?;
+        }
+        Ok(())
+    }
+}
+
 /// Unique ID for a module in a program
 ///
 /// This is very similar to [`SourceId`], but can also be used to track
 /// constructed modules. Sources specifically refer to source code, and not all
 /// modules derive from source code.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
-pub enum ModuleId {
+pub(crate) enum ModuleId {
     /// ID for a module parsed from source code.
     ///
     /// Source IDs are already unique in a program, so we can defer to that.
@@ -214,13 +226,27 @@ impl From<SourceId> for ModuleId {
     }
 }
 
-/// TODO
-#[derive(Debug, Default)]
-pub struct Chunk {
+/// Collection of related instructions
+///
+/// A program consists of a series of chunks. A chunk is either a module's
+/// main chunk (everything outside functions) or a function body.
+#[derive(Debug)]
+pub(crate) struct Chunk {
+    /// Unique ID for this chunk
+    pub id: ChunkId,
+    /// Chunk instructions
     pub instructions: Vec<Instruction>,
 }
 
 impl Chunk {
+    /// TODO
+    pub fn new(id: ChunkId) -> Self {
+        Self {
+            id,
+            instructions: vec![],
+        }
+    }
+
     /// Get the number of instructions in the chunk
     pub fn len(&self) -> usize {
         self.instructions.len()
@@ -229,10 +255,43 @@ impl Chunk {
 
 impl Display for Chunk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "{}", self.id)?;
         for instruction in &self.instructions {
             writeln!(f, "{instruction}")?;
         }
         Ok(())
+    }
+}
+
+/// Unique identifier for a chunk in a program
+///
+/// TODO should this be private?
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ChunkId {
+    /// Main chunk of a module
+    Module(ModuleId),
+    /// Function chunk
+    Function(FunctionId),
+}
+
+impl Display for ChunkId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ChunkId::Module(module_id) => write!(f, "{module_id}"),
+            ChunkId::Function(function_id) => write!(f, "{function_id}"),
+        }
+    }
+}
+
+impl From<ModuleId> for ChunkId {
+    fn from(module_id: ModuleId) -> Self {
+        Self::Module(module_id)
+    }
+}
+
+impl From<FunctionId> for ChunkId {
+    fn from(function_id: FunctionId) -> Self {
+        Self::Function(function_id)
     }
 }
 

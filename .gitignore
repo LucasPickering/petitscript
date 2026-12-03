@@ -3,5 +3,7 @@ psm/
 .DS_Store
 .helix/
 .vscode/
+.zed/
 expand.rs
 test.js
+dap_*.txt

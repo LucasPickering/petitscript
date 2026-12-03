@@ -1,3 +1,6 @@
+#[cfg(feature = "debug")]
+mod debug;
+
 use annotate_snippets::Renderer;
 use clap::Parser;
 use petitscript::{Engine, Program, Source, error::Error};
@@ -28,6 +31,11 @@ enum Subcommand {
         /// Path to a PetitScript file
         path: PathBuf,
     },
+    /// Start a Debug Adapter Protocol server
+    ///
+    /// TODO explain usage
+    #[cfg(feature = "debug")]
+    Debug,
     /// Parse, compile, and execute a program
     #[clap(visible_aliases = ["x"])]
     Run {
@@ -64,6 +72,8 @@ fn run(args: Args) -> Result<(), Error> {
             let program = parse_program(source)?;
             print!("{program}");
         }
+        #[cfg(feature = "debug")]
+        Subcommand::Debug => debug::debug(),
         Subcommand::Run { path } => {
             let source = Source::file(&path)?;
             let program = parse_program(source)?;
@@ -79,11 +89,15 @@ fn run(args: Args) -> Result<(), Error> {
 ///
 /// Source could contain PS source or assembly code.
 fn parse_program(source: Source) -> Result<Program, Error> {
-    let program =
-        if source.path().and_then(Path::extension) == Some(OsStr::new("psm")) {
-            Program::parse_asm(source)?
-        } else {
-            Program::parse(source)?
-        };
+    let program = if cfg!(feature = "debug") && is_asm(&source) {
+        Program::parse_asm(source)?
+    } else {
+        Program::parse(source)?
+    };
     Ok(program)
+}
+
+/// Does the source point to a `.psm` file?
+fn is_asm(source: &Source) -> bool {
+    source.path().and_then(Path::extension) == Some(OsStr::new("psm"))
 }

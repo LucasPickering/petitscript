@@ -4,8 +4,8 @@ use crate::{
     Exports, Program, Value, World,
     ast::{BinaryOperator, Identifier},
     compile::{
-        ChunkId, CompiledFunction, Instruction, InstructionKind, JumpCondition,
-        ModuleId, Reference, Slot,
+        CompiledFunction, FunctionId, Instruction, InstructionKind,
+        JumpCondition, ModuleId, Reference, Slot,
     },
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
     value::{Array, Function, Number, Object, function::FunctionInner},
@@ -76,7 +76,7 @@ impl VirtualMachine {
             chunk_stack: vec![],
             exports: HashMap::from_iter([(root_module_id, Exports::default())]),
             program_counter: InstructionPointer {
-                chunk: program.root().id,
+                chunk: ChunkId::Module(program.root_module_id()),
                 index: 0,
             },
             root_module_id,
@@ -551,6 +551,15 @@ impl VirtualMachine {
         // Go back to the old code
         self.program_counter = frame.return_;
     }
+}
+
+/// Unique identifier for a chunk in a program
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum ChunkId {
+    /// Main chunk of a module
+    Module(ModuleId),
+    /// Function chunk
+    Function(FunctionId),
 }
 
 /// TODO

@@ -49,12 +49,19 @@ pub struct CompiledFunction {
     pub chunk: Chunk,
 }
 
+impl CompiledFunction {
+    /// Get the display name for the function
+    pub fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or(Function::ANONYMOUS)
+    }
+}
+
 impl Display for CompiledFunction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "## {name} arity={arity} rest={rest}:\n{chunk}",
-            name = self.name.as_deref().unwrap_or(Function::ANONYMOUS),
+            "# {name} arity={arity} rest={rest}:\n{chunk}",
+            name = self.name(),
             arity = self.arity,
             rest = self.rest,
             chunk = self.chunk

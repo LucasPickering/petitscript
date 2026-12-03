@@ -366,7 +366,7 @@ impl<'prog> Compiler<'prog> {
             current_scope: 0,
             function_stack: vec![],
             locals: vec![],
-            main_chunk: Chunk::new(program.root_module_id.into()),
+            main_chunk: Chunk::default(),
             node_stack: vec![],
             program,
             shared,
@@ -852,7 +852,7 @@ impl Compile for FunctionDefinition {
                 .map(|identifier| identifier.as_str().into()),
             arity: self.parameters.parameters.len(), // Do NOT include ...rest
             rest: self.parameters.rest.is_some(),
-            chunk: Chunk::new(id.into()),
+            chunk: Chunk::default(),
         };
 
         // Compile into the new function, then complete it

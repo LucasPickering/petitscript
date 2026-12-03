@@ -87,9 +87,7 @@ impl Scope {
         // Search up the chain until we find the name
         self.chain()
             .find_map(|environment| environment.get(name).cloned())
-            .ok_or_else(|| RuntimeErrorKind::UnboundReference {
-                identifier: todo!(),
-            })
+            .ok_or_else(|| todo!())
     }
 
     /// Get a function definition from a specific type's prototype

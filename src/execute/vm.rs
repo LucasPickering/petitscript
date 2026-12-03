@@ -451,9 +451,13 @@ impl VirtualMachine {
     ///
     /// Panics if there's `< n` values in the current frame
     fn pop_n(&mut self, n: usize) -> StackSlice<'_> {
-        let len = self.value_stack.len() - self.current_frame_start();
-        assert!(n <= len, "TODO");
-        StackSlice(self.value_stack.drain((len - n)..))
+        let stack_len = self.value_stack.len();
+        let frame_len = stack_len - self.current_frame_start();
+        assert!(
+            n <= frame_len,
+            "Cannot pop {n} values; only {frame_len} in current frame"
+        );
+        StackSlice(self.value_stack.drain((stack_len - n)..))
     }
 
     /// Get a property from a value
@@ -611,6 +615,7 @@ impl InstructionPointer {
 ///
 /// Use this for operations that consume a fixed amount of values. Panics if
 /// too many or too few values are consumed.
+#[derive(Debug)]
 struct StackSlice<'a>(Drain<'a, Value>);
 
 impl StackSlice<'_> {
@@ -629,8 +634,9 @@ impl StackSlice<'_> {
 impl Drop for StackSlice<'_> {
     fn drop(&mut self) {
         assert!(
-            self.0.next().is_none(),
-            "Stack slice has uncollected elements",
+            self.0.len() == 0,
+            "Stack slice has uncollected elements: {:?}",
+            self.0,
         );
     }
 }

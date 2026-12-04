@@ -2,9 +2,8 @@
 
 use crate::{
     NativeModuleName, Value,
-    asm::SUPPORTED_EXTENSIONS,
     ast::Identifier,
-    source::{SourceTable, Span},
+    source::{SUPPORTED_EXTENSIONS, SourceTable, Span},
     value::{Number, ValueType},
 };
 use annotate_snippets::{AnnotationKind, Element, Level, Snippet};

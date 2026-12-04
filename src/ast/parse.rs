@@ -9,8 +9,7 @@ mod transform;
 
 use crate::{
     Source,
-    asm::ParsedProgram,
-    ast::{Module, NodeId},
+    ast::{Ast, Module, NodeId, annotate},
     error::{ParseError, ParseErrorKind, ParseErrors},
     source::{SourceId, SourceTable, Span, SpanTable},
     util::Id,
@@ -22,14 +21,11 @@ use oxc_parser::{Parser, ParserReturn};
 use oxc_span::SourceType;
 use std::{borrow::Cow, str::FromStr};
 
-/// File extensions that can be imported as a local module
-pub const SUPPORTED_EXTENSIONS: &[&str] = &["js", "ts"];
-
 /// Parse source code into an Abstract Syntax Tree
 ///
 /// Collect all imported sources along the way as well, inserting them into the
-/// source table.
-pub fn parse(source: Source) -> Result<ParsedProgram, ParseErrors> {
+/// source table. The returned AST *will* be annotated.
+pub fn parse(source: Source) -> Result<Ast, ParseErrors> {
     let mut context = ParseContext::new(source);
     // Parse the root
     // TODO detect import cycles here
@@ -45,12 +41,15 @@ pub fn parse(source: Source) -> Result<ParsedProgram, ParseErrors> {
 
     // If any errors occurred, the returned module is invalid
     let context = context.check_errors()?;
-    Ok(ParsedProgram {
+    let mut ast = Ast {
         modules,
         root_module_id,
         sources: context.sources,
         spans: context.spans,
-    })
+    };
+    // Apply annotations now so we can't forget later.
+    annotate::annotate(ast.modules.values_mut());
+    Ok(ast)
 }
 
 /// Helper for parsing a single module

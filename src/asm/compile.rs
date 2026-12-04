@@ -2,337 +2,59 @@
 
 use crate::{
     Program, Value,
-    asm::{Chunk, CompiledFunction, FunctionId, ModuleId, ParsedProgram},
+    asm::{
+        Ast, Chunk, CompiledFunction, FunctionId, Instruction, InstructionKind,
+        JumpCondition, ModuleId, Reference, Slot,
+    },
     ast::{
-        ArrayLiteral, BinaryOperation, BinaryOperator, Binding, BindingKind,
-        Block, Declaration, ExportDeclaration, ExportDeclarationKind,
-        Expression, ExpressionKind, FunctionBody, FunctionCall,
-        FunctionDefinition, FunctionParameters, Identifier, IdentifierNode, If,
-        ImportDeclaration, ImportModuleKind, Literal, Module, Node, NodeId,
-        ObjectLiteral, ObjectPropertyKind, PropertyAccess, PropertyNameKind,
-        Statement, StatementKind, Variable,
+        ArrayLiteral, BinaryOperation, Binding, BindingKind, Block,
+        Declaration, ExportDeclaration, ExportDeclarationKind, Expression,
+        ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
+        FunctionParameters, Identifier, IdentifierNode, If, ImportDeclaration,
+        ImportModuleKind, Literal, Module, Node, NodeId, ObjectLiteral,
+        ObjectPropertyKind, PropertyAccess, PropertyNameKind, Statement,
+        StatementKind, Variable,
     },
     error::{ParseError, ParseErrorKind, ParseErrors},
-    util::{DisplaySlice, Id},
+    util::Id,
     value::{Function, Number},
 };
 use indexmap::IndexMap;
-use std::fmt::{self, Display};
 
 /// Compile a parsed program into a VM assembly program
 ///
 /// Most static errors are caught by parsing, but some are caught during
 /// compilation. Any invalid code that can be generated procedurally by
 /// directly build an AST can be caught here. For example, duplicate exports.
-pub fn compile(program: ParsedProgram) -> Result<Program, ParseErrors> {
+pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
     // TODO explain
     let mut shared = SharedState::default();
-    compile_module(&program, program.root_module_id, &mut shared);
+    compile_module(&ast, ast.root_module_id, &mut shared);
     if shared.errors.is_empty() {
         Ok(Program {
             modules: shared.modules,
             functions: shared.functions,
-            ast: program,
+            ast,
         })
     } else {
         Err(ParseErrors {
             errors: shared.errors,
-            sources: program.sources,
+            sources: ast.sources,
         })
     }
 }
 
 /// Compile a single module into instructions
 fn compile_module(
-    program: &ParsedProgram,
+    ast: &Ast,
     module_id: ModuleId, // ID of the module to compile
     shared: &mut SharedState,
 ) {
-    let module = program.module(module_id);
-    let mut compiler = Compiler::new(program, shared);
+    let module = ast.module(module_id);
+    let mut compiler = Compiler::new(ast, shared);
     compiler.compile(module);
     let chunk = compiler.main_chunk;
     shared.modules.insert(module_id, chunk);
-}
-
-/// Executable instruction for the stack VM
-///
-/// A compiled module is composed of instructions.
-#[derive(Debug)]
-pub struct Instruction {
-    /// Instruction content
-    pub kind: InstructionKind,
-    /// ID of the AST node that generated this instruction
-    ///
-    /// This is used to map executed code back to source locations.
-    pub source_node: NodeId,
-}
-
-impl Display for Instruction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ; {}", self.kind, self.source_node)
-    }
-}
-
-/// Variants of [`Instruction`]
-#[derive(Debug)]
-pub enum InstructionKind {
-    /// Pop the top two values and apply an operation to them
-    ///
-    /// Top value is the **right-hand** side, second value is left-hand side.
-    /// Result is pushed back onto the stack.
-    BinaryOperation(BinaryOperator),
-    /// Push a new call frame and invoke a function
-    ///
-    /// When this instruction is reached, the top two stack slots should contain
-    /// the function in the second slot and the argument array in the active
-    /// slot.
-    ///
-    /// Upon return to the call site, the active slot will hold the return value
-    /// of the function.
-    Call,
-    /// Pop `len` values off the stack, put them in an array, and push it back
-    CollectArray {
-        /// Number of elements in the array literal
-        len: usize,
-        /// Indexes of elements that should be spread
-        ///
-        /// The corresponding values must be arrays, or there will be a runtime
-        /// error.
-        spreads: Box<[usize]>,
-    },
-    /// Pop `len` values off the stack, put them in an object, and push it back
-    ///
-    /// TODO explain values
-    CollectObject {
-        /// Number of property elements in the input array
-        len_properties: usize,
-        /// Number of *values* pushed onto the stack for this object
-        ///
-        /// Key:value properties push two values (key+value), while spreads
-        /// push just one value. This will be in the range `[len_properties,
-        /// 2*len_properties]`.
-        len_values: usize,
-        /// Indexes of properties that should be spread
-        ///
-        /// The corresponding values must be objects, or there will be a
-        /// runtime error.
-        spreads: Box<[usize]>,
-    },
-    /// Move the active value to the default export
-    ///
-    /// Error if there is already a default export. Because `export default`
-    /// applies to an expression rather than a bound name, this consumes a
-    /// temporary from the stack.
-    ExportDefault,
-    /// Copy a local to a named export
-    ///
-    /// Error if the name is already exported.
-    ExportNamed {
-        /// Name to export: `None` for default, `Some` for named exports
-        identifier: Identifier,
-        /// Stack slot containing the value to export
-        slot: Slot,
-    },
-    /// Execute a local module and import from it
-    ///
-    /// This instruction triggers two things:
-    /// - Execute the imported module and stores its exports
-    /// - Push the imported values onto the stack
-    ///
-    /// The values are **early-bound**, meaning the compiler statically maps
-    /// each imported name to a stack slot. This instruction tells the VM what
-    /// order to push the corresponding values onto the stack.
-    ImportLocal {
-        /// Import the default export?
-        ///
-        /// If `true`, the default export value will be pushed onto the stack
-        /// *before* all named imports.
-        default: bool,
-        /// ID of the module to import
-        module: ModuleId,
-        /// Names to import, in the order of import
-        ///
-        /// Each corresponding value should be copied from the module's exports
-        /// and pushed onto the stack. Push left-to-right, so the first name
-        /// goes lowest on the stack. The compiler will bind each local name in
-        /// that same order.
-        names: Box<[Identifier]>,
-    },
-    /// Jump a fixed number of instructions backward or forward
-    Jump {
-        /// Jump if the condition passes
-        ///
-        /// The condition is evaluated on the active value. The value is *not*
-        /// popped off the stack.
-        condition: JumpCondition,
-        /// Number of instructions to jump
-        ///
-        /// Negative for backward, positive for forward. The program counter
-        /// will *not* be automatically incremented after a jump,
-        /// unless the offset is 0.
-        offset: i16,
-    },
-    /// Pop the active value
-    ///
-    /// The popped value is thrown away.
-    Pop,
-    /// Get a property from a value
-    ///
-    /// Active slot holds the property value, the slot under that holds the
-    /// target value (e.g. the object).
-    Property {
-        /// If `true` and the target is nullish, return the target
-        ///
-        /// If `false` and the target is nullish, return an error.
-        optional: bool,
-    },
-    /// Push a value onto the stack
-    Push(Value),
-    /// Copy the value pointed to by a reference into the active slot
-    PushReference(Reference),
-    /// Return from the current function
-    ///
-    /// The return value must be in the active slot when this is called.
-    Return,
-}
-
-impl Display for InstructionKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (name, args): (&str, &[(&str, String)]) = match self {
-            InstructionKind::BinaryOperation(op) => {
-                ("BINARY", &[("op", op.to_string())])
-            }
-            InstructionKind::Call => ("CALL", &[]),
-            InstructionKind::CollectArray { len, spreads } => (
-                "COLLECT_ARRAY",
-                &[
-                    ("len", len.to_string()),
-                    ("spreads", DisplaySlice(spreads).to_string()),
-                ],
-            ),
-            InstructionKind::CollectObject {
-                len_properties,
-                len_values,
-                spreads,
-            } => (
-                "COLLECT_OBJECT",
-                &[
-                    ("len_properties", len_properties.to_string()),
-                    ("len_values", len_values.to_string()),
-                    ("spreads", DisplaySlice(spreads).to_string()),
-                ],
-            ),
-            InstructionKind::ExportDefault => ("EXPORT_DEFAULT", &[]),
-            InstructionKind::ExportNamed { identifier, slot } => (
-                "EXPORT_NAMED",
-                &[
-                    ("identifier", identifier.to_string()),
-                    ("slot", slot.to_string()),
-                ],
-            ),
-            InstructionKind::ImportLocal {
-                module,
-                default,
-                names,
-            } => (
-                "IMPORT_LOCAL",
-                &[
-                    ("source", module.to_string()),
-                    ("default", default.to_string()),
-                    ("names", DisplaySlice(names).to_string()),
-                ],
-            ),
-            InstructionKind::Jump { condition, offset } => (
-                "JUMP",
-                &[
-                    ("condition", condition.to_string()),
-                    ("offset", offset.to_string()),
-                ],
-            ),
-            InstructionKind::Pop => ("POP", &[]),
-            InstructionKind::Property { optional } => {
-                ("PROPERTY", &[("optional", optional.to_string())])
-            }
-            InstructionKind::Push(value) => {
-                // TODO this can only be literals - should we have another type?
-                ("PUSH", &[("value", value.to_string().into())])
-            }
-            InstructionKind::PushReference(reference) => {
-                ("PUSH_REFERENCE", &[("reference", reference.to_string())])
-            }
-            InstructionKind::Return => ("RETURN", &[]),
-        };
-        write!(f, "{name}")?;
-        for (key, value) in args {
-            write!(f, "{key}={value}")?;
-        }
-        Ok(())
-    }
-}
-
-/// Boolean condition to trigger a jump
-///
-/// Conditions are evaluated on the value in the active slot, but it will *not*
-/// be popped.
-#[derive(Copy, Clone, Debug)]
-pub enum JumpCondition {
-    /// Jump unconditionally
-    None,
-    /// Value is falsy
-    Falsy,
-    /// Value is `null` or `undefined`
-    Nullish,
-}
-
-impl Display for JumpCondition {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = match self {
-            JumpCondition::None => "none",
-            JumpCondition::Falsy => "falsy",
-            JumpCondition::Nullish => "nullish",
-        };
-        write!(f, "{name}")
-    }
-}
-
-/// Reference to a bound value
-#[derive(Debug)]
-pub enum Reference {
-    /// Reference a global value by identifier
-    ///
-    /// Globals are defined by the engine which is not available during parse,
-    /// so they have to be late-bound.
-    Global(Identifier),
-    /// Reference a local value on the stack
-    ///
-    /// Locals are defined lexically, so they can be mapped to their
-    /// corresponding stack slots statically. The slot is relative to the
-    /// current stack frame.
-    Local(Slot),
-}
-
-impl Display for Reference {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Reference::Global(identifier) => write!(f, "{identifier}"),
-            Reference::Local(slot) => write!(f, "{slot}"),
-        }
-    }
-}
-
-/// Newtype for a slot index on the stack
-///
-/// Slot indexes are always relative to the start of the current call frame.
-/// Slot 0 is the first (lowest) slot in the call frame, slot 1 is above that,
-/// etc.
-#[derive(Copy, Clone, Debug)]
-pub struct Slot(pub usize);
-
-impl Display for Slot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "@{}", self.0)
-    }
 }
 
 /// State for code generation
@@ -342,7 +64,7 @@ impl Display for Slot {
 /// - Transient state needed during compilation (e.g. locals)
 ///
 /// A new compiler is built for each module to make sure state stays isolated.
-struct Compiler<'prog> {
+struct Compiler<'ast> {
     /// Scope depth of the AST node currently being compiled
     ///
     /// `0` for the global scope and increasing by `1` for each block/function
@@ -373,24 +95,21 @@ struct Compiler<'prog> {
     /// connects each generated instruction back to its source AST node. The
     /// node is popped when it's done compiling.
     node_stack: Vec<NodeId>,
-    /// Program being compiled
-    program: &'prog ParsedProgram,
+    /// AST being compiled
+    ast: &'ast Ast,
     /// Output state shared among all modules
-    shared: &'prog mut SharedState,
+    shared: &'ast mut SharedState,
 }
 
-impl<'prog> Compiler<'prog> {
-    fn new(
-        program: &'prog ParsedProgram,
-        shared: &'prog mut SharedState,
-    ) -> Self {
+impl<'ast> Compiler<'ast> {
+    fn new(ast: &'ast Ast, shared: &'ast mut SharedState) -> Self {
         Compiler {
             current_scope: 0,
             function_stack: vec![],
             locals: vec![],
             main_chunk: Chunk::default(),
             node_stack: vec![],
-            program,
+            ast,
             shared,
         }
     }
@@ -467,7 +186,7 @@ impl<'prog> Compiler<'prog> {
         }) {
             Err(ParseErrorKind::DuplicateBinding {
                 identifier: identifier.identifier.clone(),
-                other: self.program.spans.get(other.node_id),
+                other: self.ast.spans.get(other.node_id),
             })
         } else {
             self.locals.push(Local {
@@ -561,7 +280,7 @@ impl<'prog> Compiler<'prog> {
     /// Generate and register a compile error at the current node
     fn register_error(&mut self, error: ParseErrorKind) {
         // Span could be unknown if the AST was generated dynamically
-        let span = self.program.spans.get(self.current_node());
+        let span = self.ast.spans.get(self.current_node());
         self.shared.errors.push(ParseError { error, span });
     }
 }
@@ -1047,11 +766,7 @@ impl Compile for ImportDeclaration {
                 // Compile the local module
                 // If the module fails to compile, it'll register errors and
                 // the whole thing will fail eventually.
-                compile_module(
-                    compiler.program,
-                    source.into(),
-                    compiler.shared,
-                );
+                compile_module(compiler.ast, source.into(), compiler.shared);
                 // Tell the VM to load that module and import from it
                 compiler.push(InstructionKind::ImportLocal {
                     module: source.into(),
@@ -1123,7 +838,7 @@ mod tests {
         statements: impl IntoIterator<Item = impl IntoStatement>,
         expected_error: &str,
     ) {
-        let errors = Program::compile(Module::new(statements)).unwrap_err();
+        let errors = Program::compile_ast(Module::new(statements)).unwrap_err();
         assert_eq!(errors.errors.len(), 1, "Expected exactly 1 error");
         assert_eq!(errors.errors[0].to_string(), expected_error);
     }

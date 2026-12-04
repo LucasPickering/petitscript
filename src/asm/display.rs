@@ -1,0 +1,190 @@
+//! Generate assembly code from compiled elements
+//!
+//! Assembly code is both human- and machine-readable. The comment token `;`
+//! enables annotations to improve readability.
+
+use crate::{
+    Program,
+    asm::{
+        Chunk, ChunkId, FunctionId, Instruction, InstructionKind,
+        JumpCondition, ModuleId, Reference, Slot,
+    },
+    util::DisplaySlice,
+};
+use std::fmt::{self, Display};
+
+impl Display for Program {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // This output is both human readable AND machine parseable. It contains
+        // some information that's helpful for humans but tossed by the parser
+        //
+        // Get an iterator of (id, label, chunk)
+        let iter = self
+            .modules
+            .iter()
+            .map(|(id, chunk)| {
+                // Include a helpful name for each module
+                let name = match id {
+                    ModuleId::Source(source_id) => {
+                        self.sources().get(*source_id).name()
+                    }
+                    ModuleId::Constructed => "root",
+                };
+                (ChunkId::from(*id), format!("{name} main"), chunk)
+            })
+            .chain(self.functions.values().map(|function| {
+                let label = format!(
+                    "{} arity={} rest={}",
+                    function.name(),
+                    function.arity,
+                    function.rest
+                );
+                (function.id.into(), label, &function.chunk)
+            }));
+
+        for (id, label, chunk) in iter {
+            // ; is the comment symbol
+            writeln!(f, "{id} ; {label}\n{chunk}")?;
+        }
+        Ok(())
+    }
+}
+
+impl Display for Chunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for instruction in &self.instructions {
+            writeln!(f, "{instruction}")?;
+        }
+        Ok(())
+    }
+}
+
+impl Display for ChunkId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ChunkId::Module(module_id) => write!(f, "#{module_id}"),
+            ChunkId::Function(function_id) => write!(f, "#{function_id}"),
+        }
+    }
+}
+
+impl Display for ModuleId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ModuleId::Source(source_id) => write!(f, "m{source_id}"),
+            ModuleId::Constructed => write!(f, "mcnstr"),
+        }
+    }
+}
+
+impl Display for FunctionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "f{}", self.0)
+    }
+}
+
+impl Display for Instruction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ; {}", self.kind, self.source_node)
+    }
+}
+
+impl Display for InstructionKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (name, args): (&str, &[(&str, String)]) = match self {
+            InstructionKind::BinaryOperation(op) => {
+                ("BINARY", &[("op", op.to_string())])
+            }
+            InstructionKind::Call => ("CALL", &[]),
+            InstructionKind::CollectArray { len, spreads } => (
+                "COLLECT_ARRAY",
+                &[
+                    ("len", len.to_string()),
+                    ("spreads", DisplaySlice(spreads).to_string()),
+                ],
+            ),
+            InstructionKind::CollectObject {
+                len_properties,
+                len_values,
+                spreads,
+            } => (
+                "COLLECT_OBJECT",
+                &[
+                    ("len_properties", len_properties.to_string()),
+                    ("len_values", len_values.to_string()),
+                    ("spreads", DisplaySlice(spreads).to_string()),
+                ],
+            ),
+            InstructionKind::ExportDefault => ("EXPORT_DEFAULT", &[]),
+            InstructionKind::ExportNamed { identifier, slot } => (
+                "EXPORT_NAMED",
+                &[
+                    ("identifier", identifier.to_string()),
+                    ("slot", slot.to_string()),
+                ],
+            ),
+            InstructionKind::ImportLocal {
+                module,
+                default,
+                names,
+            } => (
+                "IMPORT_LOCAL",
+                &[
+                    ("source", module.to_string()),
+                    ("default", default.to_string()),
+                    ("names", DisplaySlice(names).to_string()),
+                ],
+            ),
+            InstructionKind::Jump { condition, offset } => (
+                "JUMP",
+                &[
+                    ("condition", condition.to_string()),
+                    ("offset", offset.to_string()),
+                ],
+            ),
+            InstructionKind::Pop => ("POP", &[]),
+            InstructionKind::Property { optional } => {
+                ("PROPERTY", &[("optional", optional.to_string())])
+            }
+            InstructionKind::Push(value) => {
+                // TODO this can only be literals - should we have another type?
+                ("PUSH", &[("value", value.to_string().into())])
+            }
+            InstructionKind::PushReference(reference) => {
+                ("PUSH_REFERENCE", &[("reference", reference.to_string())])
+            }
+            InstructionKind::Return => ("RETURN", &[]),
+        };
+        write!(f, "{name}")?;
+        for (key, value) in args {
+            write!(f, " {key}={value}")?;
+        }
+        Ok(())
+    }
+}
+
+impl Display for JumpCondition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            JumpCondition::None => "none",
+            JumpCondition::Falsy => "falsy",
+            JumpCondition::Nullish => "nullish",
+        };
+        write!(f, "{name}")
+    }
+}
+
+impl Display for Reference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reference::Global(identifier) => write!(f, "{identifier}"),
+            Reference::Local(slot) => write!(f, "{slot}"),
+        }
+    }
+}
+
+impl Display for Slot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "@{}", self.0)
+    }
+}

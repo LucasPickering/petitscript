@@ -15,6 +15,9 @@ use std::{
     sync::Arc,
 };
 
+/// File extensions that can be imported as a local module
+pub const SUPPORTED_EXTENSIONS: &[&str] = &["js", "ts"];
+
 /// Source code provider
 ///
 /// This provides PetitScript source code. All variants store the loaded code,

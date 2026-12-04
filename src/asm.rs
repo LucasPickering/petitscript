@@ -1,31 +1,25 @@
 //! Compiled PetitScript assembly code
 //!
 //! PetitScript compiles source code to a simple assembly language. The assembly
-//! is executed by a stack machine interpreter. There are two ways to get a
+//! is executed by a stack machine interpreter. There are three ways to get a
 //! compiled assembly [`Program`]:
 //!
 //! - [Parse and compile from source](Program::parse)
+//! - [Compile from a constructed AST](Program::compile_ast)
 //! - [Parse directly from assembly](TODO)
 
 mod compile;
-mod function;
-mod parse;
-
-pub use compile::{
-    Instruction, InstructionKind, JumpCondition, Reference, Slot,
-};
-pub use function::{CompiledFunction, FunctionId};
-pub use parse::SUPPORTED_EXTENSIONS;
+mod display;
 
 use crate::{
-    Source,
-    asm::function::{CaptureFunctions, LabelFunctions},
-    ast::{AstVisitor, Module, Walk},
+    Source, Value,
+    ast::{Ast, BinaryOperator, Identifier, Module, NodeId},
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
+    util::impl_id,
+    value::Function,
 };
 use indexmap::IndexMap;
-use std::fmt::{self, Display};
 
 /// A compiled program
 ///
@@ -74,21 +68,22 @@ pub struct Program {
     /// Program metadata provided by parsing
     ///
     /// This is everything other than what's generated during codegen.
-    ast: ParsedProgram,
+    ast: Ast,
 }
 
 impl Program {
-    /// Parse and compile some source code into a [`Program`]
+    /// Parse and compile some source code into an executable program
     ///
     /// The returned program can be executed with
-    /// [`Engine::instantiate`](crate::Engine::instantiate).
+    /// [`Engine::instantiate`](crate::Engine::instantiate) and
+    /// [`World::run`](crate::World::run).
     ///
     /// # Errors
     ///
     /// Return an error if the program is syntactically invalid.
     pub fn parse(source: impl Into<Source>) -> Result<Self, ParseErrors> {
-        let program = parse::parse(source.into())?;
-        Self::compile_inner(program)
+        let ast = Ast::parse(source.into())?;
+        compile::compile(ast)
     }
 
     /// Compile a constructed abstract syntax tree into a program
@@ -102,25 +97,9 @@ impl Program {
     /// exporting the same name twice. This covers any error case that is
     /// possible to construct an AST for, but would not be valid syntax in
     /// source code.
-    pub fn compile(module: Module) -> Result<Self, ParseErrors> {
-        let sources = SourceTable::default();
-        let root_module_id = ModuleId::Constructed;
-        let program = ParsedProgram {
-            modules: IndexMap::from_iter([(root_module_id, module)]),
-            root_module_id,
-            sources,
-            spans: SpanTable::default(),
-        };
-        Self::compile_inner(program)
-    }
-
-    /// Compile a parsed program into an executable one
-    fn compile_inner(mut program: ParsedProgram) -> Result<Self, ParseErrors> {
-        // Annotate the AST
-        program.walk_all(&mut LabelFunctions);
-        program.walk_all(&mut CaptureFunctions::new());
-        // Compile to instructions
-        compile::compile(program)
+    pub fn compile_ast(module: Module) -> Result<Self, ParseErrors> {
+        let ast = Ast::build(module);
+        compile::compile(ast)
     }
 
     /// Get a compiled function by ID
@@ -181,37 +160,6 @@ impl Program {
     }
 }
 
-impl Display for Program {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // This output is both human readable AND machine parseable. It contains
-        // some information that's helpful for humans but tossed by the parser
-        //
-        // Get an iterator of (id, name, chunk)
-        let iter = self
-            .modules
-            .iter()
-            .map(|(id, chunk)| {
-                // Include a helpful name for each module
-                let name = match id {
-                    ModuleId::Source(source_id) => {
-                        self.sources().get(*source_id).name()
-                    }
-                    ModuleId::Constructed => "root",
-                };
-                (ChunkId::from(*id), name, chunk)
-            })
-            .chain(self.functions.values().map(|function| {
-                (function.id.into(), function.name(), &function.chunk)
-            }));
-
-        for (id, name, chunk) in iter {
-            // ; is the comment symbol
-            writeln!(f, "{id} ; {name}\n{chunk}")?;
-        }
-        Ok(())
-    }
-}
-
 /// Unique ID for a module in a program
 ///
 /// This is very similar to [`SourceId`], but can also be used to track
@@ -231,15 +179,6 @@ pub(crate) enum ModuleId {
     Constructed,
 }
 
-impl Display for ModuleId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ModuleId::Source(source_id) => write!(f, "m{source_id}"),
-            ModuleId::Constructed => write!(f, "mcnstr"),
-        }
-    }
-}
-
 impl From<SourceId> for ModuleId {
     fn from(source_id: SourceId) -> Self {
         Self::Source(source_id)
@@ -255,15 +194,6 @@ pub(crate) enum ChunkId {
     Function(FunctionId),
 }
 
-impl Display for ChunkId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ChunkId::Module(module_id) => write!(f, "#{module_id}"),
-            ChunkId::Function(function_id) => write!(f, "#{function_id}"),
-        }
-    }
-}
-
 impl From<ModuleId> for ChunkId {
     fn from(module_id: ModuleId) -> Self {
         ChunkId::Module(module_id)
@@ -273,6 +203,42 @@ impl From<ModuleId> for ChunkId {
 impl From<FunctionId> for ChunkId {
     fn from(function_id: FunctionId) -> Self {
         ChunkId::Function(function_id)
+    }
+}
+
+/// Unique ID for a function
+///
+/// This ID is unique among all functions, across all modules, in a program.
+#[derive(Copy, Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub struct FunctionId(u16);
+
+impl_id!(FunctionId);
+
+/// A function compiled to its instructions
+///
+/// A [`FunctionDefinition`] is the parsed AST of a function. This is the
+/// compiled version with executable instructions.
+#[derive(Debug)]
+pub struct CompiledFunction {
+    pub id: FunctionId,
+    /// Descriptive name for this function
+    ///
+    /// This is inferred from its declaration.
+    pub name: Option<Box<str>>,
+    /// Number of parameters accepted
+    ///
+    /// This does **not** include the rest parameter if present.
+    pub arity: usize,
+    /// Is the final parameters a `...` arg?
+    pub rest: bool,
+    /// Body code
+    pub chunk: Chunk,
+}
+
+impl CompiledFunction {
+    /// Get the display name for the function
+    pub fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or(Function::ANONYMOUS)
     }
 }
 
@@ -293,68 +259,176 @@ impl Chunk {
     }
 }
 
-impl Display for Chunk {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for instruction in &self.instructions {
-            writeln!(f, "{instruction}")?;
-        }
-        Ok(())
-    }
-}
-
-/// Outcome of parsing a program
+/// Executable instruction for the stack VM
 ///
-/// This is an intermediate AST that has been constructed/parsed and is ready
-/// for compilation. All modules are loaded during parsing. After that point,
-/// each module is independent for the rest of the compilation pipeline.
+/// A compiled module is composed of instructions.
 #[derive(Debug)]
-struct ParsedProgram {
-    /// Parsed local module
+pub struct Instruction {
+    /// Instruction content
+    pub kind: InstructionKind,
+    /// ID of the AST node that generated this instruction
     ///
-    /// This includes the root module. Use [`self.root_module_id`] (or
-    /// [`Self::root`]) to get it. Generally each module will map to a
-    /// source, but constructed modules do not have any sources.
-    ///
-    /// `IndexMap` preserves insert order, which is useful for debugging.
-    modules: IndexMap<ModuleId, Module>,
-    /// ID of the root module
-    ///
-    /// For constructed modules this will be [`Module::Constructed`]. For
-    /// parsed root modules, it will be `self.sources.root_id()`.
-    root_module_id: ModuleId,
-    /// Source(s) that were parsed to make this program
-    sources: SourceTable,
-    /// A debug table of source spans for each node
-    ///
-    /// This will help us produce good error messages at runtime
-    spans: SpanTable,
+    /// This is used to map executed code back to source locations.
+    pub source_node: NodeId,
 }
 
-impl ParsedProgram {
-    /// Get a local module by its source ID
+/// Variants of [`Instruction`]
+#[derive(Debug)]
+pub enum InstructionKind {
+    /// Pop the top two values and apply an operation to them
     ///
-    /// # Panics
+    /// Top value is the **right-hand** side, second value is left-hand side.
+    /// Result is pushed back onto the stack.
+    BinaryOperation(BinaryOperator),
+    /// Push a new call frame and invoke a function
     ///
-    /// Panic if the module isn't in the map. Indicates a compilation bug.
-    fn module(&self, id: ModuleId) -> &Module {
-        self.modules
-            .get(&id)
-            .unwrap_or_else(|| panic!("Missing module {id:?}"))
-    }
-
-    /// Get the root module of the program
+    /// When this instruction is reached, the top two stack slots should contain
+    /// the function in the second slot and the argument array in the active
+    /// slot.
     ///
-    /// # Panics
+    /// Upon return to the call site, the active slot will hold the return value
+    /// of the function.
+    Call,
+    /// Pop `len` values off the stack, put them in an array, and push it back
+    CollectArray {
+        /// Number of elements in the array literal
+        len: usize,
+        /// Indexes of elements that should be spread
+        ///
+        /// The corresponding values must be arrays, or there will be a runtime
+        /// error.
+        spreads: Box<[usize]>,
+    },
+    /// Pop `len` values off the stack, put them in an object, and push it back
     ///
-    /// Panic if the root module isn't in the map. Indicates a compilation bug.
-    fn root(&self) -> &Module {
-        self.module(self.root_module_id)
-    }
-
-    /// Apply an AST visitor to each module in the collection
-    fn walk_all(&mut self, visitor: &mut dyn AstVisitor) {
-        for module in self.modules.values_mut() {
-            module.walk(visitor);
-        }
-    }
+    /// TODO explain values
+    CollectObject {
+        /// Number of property elements in the input array
+        len_properties: usize,
+        /// Number of *values* pushed onto the stack for this object
+        ///
+        /// Key:value properties push two values (key+value), while spreads
+        /// push just one value. This will be in the range `[len_properties,
+        /// 2*len_properties]`.
+        len_values: usize,
+        /// Indexes of properties that should be spread
+        ///
+        /// The corresponding values must be objects, or there will be a
+        /// runtime error.
+        spreads: Box<[usize]>,
+    },
+    /// Move the active value to the default export
+    ///
+    /// Error if there is already a default export. Because `export default`
+    /// applies to an expression rather than a bound name, this consumes a
+    /// temporary from the stack.
+    ExportDefault,
+    /// Copy a local to a named export
+    ///
+    /// Error if the name is already exported.
+    ExportNamed {
+        /// Name to export: `None` for default, `Some` for named exports
+        identifier: Identifier,
+        /// Stack slot containing the value to export
+        slot: Slot,
+    },
+    /// Execute a local module and import from it
+    ///
+    /// This instruction triggers two things:
+    /// - Execute the imported module and stores its exports
+    /// - Push the imported values onto the stack
+    ///
+    /// The values are **early-bound**, meaning the compiler statically maps
+    /// each imported name to a stack slot. This instruction tells the VM what
+    /// order to push the corresponding values onto the stack.
+    ImportLocal {
+        /// Import the default export?
+        ///
+        /// If `true`, the default export value will be pushed onto the stack
+        /// *before* all named imports.
+        default: bool,
+        /// ID of the module to import
+        module: ModuleId,
+        /// Names to import, in the order of import
+        ///
+        /// Each corresponding value should be copied from the module's exports
+        /// and pushed onto the stack. Push left-to-right, so the first name
+        /// goes lowest on the stack. The compiler will bind each local name in
+        /// that same order.
+        names: Box<[Identifier]>,
+    },
+    /// Jump a fixed number of instructions backward or forward
+    Jump {
+        /// Jump if the condition passes
+        ///
+        /// The condition is evaluated on the active value. The value is *not*
+        /// popped off the stack.
+        condition: JumpCondition,
+        /// Number of instructions to jump
+        ///
+        /// Negative for backward, positive for forward. The program counter
+        /// will *not* be automatically incremented after a jump,
+        /// unless the offset is 0.
+        offset: i16,
+    },
+    /// Pop the active value
+    ///
+    /// The popped value is thrown away.
+    Pop,
+    /// Get a property from a value
+    ///
+    /// Active slot holds the property value, the slot under that holds the
+    /// target value (e.g. the object).
+    Property {
+        /// If `true` and the target is nullish, return the target
+        ///
+        /// If `false` and the target is nullish, return an error.
+        optional: bool,
+    },
+    /// Push a value onto the stack
+    Push(Value),
+    /// Copy the value pointed to by a reference into the active slot
+    PushReference(Reference),
+    /// Return from the current function
+    ///
+    /// The return value must be in the active slot when this is called.
+    Return,
 }
+
+/// Boolean condition to trigger a jump
+///
+/// Conditions are evaluated on the value in the active slot, but it will *not*
+/// be popped.
+#[derive(Copy, Clone, Debug)]
+pub enum JumpCondition {
+    /// Jump unconditionally
+    None,
+    /// Value is falsy
+    Falsy,
+    /// Value is `null` or `undefined`
+    Nullish,
+}
+
+/// Reference to a bound value
+#[derive(Debug)]
+pub enum Reference {
+    /// Reference a global value by identifier
+    ///
+    /// Globals are defined by the engine which is not available during parse,
+    /// so they have to be late-bound.
+    Global(Identifier),
+    /// Reference a local value on the stack
+    ///
+    /// Locals are defined lexically, so they can be mapped to their
+    /// corresponding stack slots statically. The slot is relative to the
+    /// current stack frame.
+    Local(Slot),
+}
+
+/// Newtype for a slot index on the stack
+///
+/// Slot indexes are always relative to the start of the current call frame.
+/// Slot 0 is the first (lowest) slot in the call frame, slot 1 is above that,
+/// etc.
+#[derive(Copy, Clone, Debug)]
+pub struct Slot(pub usize);

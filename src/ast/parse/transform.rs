@@ -5,7 +5,6 @@
 
 use crate::{
     NativeModuleName, Source,
-    asm::{SUPPORTED_EXTENSIONS, parse::ParseContext},
     ast::{
         Argument, ArrayElement, ArrayLiteral, ArrayPatternElement,
         ArrayPatternElementKind, BinaryOperation, BinaryOperator, Binding,
@@ -18,10 +17,10 @@ use crate::{
         ObjectProperty, ObjectPropertyKind, PropertyAccess, PropertyName,
         PropertyNameKind, Statement, StatementKind, TemplateChunk,
         TemplateChunkKind, TemplateLiteral, TernaryConditional, UnaryOperation,
-        UnaryOperator, Variable,
+        UnaryOperator, Variable, parse::ParseContext,
     },
     error::{ParseError, ParseErrorKind, Unsupported},
-    source::Span,
+    source::{SUPPORTED_EXTENSIONS, Span},
     util::{Id, OptionExt},
 };
 use oxc_ast::ast::{self as oxc};

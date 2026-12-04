@@ -1,71 +1,23 @@
-//! Compiler steps related to functions
+//! Annotate an AST with additional data after parsing
+//!
+//! This finalizes an AST to make it ready for compilation. This step is
+//! infallible and runs at the end of parsing.
 
-use crate::{
-    asm::Chunk,
-    ast::{
-        AstVisitor, Binding, BindingKind, Block, Expression, ExpressionKind,
-        FunctionDefinition, FunctionParameter, Identifier, IdentifierPosition,
-        ObjectProperty, ObjectPropertyKind, PropertyName, PropertyNameKind,
-        Variable,
-    },
-    util::impl_id,
-    value::Function,
+use crate::ast::{
+    Binding, BindingKind, Block, Expression, ExpressionKind,
+    FunctionDefinition, FunctionParameter, Identifier, Module, ObjectProperty,
+    ObjectPropertyKind, PropertyName, PropertyNameKind, Variable,
+    walk::{AstVisitor, IdentifierPosition, Walk},
 };
 use indexmap::IndexSet;
-use std::fmt::{self, Display};
 
-/// Unique ID for a function
+/// Walk all nodes of each model and apply annotations
 ///
-/// This ID is unique among all functions, across all modules, in a program.
-#[derive(Copy, Clone, Debug, Default, Eq, Hash, PartialEq)]
-pub struct FunctionId(u16);
-
-impl_id!(FunctionId);
-
-impl Display for FunctionId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "f{}", self.0)
-    }
-}
-
-/// A function compiled to its instructions
-///
-/// A [`FunctionDefinition`] is the parsed AST of a function. This is the
-/// compiled version with executable instructions.
-#[derive(Debug)]
-pub struct CompiledFunction {
-    pub id: FunctionId,
-    /// Descriptive name for this function
-    ///
-    /// This is inferred from its declaration.
-    pub name: Option<Box<str>>,
-    /// Number of parameters accepted
-    ///
-    /// This does **not** include the rest parameter if present.
-    pub arity: usize,
-    /// Is the final parameters a `...` arg?
-    pub rest: bool,
-    /// Body code
-    pub chunk: Chunk,
-}
-
-impl CompiledFunction {
-    /// Get the display name for the function
-    pub fn name(&self) -> &str {
-        self.name.as_deref().unwrap_or(Function::ANONYMOUS)
-    }
-}
-
-impl Display for CompiledFunction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "# {name} arity={arity} rest={rest}:\n{chunk}",
-            name = self.name(),
-            arity = self.arity,
-            rest = self.rest,
-            chunk = self.chunk
-        )
+/// This *must* be done to each AST before compilation.
+pub fn annotate<'a>(modules: impl IntoIterator<Item = &'a mut Module>) {
+    for module in modules {
+        module.walk(&mut LabelFunctions);
+        module.walk(&mut CaptureFunctions::new());
     }
 }
 
@@ -79,7 +31,7 @@ impl Display for CompiledFunction {
 ///
 /// Any context in which we can trivially determine a static name for the
 /// function, we should do so.
-pub struct LabelFunctions;
+struct LabelFunctions;
 
 impl LabelFunctions {
     /// If the expression is a function, set is name to the given identifier
@@ -157,7 +109,7 @@ impl AstVisitor for LabelFunctions {
 /// that will be enforced at runtime, as all reference errors are runtime
 /// errors.
 #[derive(Debug)]
-pub struct CaptureFunctions {
+struct CaptureFunctions {
     /// TODO
     /// Invariant: Never empty
     scope_stack: Vec<IndexSet<Identifier>>,
@@ -285,32 +237,32 @@ struct Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        asm::parse,
-        ast::{
-            Declaration, FunctionCall, FunctionParameter, ImportDeclaration,
-            IntoExpression, IntoStatement, Module, NodeId, ObjectLiteral,
-        },
+    use crate::ast::{
+        Declaration, FunctionCall, FunctionParameter, ImportDeclaration,
+        IntoExpression, IntoStatement, Module, NodeId, ObjectLiteral, parse,
     };
     use pretty_assertions::assert_eq;
 
-    // We use vecs in a lot of args here in an attempt to cut down on
-    // monomorphization copies for the builder methods
+    /// Parse a source into a single module
+    fn parse_module(source: &str) -> Module {
+        let mut ast = parse::parse(source.into()).unwrap();
+        ast.modules
+            .swap_remove(&ast.root_module_id)
+            .expect("Missing root module")
+    }
 
     /// Test that functions declared with an obvious associated name get
     /// labelled with that name.
     #[test]
     fn function_label() {
-        let mut program = parse::parse(
+        let mut module = parse_module(
             "
             const f = () => {};
             const o = {g: () => {}};
             function param(h = () => {}) {}
-            "
-            .into(),
-        )
-        .unwrap();
-        program.walk_all(&mut LabelFunctions);
+            ",
+        );
+        module.walk(&mut LabelFunctions);
 
         let expected_statement_1 =
             Declaration::new("f", FunctionDefinition::empty([]).with_name("f"));
@@ -336,13 +288,13 @@ mod tests {
             expected_statement_2,
             expected_statement_3,
         ]);
-        NodeId::with_all_equal(|| assert_eq!(program.root(), &expected));
+        NodeId::with_all_equal(|| assert_eq!(module, expected));
     }
 
     /// Test closure capturing
     #[test]
     fn function_capture() {
-        let mut program = parse::parse(
+        let mut module = parse_module(
             "
             import { add } from 'math';
 
@@ -357,11 +309,9 @@ mod tests {
                     log(add(x, y, z))
                 };
             };
-            "
-            .into(),
-        )
-        .unwrap();
-        program.walk_all(&mut CaptureFunctions::new());
+            ",
+        );
+        module.walk(&mut CaptureFunctions::new());
 
         let expected = Module::new([
             ImportDeclaration::native(None::<Identifier>, ["add"], "math")
@@ -409,6 +359,6 @@ mod tests {
             )
             .into_stmt(),
         ]);
-        NodeId::with_all_equal(|| assert_eq!(program.root(), &expected));
+        NodeId::with_all_equal(|| assert_eq!(module, expected));
     }
 }

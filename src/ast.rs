@@ -116,16 +116,24 @@
 //! assert_eq!(exports, Exports::new(Some(6), [("x", 3)]));
 //! ```
 
+mod annotate;
 mod build;
 mod display;
+mod parse;
 mod walk;
 
-// Re-export this because it fits conceptually here
-pub use crate::name::Identifier;
+pub use crate::name::Identifier; // Re-export because it fits here
 pub use build::{IntoExpression, IntoNode, IntoStatement};
-pub use walk::{AstVisitor, IdentifierPosition, Walk};
 
-use crate::{name::NativeModuleName, source::SourceId, util::impl_id};
+use crate::{
+    Source,
+    asm::ModuleId,
+    error::ParseErrors,
+    name::NativeModuleName,
+    source::{SourceId, SourceTable, SpanTable},
+    util::impl_id,
+};
+use indexmap::IndexMap;
 use std::{
     cell::Cell,
     fmt::{self, Debug, Display},
@@ -133,10 +141,93 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-/// Root AST node for a single source file
+/// Parsed abstract syntax tree
 ///
-/// This is the outcome of parsing a file. It may contain nested modules via
-/// [ImportModuleKind::Local].
+/// This is an intermediate AST that has been parsed (or constructed),
+/// annotated, and is ready for compilation.
+#[derive(Debug)]
+pub(crate) struct Ast {
+    /// Parsed local module
+    ///
+    /// This includes the root module. Use [`self.root_module_id`] (or
+    /// [`Self::root`]) to get it. Generally each module will map to a
+    /// source, but constructed modules do not have any sources.
+    ///
+    /// `IndexMap` preserves insert order, which is useful for debugging.
+    ///
+    /// This is private to force external consumers to construct this via one
+    /// of the methods.
+    modules: IndexMap<ModuleId, Module>,
+    /// ID of the root module
+    ///
+    /// For constructed modules this will be [`Module::Constructed`]. For
+    /// parsed root modules, it will be `self.sources.root_id()`.
+    pub(crate) root_module_id: ModuleId,
+    /// Source(s) that were parsed to make this program
+    pub(crate) sources: SourceTable,
+    /// A debug table of source spans for each node
+    ///
+    /// This will help us produce good error messages at runtime
+    pub(crate) spans: SpanTable,
+}
+
+impl Ast {
+    /// Build an abstract syntax tree from a constructed module
+    ///
+    /// This is helpful for environments where an AST is constructed rather
+    /// than by parsing source code. The returned program can be compiled with
+    /// [`Program::compile`](crate::Program::compile).
+    ///
+    /// This annotates the given module to prepare it for compilation, but does
+    /// not compile to source code. The annotation step is infallible.
+    pub fn build(mut module: Module) -> Self {
+        annotate::annotate([&mut module]); // Important!
+        let root_module_id = ModuleId::Constructed;
+        Ast {
+            modules: IndexMap::from_iter([(root_module_id, module)]),
+            root_module_id,
+            sources: SourceTable::default(),
+            spans: SpanTable::default(),
+        }
+    }
+
+    /// Parse some source code into an abstract syntax tree
+    ///
+    /// The returned program can be compiled with
+    /// [`Program::compile`](crate::Program::compile).
+    ///
+    /// # Errors
+    ///
+    /// Return an error if the program is syntactically invalid.
+    pub fn parse(source: impl Into<Source>) -> Result<Self, ParseErrors> {
+        parse::parse(source.into())
+    }
+
+    /// Get a local module by its source ID
+    ///
+    /// # Panics
+    ///
+    /// Panic if the module isn't in the map. Indicates a compilation bug.
+    pub(crate) fn module(&self, id: ModuleId) -> &Module {
+        self.modules
+            .get(&id)
+            .unwrap_or_else(|| panic!("Missing module {id:?}"))
+    }
+
+    /// Get the root module of the program
+    ///
+    /// # Panics
+    ///
+    /// Panic if the root module isn't in the map. Indicates a compilation bug.
+    pub(crate) fn root(&self) -> &Module {
+        self.module(self.root_module_id)
+    }
+}
+
+/// Root AST node for a single source
+///
+/// This is the outcome of parsing a file. It may reference other modules via
+/// [`ImportModule`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
     pub id: NodeId,

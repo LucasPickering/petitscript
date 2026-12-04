@@ -9,8 +9,8 @@ mod transform;
 
 use crate::{
     Source,
+    asm::ParsedProgram,
     ast::{Module, NodeId},
-    compile::ParsedProgram,
     error::{ParseError, ParseErrorKind, ParseErrors},
     source::{SourceId, SourceTable, Span, SpanTable},
     util::Id,

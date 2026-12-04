@@ -1,13 +1,13 @@
 //! Compiler steps related to functions
 
 use crate::{
+    asm::Chunk,
     ast::{
         AstVisitor, Binding, BindingKind, Block, Expression, ExpressionKind,
         FunctionDefinition, FunctionParameter, Identifier, IdentifierPosition,
         ObjectProperty, ObjectPropertyKind, PropertyName, PropertyNameKind,
         Variable,
     },
-    compile::Chunk,
     util::impl_id,
     value::Function,
 };
@@ -286,11 +286,11 @@ struct Frame {
 mod tests {
     use super::*;
     use crate::{
+        asm::parse,
         ast::{
             Declaration, FunctionCall, FunctionParameter, ImportDeclaration,
             IntoExpression, IntoStatement, Module, NodeId, ObjectLiteral,
         },
-        compile::parse,
     };
     use pretty_assertions::assert_eq;
 

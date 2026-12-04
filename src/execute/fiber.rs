@@ -2,8 +2,8 @@
 
 use crate::{
     RuntimeErrorKind, World,
+    asm::Program,
     ast::{ArrayPatternElementKind, Binding, BindingKind, Node, NodeId},
-    compile::Program,
     error::{RuntimeError, StackTraceFrame},
     execute::{
         Exports,

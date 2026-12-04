@@ -1,7 +1,7 @@
 use crate::{
     World,
+    asm::FunctionId,
     ast::{FunctionDefinition, Identifier},
-    compile::FunctionId,
     error::RuntimeErrorKind,
     value::{FromPetit, IntoPetit, Value},
 };

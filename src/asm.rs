@@ -1,17 +1,26 @@
-//! The compile pipeline turns source code into an executable program.
+//! Compiled PetitScript assembly code
+//!
+//! PetitScript compiles source code to a simple assembly language. The assembly
+//! is executed by a stack machine interpreter. There are two ways to get a
+//! compiled assembly [`Program`]:
+//!
+//! - [Parse and compile from source](Program::parse)
+//! - [Parse directly from assembly](TODO)
 
-mod asm;
+mod compile;
 mod function;
 mod parse;
 
-pub use asm::{Instruction, InstructionKind, JumpCondition, Reference, Slot};
+pub use compile::{
+    Instruction, InstructionKind, JumpCondition, Reference, Slot,
+};
 pub use function::{CompiledFunction, FunctionId};
 pub use parse::SUPPORTED_EXTENSIONS;
 
 use crate::{
     Source,
+    asm::function::{CaptureFunctions, LabelFunctions},
     ast::{AstVisitor, Module, Walk},
-    compile::function::{CaptureFunctions, LabelFunctions},
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
 };
@@ -111,7 +120,7 @@ impl Program {
         program.walk_all(&mut LabelFunctions);
         program.walk_all(&mut CaptureFunctions::new());
         // Compile to instructions
-        asm::compile(program)
+        compile::compile(program)
     }
 
     /// Get a compiled function by ID

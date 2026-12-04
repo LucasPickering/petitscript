@@ -2,11 +2,11 @@
 
 use crate::{
     Exports, Program, Value, World,
-    ast::{BinaryOperator, Identifier},
-    compile::{
+    asm::{
         CompiledFunction, FunctionId, Instruction, InstructionKind,
         JumpCondition, ModuleId, Reference, Slot,
     },
+    ast::{BinaryOperator, Identifier},
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
     value::{Array, Function, Number, Object, function::FunctionInner},
 };

@@ -167,8 +167,8 @@
 //!
 //! TODO
 
+mod asm;
 pub mod ast;
-mod compile;
 pub mod error;
 mod execute;
 mod name;
@@ -186,7 +186,7 @@ pub use crate::{error::Error, value::Value};
 // with re-exports from public modules. Separate these out so they're ONLY
 // inlined.
 pub use crate::{
-    compile::Program,
+    asm::Program,
     execute::{Exports, World},
     name::NativeModuleName,
     source::Source,

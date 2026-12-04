@@ -5,6 +5,7 @@
 
 use crate::{
     NativeModuleName, Source,
+    asm::{SUPPORTED_EXTENSIONS, parse::ParseContext},
     ast::{
         Argument, ArrayElement, ArrayLiteral, ArrayPatternElement,
         ArrayPatternElementKind, BinaryOperation, BinaryOperator, Binding,
@@ -19,7 +20,6 @@ use crate::{
         TemplateChunkKind, TemplateLiteral, TernaryConditional, UnaryOperation,
         UnaryOperator, Variable,
     },
-    compile::{SUPPORTED_EXTENSIONS, parse::ParseContext},
     error::{ParseError, ParseErrorKind, Unsupported},
     source::Span,
     util::{Id, OptionExt},

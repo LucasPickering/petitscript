@@ -2,8 +2,8 @@
 
 use crate::{
     NativeModuleName, Value,
+    asm::SUPPORTED_EXTENSIONS,
     ast::Identifier,
-    compile::SUPPORTED_EXTENSIONS,
     source::{SourceTable, Span},
     value::{Number, ValueType},
 };

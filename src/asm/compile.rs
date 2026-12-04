@@ -2,6 +2,7 @@
 
 use crate::{
     Program, Value,
+    asm::{Chunk, CompiledFunction, FunctionId, ModuleId, ParsedProgram},
     ast::{
         ArrayLiteral, BinaryOperation, BinaryOperator, Binding, BindingKind,
         Block, Declaration, ExportDeclaration, ExportDeclarationKind,
@@ -11,7 +12,6 @@ use crate::{
         ObjectLiteral, ObjectPropertyKind, PropertyAccess, PropertyNameKind,
         Statement, StatementKind, Variable,
     },
-    compile::{Chunk, CompiledFunction, FunctionId, ModuleId, ParsedProgram},
     error::{ParseError, ParseErrorKind, ParseErrors},
     util::Id,
     value::{Function, Number},

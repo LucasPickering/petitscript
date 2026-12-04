@@ -12,7 +12,7 @@ pub use scope::{GlobalEnvironment, Prototype};
 use crate::error::ValueError;
 use crate::{
     Engine, Source,
-    compile::Program,
+    asm::Program,
     error::{DuplicateAppData, RuntimeError, RuntimeErrorKind, UnknownAppData},
     execute::fiber::{Fiber, Location},
     name::NativeModuleName,

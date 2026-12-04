@@ -255,14 +255,14 @@ mod tests {
     /// labelled with that name.
     #[test]
     fn function_label() {
-        let mut module = parse_module(
+        // Parsing applies annotation so we don't need to call it manually
+        let module = parse_module(
             "
             const f = () => {};
             const o = {g: () => {}};
             function param(h = () => {}) {}
             ",
         );
-        module.walk(&mut LabelFunctions);
 
         let expected_statement_1 =
             Declaration::new("f", FunctionDefinition::empty([]).with_name("f"));
@@ -294,7 +294,8 @@ mod tests {
     /// Test closure capturing
     #[test]
     fn function_capture() {
-        let mut module = parse_module(
+        // Parsing applies annotation so we don't need to call it manually
+        let module = parse_module(
             "
             import { add } from 'math';
 
@@ -311,7 +312,6 @@ mod tests {
             };
             ",
         );
-        module.walk(&mut CaptureFunctions::new());
 
         let expected = Module::new([
             ImportDeclaration::native(None::<Identifier>, ["add"], "math")
@@ -324,7 +324,8 @@ mod tests {
                         Expression::reference("console").property("log"),
                         [Expression::reference("e")],
                     )],
-                ),
+                )
+                .with_name("log"),
             )
             .into_stmt(),
             Declaration::new("x", 2).into_stmt(),
@@ -355,6 +356,7 @@ mod tests {
                         .return_(),
                     ],
                 )
+                .with_name("f")
                 .with_captures(["log", "add", "x"]),
             )
             .into_stmt(),

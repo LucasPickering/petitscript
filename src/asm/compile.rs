@@ -180,19 +180,17 @@ impl<'ast> Compiler<'ast> {
         identifier: &IdentifierNode,
     ) -> Result<(), ParseErrorKind> {
         // If the identifier already exists *at the same scope*, that's illegal
-        if let Some(other) = self.locals.iter().find(|l| {
+        if self.locals.iter().any(|l| {
             l.identifier == identifier.identifier
                 && l.scope == self.current_scope
         }) {
             Err(ParseErrorKind::DuplicateBinding {
                 identifier: identifier.identifier.clone(),
-                other: self.ast.spans.get(other.node_id),
             })
         } else {
             self.locals.push(Local {
                 identifier: identifier.identifier.clone(),
                 scope: self.current_scope,
-                node_id: identifier.id(),
             });
             Ok(())
         }
@@ -316,11 +314,6 @@ struct Local {
     identifier: Identifier,
     /// TODO
     scope: u16,
-    /// ID of the declaring AST node
-    ///
-    /// This should be the ID of an [`IdentifierNode`], *not* the wrapping
-    /// declaration.
-    node_id: NodeId,
 }
 
 /// Helper to track the insertion index of a jump
@@ -389,6 +382,11 @@ impl Compile for Statement {
                 compiler.compile(import_declaration);
             }
             StatementKind::Return(expression) => {
+                // If not in a function, return is illegal
+                if compiler.function_stack.is_empty() {
+                    return Err(ParseErrorKind::IllegalReturn);
+                }
+
                 // Return value goes in the active slot
                 if let Some(expression) = expression {
                     compiler.compile(expression);
@@ -444,6 +442,10 @@ impl Compile for Binding {
 
 impl Compile for ExportDeclaration {
     fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+        if compiler.current_scope > 0 {
+            return Err(ParseErrorKind::IllegalExport);
+        }
+
         // Exports are only allowed at the root scope, but the parser will
         // reject any other exports so we don't have to check here
         match &self.kind {
@@ -463,6 +465,16 @@ impl Compile for ExportDeclaration {
             }
             ExportDeclarationKind::DefaultExpression(expression) => {
                 compiler.compile(expression);
+
+                // Check if there's already a default export in this chunk.
+                // This is a little clumsy, but the perf impact should be low
+                // because `export default` is not common!
+                if compiler.chunk_mut().instructions.iter().any(|instr| {
+                    matches!(instr.kind, InstructionKind::ExportDefault)
+                }) {
+                    return Err(ParseErrorKind::DuplicateExportDefault);
+                }
+
                 compiler.push(InstructionKind::ExportDefault);
             }
         }
@@ -820,20 +832,20 @@ mod tests {
     )]
     #[test_case(
         [3.into_expr().export_default(), 3.into_expr().export_default()],
-        "TODO";
+        "Module already has a default export";
         "export default duplicate"
     )]
+    // There's no case for duplicate named exports because that hits the
+    // duplicate binding case
     #[test_case(
         [Block::new([Declaration::new("x", 3).export()])],
-        "TODO";
+        "`export` can only be used at the top level of a module";
         "export outside root"
     )]
     #[test_case(
-        [3.into_expr().return_()], "TODO";
+        [3.into_expr().return_()], "`return` can only be used in a function";
         "return outside function"
     )]
-    // Duplicate named export isn't possible because duplicate bindings are
-    // illegal
     fn compile_errors(
         statements: impl IntoIterator<Item = impl IntoStatement>,
         expected_error: &str,

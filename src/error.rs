@@ -204,16 +204,20 @@ pub enum ParseErrorKind {
     )]
     AbsoluteImport { path: PathBuf },
 
-    /// TODO
+    /// Two declarations with the same identifier in the same scope
+    ///
+    /// Shadowing is only allowed across scopes, i.e. an inner scope shadows an
+    /// outer scope.
     #[error("`{identifier}` is already declared in this scope")]
-    DuplicateBinding {
-        identifier: Identifier,
-        /// Location of the first declaration
-        ///
-        /// `None` if the node is [unmapped](crate::ast::Node#unmapped-nodes).
-        /// TODO include this in the error message
-        other: Option<Span>,
-    },
+    DuplicateBinding { identifier: Identifier },
+
+    /// Two default exports in the same module
+    #[error("Module already has a default export")]
+    DuplicateExportDefault,
+
+    /// Attempted to export from within a subscope
+    #[error("`export` can only be used at the top level of a module")]
+    IllegalExport,
 
     /// Attempted to import a module with an unrecognized file extension
     #[error(
@@ -222,6 +226,10 @@ pub enum ParseErrorKind {
         path = path.display()
     )]
     IllegalImportExtension { path: PathBuf },
+
+    /// Attempted to return while not in a function
+    #[error("`return` can only be used in a function")]
+    IllegalReturn,
 
     /// [oxc_parser] failed to parse the source
     ///
@@ -598,12 +606,12 @@ pub enum RuntimeErrorKind {
 
     // TODO remove
     /// Attempted to export from within a subscope
-    #[error("Export only allowed in program root")]
+    #[error("`export` can only be used at the top level of a module")]
     IllegalExport,
 
     // TODO remove
     /// Attempted to return while not in a function
-    #[error("Cannot return while not in function")]
+    #[error("`return` can only be used in a function")]
     IllegalReturn,
 
     /// Oopsies!
@@ -620,7 +628,7 @@ pub enum RuntimeErrorKind {
     ImmutableAssign { name: String },
 
     /// Error in `JSON.parse`
-    #[error("TODO: {error}")]
+    #[error("{error}")]
     JsonParse { error: ContextError },
 
     /// Custom error type, for errors originating in user-provided native

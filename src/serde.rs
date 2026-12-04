@@ -542,13 +542,13 @@ mod tests {
         let deserialized: T = from_value(value.clone())
             .unwrap_or_else(|error| panic!("Deserialization failed: {error}"));
         NodeId::with_all_equal(|| {
-            assert_eq!(deserialized, external, "Deserialization did not match")
+            assert_eq!(deserialized, external, "Deserialization did not match");
         });
 
         let serialized = to_value(&external)
             .unwrap_or_else(|error| panic!("Serialization failed: {error}"));
         NodeId::with_all_equal(|| {
-            assert_eq!(serialized, value, "Serialization did not match")
+            assert_eq!(serialized, value, "Serialization did not match");
         });
     }
 

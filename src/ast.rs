@@ -139,6 +139,7 @@ use std::{
     fmt::{self, Debug, Display},
     hash::Hash,
     ops::{Deref, DerefMut},
+    sync::Arc,
 };
 
 /// Parsed abstract syntax tree
@@ -592,6 +593,10 @@ pub enum ExpressionKind {
     Parenthesized(Box<Expression>),
     /// Primitive and complex type literals
     Literal(Literal),
+    /// Array literal: `[1, "hello"]`
+    Array(ArrayLiteral),
+    /// Object literal: `{a: 1, b: "hello"}`
+    Object(ObjectLiteral),
     /// Literal defined with backticks (`` ` ``)
     Template(TemplateLiteral),
     /// Reference to an identifier
@@ -621,7 +626,9 @@ pub enum ExpressionKind {
     Ternary(TernaryConditional),
 }
 
-/// Fixed value defined literally in source code
+/// Scalar value defined literally in source code
+///
+/// This does *not* include recursive literals.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Literal {
     /// `null`: the empty value
@@ -638,11 +645,10 @@ pub enum Literal {
     /// Integer literal: `-37`
     Int(i64),
     /// String literal: `"hello"` or `'world'`
-    String(String),
-    /// Array literal: `[1, "hello"]`
-    Array(ArrayLiteral),
-    /// Object literal: `{a: 1, b: "hello"}`
-    Object(ObjectLiteral),
+    String(
+        /// `Arc` allows string literals to be shared in runtime values
+        Arc<str>,
+    ),
 }
 
 /// Literal defined with backticks (`` ` ``) that enables string interpolation

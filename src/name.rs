@@ -2,9 +2,8 @@
 //! separate file to keep parsing logic from cluttering up the AST definitions
 
 use crate::{
-    Value,
+    ast::Literal,
     error::{IdentifierError, ModuleNameError},
-    value::PetitString,
 };
 use std::{borrow::Borrow, str::FromStr};
 
@@ -29,9 +28,9 @@ impl Identifier {
         &self.0
     }
 
-    /// Stringify this identifier, then wrap with [`Value::String`]
-    pub(crate) fn to_value(&self) -> Value {
-        PetitString::from(&*self.0).into()
+    /// Stringify this identifier, then wrap with [`Literal::String`]
+    pub(crate) fn to_literal(&self) -> Literal {
+        Literal::String(self.0.clone().into())
     }
 }
 

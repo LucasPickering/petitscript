@@ -41,7 +41,7 @@ impl Function {
     ///
     /// A "user" function is a function defined in PetitScript, as opposed to a
     /// "native" function that's defined in Rust. TODO rename to `new`?
-    pub(crate) fn user_vm(id: FunctionId, name: Option<Arc<str>>) -> Self {
+    pub(crate) fn user_vm(id: FunctionId, name: Arc<str>) -> Self {
         Self(Box::new(FunctionInner::UserVm { id, name }))
     }
 
@@ -80,13 +80,17 @@ impl Function {
         }))
     }
 
-    /// TODO
+    /// Get the display name for this function
+    ///
+    /// A function's name is inferred from its declaration. Anonymous functions
+    /// (those that aren't bound to an identifier) have a placeholder name.
     pub fn name(&self) -> Option<&str> {
+        // TODO remove option from return once old user fns are gone
         match self.inner() {
             FunctionInner::User { definition, .. } => {
                 definition.name.as_ref().map(Identifier::as_str)
             }
-            FunctionInner::UserVm { name, .. } => name.as_deref(),
+            FunctionInner::UserVm { name, .. } => Some(name),
             FunctionInner::Native { name, .. }
             | FunctionInner::Bound { name, .. } => Some(name),
         }
@@ -150,8 +154,8 @@ pub(crate) enum FunctionInner {
     UserVm {
         /// TODO
         id: FunctionId,
-        /// TODO
-        name: Option<Arc<str>>,
+        /// Display name for this function
+        name: Arc<str>,
     },
 
     /// A function defined in Rust

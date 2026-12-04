@@ -363,14 +363,14 @@ impl From<f64> for ExpressionKind {
 /// Create a string literal
 impl From<&str> for ExpressionKind {
     fn from(s: &str) -> Self {
-        ExpressionKind::Literal(Literal::String(s.to_owned()))
+        ExpressionKind::Literal(Literal::String(s.into()))
     }
 }
 
 /// Create a string literal
 impl From<String> for ExpressionKind {
     fn from(s: String) -> Self {
-        ExpressionKind::Literal(Literal::String(s))
+        ExpressionKind::Literal(Literal::String(s.into()))
     }
 }
 
@@ -388,13 +388,13 @@ impl From<TemplateLiteral> for ExpressionKind {
 
 impl From<ArrayLiteral> for ExpressionKind {
     fn from(literal: ArrayLiteral) -> Self {
-        ExpressionKind::Literal(Literal::Array(literal))
+        ExpressionKind::Array(literal)
     }
 }
 
 impl From<ObjectLiteral> for ExpressionKind {
     fn from(literal: ObjectLiteral) -> Self {
-        ExpressionKind::Literal(Literal::Object(literal))
+        ExpressionKind::Object(literal)
     }
 }
 
@@ -546,7 +546,7 @@ impl PropertyName {
         let expression = expression.into_expr();
         match expression.kind {
             ExpressionKind::Literal(Literal::String(name)) => {
-                Self::identifier(name)
+                Self::identifier(name.to_string())
             }
             _ => PropertyNameKind::Expression(Box::new(expression)).into_node(),
         }
@@ -831,7 +831,7 @@ impl From<&str> for Literal {
 
 impl From<String> for Literal {
     fn from(value: String) -> Self {
-        Self::String(value)
+        Self::String(value.into())
     }
 }
 

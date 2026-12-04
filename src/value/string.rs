@@ -56,6 +56,12 @@ impl From<Box<str>> for PetitString {
     }
 }
 
+impl From<Arc<str>> for PetitString {
+    fn from(value: Arc<str>) -> Self {
+        Self(value)
+    }
+}
+
 impl From<Cow<'_, str>> for PetitString {
     fn from(value: Cow<'_, str>) -> Self {
         Self(value.into())

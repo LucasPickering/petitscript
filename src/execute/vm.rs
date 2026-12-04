@@ -6,7 +6,7 @@ use crate::{
         ChunkId, CompiledFunction, Instruction, InstructionKind, JumpCondition,
         ModuleId, Reference, Slot,
     },
-    ast::{BinaryOperator, Identifier},
+    ast::{BinaryOperator, Identifier, Literal},
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
     value::{Array, Function, Number, Object, function::FunctionInner},
 };
@@ -190,7 +190,22 @@ impl VirtualMachine {
             InstructionKind::Property { optional } => {
                 self.property(world, *optional)?;
             }
-            InstructionKind::Push(value) => self.push(value.clone()),
+            InstructionKind::PushFunction(function_id) => {
+                // Look up the function's name so we can attach it to the value
+                let name = world.program.function(*function_id).name();
+                self.push(Function::user_vm(*function_id, name.into()).into());
+            }
+            InstructionKind::PushLiteral(literal) => {
+                let value = match literal {
+                    Literal::Null => Value::Null,
+                    Literal::Undefined => Value::Undefined,
+                    Literal::Boolean(b) => Value::Boolean(*b),
+                    Literal::String(s) => Value::String(s.clone().into()),
+                    Literal::Float(f) => Value::Number(Number::Float(*f)),
+                    Literal::Int(i) => Value::Number(Number::Int(*i)),
+                };
+                self.push(value);
+            }
             InstructionKind::PushReference(reference) => {
                 let value = match reference {
                     // This identifier isn't bound to a local, so hopefully it's

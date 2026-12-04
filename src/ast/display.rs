@@ -81,9 +81,7 @@ impl DisplayIndent for &Statement {
             StatementKind::Expression(expression) => {
                 // If the statement is just an object literal, we need to wrap
                 // it in parens so it doesn't look like a block
-                if let ExpressionKind::Literal(Literal::Object(_)) =
-                    &expression.kind
-                {
+                if let ExpressionKind::Object(_) = &expression.kind {
                     ("(", expression, ");").fmt(ind)
                 } else {
                     (expression, ";").fmt(ind)
@@ -162,9 +160,7 @@ impl DisplayIndent for &FunctionBody {
     fn fmt(self, ind: &mut Indenter) -> fmt::Result {
         match self {
             FunctionBody::Expression(expression) => {
-                if let ExpressionKind::Literal(Literal::Object(_)) =
-                    &expression.kind
-                {
+                if let ExpressionKind::Object(_) = &expression.kind {
                     // If the body is just an object literal, we need to wrap it
                     // in parens so it doesn't look like a block
                     ("(", expression, ")").fmt(ind)
@@ -241,6 +237,8 @@ impl DisplayIndent for &Expression {
                 ("(", expression, ")").fmt(ind)
             }
             ExpressionKind::Literal(literal) => literal.fmt(ind),
+            ExpressionKind::Array(array_literal) => array_literal.fmt(ind),
+            ExpressionKind::Object(object_literal) => object_literal.fmt(ind),
             ExpressionKind::Template(template) => template.fmt(ind),
             ExpressionKind::Identifier(identifier) => identifier.fmt(ind),
             ExpressionKind::Call(call) => call.fmt(ind),
@@ -279,8 +277,6 @@ impl DisplayIndent for &Literal {
                 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Numbers_and_strings#string_literals
                 ('"', Escape::new(s, &['"', '\n', '\\']), '"').fmt(ind)
             }
-            Literal::Array(array_literal) => array_literal.fmt(ind),
-            Literal::Object(object_literal) => object_literal.fmt(ind),
         }
     }
 }

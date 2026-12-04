@@ -1159,12 +1159,12 @@ impl Transform for oxc::Expression<'_> {
             Self::ArrayExpression(array_expression) => {
                 // Span needs to wrap both the Array and the outer Literal
                 let array = array_expression.transform(context)?;
-                ExpressionKind::Literal(Literal::Array(array))
+                ExpressionKind::Array(array)
             }
             Self::ObjectExpression(object_expression) => {
                 // Span needs to wrap both the Object and the outer Literal
                 let object = object_expression.transform(context)?;
-                ExpressionKind::Literal(Literal::Object(object))
+                ExpressionKind::Object(object)
             }
             Self::ParenthesizedExpression(parenthesized) => {
                 // Needs no extra wrap, so we can return immediately

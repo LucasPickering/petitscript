@@ -274,6 +274,8 @@ impl Walk for Expression {
                 expression.walk(visitor);
             }
             ExpressionKind::Literal(literal) => literal.walk(visitor),
+            ExpressionKind::Array(array) => array.walk(visitor),
+            ExpressionKind::Object(object) => object.walk(visitor),
             ExpressionKind::Template(template) => template.walk(visitor),
             ExpressionKind::Identifier(identifier) => visitor
                 .visit_identifier(identifier, IdentifierPosition::Reference),
@@ -429,8 +431,6 @@ impl Walk for Literal {
             Self::Float(_) => {}
             Self::Int(_) => {}
             Self::String(_) => {}
-            Self::Array(array_literal) => array_literal.walk(visitor),
-            Self::Object(object_literal) => object_literal.walk(visitor),
         }
         visitor.exit_literal(self);
     }

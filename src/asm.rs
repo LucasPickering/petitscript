@@ -12,8 +12,8 @@ mod compile;
 mod display;
 
 use crate::{
-    Source, Value,
-    ast::{Ast, BinaryOperator, Identifier, Module, NodeId},
+    Source,
+    ast::{Ast, BinaryOperator, Identifier, Literal, Module, NodeId},
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
     util::impl_id,
@@ -385,8 +385,16 @@ pub enum InstructionKind {
         /// If `false` and the target is nullish, return an error.
         optional: bool,
     },
-    /// Push a value onto the stack
-    Push(Value),
+    /// Push a function pointer onto the stack
+    ///
+    /// This will look up the function from the function table and build a
+    /// function value from its definition.
+    PushFunction(FunctionId),
+    /// Push a scalar literal value onto the stack
+    ///
+    /// This only allows scalars for simplicity. Arrays/objects have different
+    /// instructions.
+    PushLiteral(Literal),
     /// Copy the value pointed to by a reference into the active slot
     PushReference(Reference),
     /// Return from the current function

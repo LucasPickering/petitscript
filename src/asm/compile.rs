@@ -1,7 +1,7 @@
 //! VM assembly instructions and codegen
 
 use crate::{
-    Program, Value,
+    Program,
     asm::{
         Ast, Chunk, CompiledFunction, FunctionId, Instruction, InstructionKind,
         JumpCondition, ModuleId, Reference, Slot,
@@ -17,7 +17,6 @@ use crate::{
     },
     error::{ParseError, ParseErrorKind, ParseErrors},
     util::Id,
-    value::{Function, Number},
 };
 use indexmap::IndexMap;
 
@@ -270,9 +269,9 @@ impl<'ast> Compiler<'ast> {
         JumpPatch { index }
     }
 
-    /// Push a `PUSH` instruction to push a value
-    fn push_value(&mut self, value: Value) {
-        self.push(InstructionKind::Push(value));
+    /// Push a `PUSH` instruction to push a literal
+    fn push_literal(&mut self, literal: Literal) {
+        self.push(InstructionKind::PushLiteral(literal));
     }
 
     /// Generate and register a compile error at the current node
@@ -391,7 +390,7 @@ impl Compile for Statement {
                 if let Some(expression) = expression {
                     compiler.compile(expression);
                 } else {
-                    compiler.push_value(Value::Undefined);
+                    compiler.push_literal(Literal::Undefined);
                 }
                 compiler.push(InstructionKind::Return);
             }
@@ -491,24 +490,13 @@ impl Compile for Expression {
                 compiler.compile(expression);
             }
             ExpressionKind::Literal(literal) => {
-                let value = match literal {
-                    Literal::Null => Value::Null,
-                    Literal::Undefined => Value::Undefined,
-                    Literal::Boolean(b) => Value::Boolean(*b),
-                    Literal::String(s) => Value::String(s.as_str().into()),
-                    Literal::Float(f) => Value::Number(Number::Float(*f)),
-                    Literal::Int(i) => Value::Number(Number::Int(*i)),
-                    // These two do NOT get the push instruction at the bottom
-                    Literal::Array(array_literal) => {
-                        compiler.compile(array_literal);
-                        return Ok(());
-                    }
-                    Literal::Object(object_literal) => {
-                        compiler.compile(object_literal);
-                        return Ok(());
-                    }
-                };
-                compiler.push_value(value);
+                compiler.push_literal(literal.clone());
+            }
+            ExpressionKind::Array(array_literal) => {
+                compiler.compile(array_literal);
+            }
+            ExpressionKind::Object(object_literal) => {
+                compiler.compile(object_literal);
             }
             ExpressionKind::Template(_) => todo!(),
             ExpressionKind::Identifier(identifier) => {
@@ -567,7 +555,7 @@ impl Compile for ObjectLiteral {
                     // Each of these should push one value
                     match &property.kind {
                         PropertyNameKind::Identifier(identifier) => {
-                            compiler.push_value(identifier.to_value());
+                            compiler.push_literal(identifier.to_literal());
                         }
                         PropertyNameKind::Expression(expression) => {
                             compiler.compile(expression);
@@ -608,24 +596,18 @@ impl Compile for FunctionDefinition {
             chunk: Chunk::default(),
         };
 
-        // Compile into the new function, then complete it
+        // Compile into the new function body
         compiler.function_stack.push(function);
         compiler.enter_scope(); // Each function is its own scope
         compiler.compile(&self.parameters);
         compiler.compile(&self.body);
         compiler.exit_scope();
+        // Finalize the function
         let function = compiler.function_stack.pop().expect("TODO");
         let id = function.id;
         compiler.shared.functions.insert(id, function);
+        compiler.push(InstructionKind::PushFunction(id));
 
-        // Emit the function value
-        let function_value = Function::user_vm(
-            id,
-            self.name
-                .as_ref()
-                .map(|identifier| identifier.as_str().into()),
-        );
-        compiler.push_value(Value::Function(function_value));
         Ok(())
     }
 }
@@ -705,7 +687,7 @@ impl Compile for PropertyAccess {
         compiler.compile(&self.target);
         match &self.property.kind {
             PropertyNameKind::Identifier(identifier) => {
-                compiler.push_value(identifier.to_value());
+                compiler.push_literal(identifier.to_literal());
             }
             PropertyNameKind::Expression(expression) => {
                 compiler.compile(expression);

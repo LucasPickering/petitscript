@@ -146,9 +146,11 @@ impl Display for InstructionKind {
             InstructionKind::Property { optional } => {
                 ("PROPERTY", &[("optional", optional.to_string())])
             }
-            InstructionKind::Push(value) => {
-                // TODO this can only be literals - should we have another type?
-                ("PUSH", &[("value", value.to_string().into())])
+            InstructionKind::PushFunction(function_id) => {
+                ("PUSH_FUNCTION", &[("id", function_id.to_string())])
+            }
+            InstructionKind::PushLiteral(value) => {
+                ("PUSH_LITERAL", &[("value", value.to_string())])
             }
             InstructionKind::PushReference(reference) => {
                 ("PUSH_REFERENCE", &[("reference", reference.to_string())])

@@ -36,12 +36,12 @@ impl Evaluate for Expression {
                 Literal::Null => Ok(Value::Null),
                 Literal::Undefined => Ok(Value::Undefined),
                 Literal::Boolean(b) => Ok(Value::Boolean(*b)),
-                Literal::String(s) => Ok(Value::String(s.as_str().into())),
+                Literal::String(s) => Ok(Value::String(s.clone().into())),
                 Literal::Float(f) => Ok(Value::Number(Number::Float(*f))),
                 Literal::Int(i) => Ok(Value::Number(Number::Int(*i))),
-                Literal::Array(array_literal) => array_literal.eval(fiber),
-                Literal::Object(object_literal) => object_literal.eval(fiber),
             },
+            ExpressionKind::Array(array) => array.eval(fiber),
+            ExpressionKind::Object(object) => object.eval(fiber),
             ExpressionKind::Template(template_literal) => {
                 template_literal.eval(fiber)
             }

@@ -1,23 +1,50 @@
 use annotate_snippets::Renderer;
 use clap::Parser;
-use petitscript::{Engine, Error, Source};
-use std::{path::PathBuf, process::ExitCode};
+use petitscript::{
+    Engine, Source,
+    error::{ParseErrors, RuntimeError},
+};
+use std::{
+    error::Error as StdError,
+    fs::File,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+    sync::LazyLock,
+};
 
-#[derive(Debug, Parser)]
+static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
+
+/// PetitScript compiler and executor
+#[derive(Parser)]
+#[clap(about, version)]
 struct Args {
-    /// Path to a PetitScript file
-    path: PathBuf,
-    /// Don't execute the program
+    #[command(subcommand)]
+    command: Subcommand,
+}
+
+#[derive(clap::Subcommand)]
+enum Subcommand {
+    /// Parse and compile a program without executing it
     ///
-    /// This does nothing unless `--print-ast` or `--print-code` is use.
-    #[arg(long)]
-    no_execute: bool,
-    /// Print the parsed abstract syntax tree
-    #[arg(long)]
-    print_ast: bool,
-    /// Print the program's generated instructions
-    #[arg(long)]
-    print_code: bool,
+    /// Print the compiled assembly.
+    #[clap(visible_aliases = ["c"])]
+    Compile {
+        /// Path to a PetitScript file
+        path: PathBuf,
+        /// File to write assembly code to
+        ///
+        /// If omitted, print to stdout. If the file already exists, it will be
+        /// overwritten. PetitScript assembly files use the extension .psm
+        #[clap(short)]
+        out: Option<PathBuf>,
+    },
+    /// Parse, compile, and execute a program
+    #[clap(visible_aliases = ["x"])]
+    Run {
+        /// Path to a PetitScript file
+        path: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -26,37 +53,39 @@ fn main() -> ExitCode {
     let renderer = Renderer::styled();
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(Error::Parse(parse_errors)) => {
-            eprintln!("{}", renderer.render(&parse_errors.to_report()));
-            ExitCode::FAILURE
-        }
-        Err(Error::Runtime(error)) => {
-            eprintln!("{}", renderer.render(&[error.to_report()]));
-            ExitCode::FAILURE
-        }
         Err(error) => {
-            eprintln!("{error}");
+            // Provide better output for parse/runtime errors
+            if let Some(error) = error.downcast_ref::<ParseErrors>() {
+                eprintln!("{}", renderer.render(&error.to_report()));
+            } else if let Some(error) = error.downcast_ref::<RuntimeError>() {
+                eprintln!("{}", renderer.render(&[error.to_report()]));
+            } else {
+                eprintln!("{error}");
+            }
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(args: Args) -> Result<(), petitscript::Error> {
-    let source = Source::file(&args.path)?;
-    let program = source.parse()?;
-
-    if args.print_ast {
-        // TODO print other modules as well
-        println!("{:#?}", program.root_ast());
-    }
-    if args.print_code {
-        print!("{program}");
-    }
-    if !args.no_execute {
-        let engine = Engine::default();
-        let world = engine.instantiate(program);
-        let exports = world.run()?;
-        println!("Exported:\n{exports:#}");
+fn run(args: Args) -> Result<(), Box<dyn StdError>> {
+    match args.command {
+        Subcommand::Compile { path, out } => {
+            let source = Source::file(&path)?;
+            let program = source.parse()?;
+            let mut output: Box<dyn Write> = if let Some(path) = out {
+                Box::new(File::create(path)?)
+            } else {
+                Box::new(io::stdout())
+            };
+            write!(output, "{program}")?;
+        }
+        Subcommand::Run { path } => {
+            let source = Source::file(&path)?;
+            let program = source.parse()?;
+            let world = ENGINE.instantiate(program);
+            let exports = world.run()?;
+            println!("Exported:\n{exports:#}");
+        }
     }
     Ok(())
 }

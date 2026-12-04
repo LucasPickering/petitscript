@@ -15,10 +15,8 @@ use crate::{
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
 };
-use std::{
-    collections::HashMap,
-    fmt::{self, Display},
-};
+use indexmap::IndexMap;
+use std::fmt::{self, Display};
 
 /// A compiled program
 ///
@@ -54,12 +52,16 @@ use std::{
 #[derive(Debug)]
 pub struct Program {
     /// Main chunk for each compiled module
-    modules: HashMap<ModuleId, Chunk>,
+    ///
+    /// `IndexMap` preserves insert order, which is useful for debugging.
+    modules: IndexMap<ModuleId, Chunk>,
     /// Compiled functions keyed by their ID
     ///
     /// Each ID is unique across the whole program, so all functions across all
     /// modules can be stored in a single map.
-    functions: HashMap<FunctionId, CompiledFunction>,
+    ///
+    /// `IndexMap` preserves insert order, which is useful for debugging.
+    functions: IndexMap<FunctionId, CompiledFunction>,
     /// Program metadata provided by parsing
     ///
     /// This is everything other than what's generated during codegen.
@@ -95,7 +97,7 @@ impl Program {
         let sources = SourceTable::default();
         let root_module_id = ModuleId::Constructed;
         let program = ParsedProgram {
-            modules: HashMap::from_iter([(root_module_id, module)]),
+            modules: IndexMap::from_iter([(root_module_id, module)]),
             root_module_id,
             sources,
             spans: SpanTable::default(),
@@ -261,7 +263,9 @@ struct ParsedProgram {
     /// This includes the root module. Use [`self.root_module_id`] (or
     /// [`Self::root`]) to get it. Generally each module will map to a
     /// source, but constructed modules do not have any sources.
-    modules: HashMap<ModuleId, Module>,
+    ///
+    /// `IndexMap` preserves insert order, which is useful for debugging.
+    modules: IndexMap<ModuleId, Module>,
     /// ID of the root module
     ///
     /// For constructed modules this will be [`Module::Constructed`]. For

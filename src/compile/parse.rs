@@ -15,11 +15,12 @@ use crate::{
     source::{SourceId, SourceTable, Span, SpanTable},
     util::Id,
 };
+use indexmap::IndexMap;
 use oxc_allocator::Allocator;
 use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::{Parser, ParserReturn};
 use oxc_span::SourceType;
-use std::{borrow::Cow, collections::HashMap, str::FromStr};
+use std::{borrow::Cow, str::FromStr};
 
 /// File extensions that can be imported as a local module
 pub const SUPPORTED_EXTENSIONS: &[&str] = &["js", "ts"];
@@ -34,7 +35,7 @@ pub fn parse(source: Source) -> Result<ParsedProgram, ParseErrors> {
     // TODO detect import cycles here
     let root_module = parse_module(&mut context);
     let root_module_id = context.sources.root_id().into();
-    let mut modules = HashMap::from_iter([(root_module_id, root_module)]);
+    let mut modules = IndexMap::from_iter([(root_module_id, root_module)]);
     // Keep parsing imported modules until there's nothing left to parse
     while let Some(source_id) = context.unparsed_modules.pop() {
         context.current_source_id = source_id;

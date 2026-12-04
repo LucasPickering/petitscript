@@ -16,10 +16,8 @@ use crate::{
     util::Id,
     value::{Function, Number},
 };
-use std::{
-    collections::HashMap,
-    fmt::{self, Display},
-};
+use indexmap::IndexMap;
+use std::fmt::{self, Display};
 
 /// Compile a parsed program into a VM assembly program
 ///
@@ -556,12 +554,12 @@ struct SharedState {
     /// fail.
     errors: Vec<ParseError>,
     /// Functions that have been completely compiled
-    functions: HashMap<FunctionId, CompiledFunction>,
+    functions: IndexMap<FunctionId, CompiledFunction>,
     /// Modules that have been completely compiled
     ///
     /// Each module is just its main chunk. Functions are stored in the global
     /// function table.
-    modules: HashMap<ModuleId, Chunk>,
+    modules: IndexMap<ModuleId, Chunk>,
     /// ID of the next function to define
     ///
     /// Function IDs are global across the program, so this is shared.

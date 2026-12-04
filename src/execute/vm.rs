@@ -3,8 +3,8 @@
 use crate::{
     Exports, Program, Value, World,
     asm::{
-        CompiledFunction, FunctionId, Instruction, InstructionKind,
-        JumpCondition, ModuleId, Reference, Slot,
+        ChunkId, CompiledFunction, Instruction, InstructionKind, JumpCondition,
+        ModuleId, Reference, Slot,
     },
     ast::{BinaryOperator, Identifier},
     error::{RuntimeError, RuntimeErrorKind, StackTrace},
@@ -231,7 +231,7 @@ impl VirtualMachine {
         // Exports should always be inserted for every module on the stack
         self.exports
             .get_mut(&module_id)
-            .unwrap_or_else(|| panic!("Missing module {module_id}"))
+            .unwrap_or_else(|| panic!("Missing module {module_id:?}"))
     }
 
     /// Apply a binary operator
@@ -405,14 +405,13 @@ impl VirtualMachine {
     }
 
     /// Jump a fixed number of instructions backward/forward
-    fn jump(&mut self, condition: Option<JumpCondition>, offset: i16) {
-        let do_it = condition.is_none_or(|condition| {
-            let value = self.peek();
-            match condition {
-                JumpCondition::Falsy => !value.to_bool(),
-                JumpCondition::Nullish => value.is_nullish(),
-            }
-        });
+    fn jump(&mut self, condition: JumpCondition, offset: i16) {
+        let value = self.peek();
+        let do_it = match condition {
+            JumpCondition::None => true,
+            JumpCondition::Falsy => !value.to_bool(),
+            JumpCondition::Nullish => value.is_nullish(),
+        };
         if do_it {
             self.program_counter = self.program_counter.jump(offset);
         }
@@ -551,15 +550,6 @@ impl VirtualMachine {
         // Go back to the old code
         self.program_counter = frame.return_;
     }
-}
-
-/// Unique identifier for a chunk in a program
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-enum ChunkId {
-    /// Main chunk of a module
-    Module(ModuleId),
-    /// Function chunk
-    Function(FunctionId),
 }
 
 /// TODO

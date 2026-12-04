@@ -1,3 +1,5 @@
+use std::fmt::{self, Display};
+
 /// Extension trait for [`Option`]
 pub trait OptionExt<T> {
     /// Map an option with a fallible mapper
@@ -41,14 +43,14 @@ pub trait ResultExt<T, E> {
     /// Uses the error's `Display` impl instead of `Debug` for printing.
     fn unwrap_display(self) -> T
     where
-        E: std::fmt::Display;
+        E: fmt::Display;
 }
 
 #[cfg(test)]
 impl<T, E> ResultExt<T, E> for Result<T, E> {
     fn unwrap_display(self) -> T
     where
-        E: std::fmt::Display,
+        E: fmt::Display,
     {
         match self {
             Ok(value) => value,
@@ -96,3 +98,20 @@ macro_rules! impl_id {
     };
 }
 pub(crate) use impl_id;
+
+/// [`Display`] a slice as `[1, 2, 3]`
+pub struct DisplaySlice<'a, T>(pub &'a [T]);
+
+impl<T: Display> Display for DisplaySlice<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[")?;
+        for (i, element) in self.0.iter().enumerate() {
+            if i > 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{element}")?;
+        }
+        write!(f, "]")?;
+        Ok(())
+    }
+}

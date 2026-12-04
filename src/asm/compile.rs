@@ -13,7 +13,7 @@ use crate::{
         Statement, StatementKind, Variable,
     },
     error::{ParseError, ParseErrorKind, ParseErrors},
-    util::Id,
+    util::{DisplaySlice, Id},
     value::{Function, Number},
 };
 use indexmap::IndexMap;
@@ -70,7 +70,7 @@ pub struct Instruction {
 
 impl Display for Instruction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({})", self.kind, self.source_node)
+        write!(f, "{} ; {}", self.kind, self.source_node)
     }
 }
 
@@ -161,11 +161,11 @@ pub enum InstructionKind {
     },
     /// Jump a fixed number of instructions backward or forward
     Jump {
-        /// Jump if the condition is `None` or truthy
+        /// Jump if the condition passes
         ///
         /// The condition is evaluated on the active value. The value is *not*
         /// popped off the stack.
-        condition: Option<JumpCondition>,
+        condition: JumpCondition,
         /// Number of instructions to jump
         ///
         /// Negative for backward, positive for forward. The program counter
@@ -199,55 +199,75 @@ pub enum InstructionKind {
 
 impl Display for InstructionKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            InstructionKind::BinaryOperation(op) => write!(f, "BINARY {op}"),
-            InstructionKind::Call => write!(f, "CALL"),
-            InstructionKind::CollectArray { len, spreads } => {
-                write!(f, "COLLECT_ARRAY len={len} spreads={spreads:?}")
+        let (name, args): (&str, &[(&str, String)]) = match self {
+            InstructionKind::BinaryOperation(op) => {
+                ("BINARY", &[("op", op.to_string())])
             }
+            InstructionKind::Call => ("CALL", &[]),
+            InstructionKind::CollectArray { len, spreads } => (
+                "COLLECT_ARRAY",
+                &[
+                    ("len", len.to_string()),
+                    ("spreads", DisplaySlice(spreads).to_string()),
+                ],
+            ),
             InstructionKind::CollectObject {
                 len_properties,
                 len_values,
                 spreads,
-            } => write!(
-                f,
-                "COLLECT_OBJECT len_properties={len_properties} \
-                len_values={len_values} spreads={spreads:?}"
+            } => (
+                "COLLECT_OBJECT",
+                &[
+                    ("len_properties", len_properties.to_string()),
+                    ("len_values", len_values.to_string()),
+                    ("spreads", DisplaySlice(spreads).to_string()),
+                ],
             ),
-            InstructionKind::ExportDefault => write!(f, "EXPORT_DEFAULT"),
-            InstructionKind::ExportNamed { identifier, slot } => {
-                write!(f, "EXPORT_NAMED identfier={identifier} slot={slot}")
-            }
+            InstructionKind::ExportDefault => ("EXPORT_DEFAULT", &[]),
+            InstructionKind::ExportNamed { identifier, slot } => (
+                "EXPORT_NAMED",
+                &[
+                    ("identifier", identifier.to_string()),
+                    ("slot", slot.to_string()),
+                ],
+            ),
             InstructionKind::ImportLocal {
-                module: source,
+                module,
                 default,
                 names,
-            } => write!(
-                f,
-                "IMPORT_LOCAL source={source:?} default={default} names={names:?}"
+            } => (
+                "IMPORT_LOCAL",
+                &[
+                    ("source", module.to_string()),
+                    ("default", default.to_string()),
+                    ("names", DisplaySlice(names).to_string()),
+                ],
             ),
-            InstructionKind::Jump {
-                condition: None,
-                offset,
-            } => {
-                write!(f, "JUMP {offset}")
-            }
-            InstructionKind::Jump {
-                condition: Some(condition),
-                offset,
-            } => {
-                write!(f, "JUMP {offset} condition={condition}")
-            }
-            InstructionKind::Pop => write!(f, "POP"),
+            InstructionKind::Jump { condition, offset } => (
+                "JUMP",
+                &[
+                    ("condition", condition.to_string()),
+                    ("offset", offset.to_string()),
+                ],
+            ),
+            InstructionKind::Pop => ("POP", &[]),
             InstructionKind::Property { optional } => {
-                write!(f, "PROPERTY optional={optional}")
+                ("PROPERTY", &[("optional", optional.to_string())])
             }
-            InstructionKind::Push(value) => write!(f, "PUSH {value}"),
+            InstructionKind::Push(value) => {
+                // TODO this can only be literals - should we have another type?
+                ("PUSH", &[("value", value.to_string().into())])
+            }
             InstructionKind::PushReference(reference) => {
-                write!(f, "PUSH_REFERENCE {reference}")
+                ("PUSH_REFERENCE", &[("reference", reference.to_string())])
             }
-            InstructionKind::Return => write!(f, "RETURN"),
+            InstructionKind::Return => ("RETURN", &[]),
+        };
+        write!(f, "{name}")?;
+        for (key, value) in args {
+            write!(f, "{key}={value}")?;
         }
+        Ok(())
     }
 }
 
@@ -257,6 +277,8 @@ impl Display for InstructionKind {
 /// be popped.
 #[derive(Copy, Clone, Debug)]
 pub enum JumpCondition {
+    /// Jump unconditionally
+    None,
     /// Value is falsy
     Falsy,
     /// Value is `null` or `undefined`
@@ -265,10 +287,12 @@ pub enum JumpCondition {
 
 impl Display for JumpCondition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            JumpCondition::Falsy => write!(f, "falsy"),
-            JumpCondition::Nullish => write!(f, "nullish"),
-        }
+        let name = match self {
+            JumpCondition::None => "none",
+            JumpCondition::Falsy => "falsy",
+            JumpCondition::Nullish => "nullish",
+        };
+        write!(f, "{name}")
     }
 }
 
@@ -307,7 +331,7 @@ pub struct Slot(pub usize);
 
 impl Display for Slot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "#{}", self.0)
+        write!(f, "@{}", self.0)
     }
 }
 
@@ -519,7 +543,7 @@ impl<'prog> Compiler<'prog> {
     /// an offset of 0. That offset needs to be updated later once the
     /// subsequent code has been generated. Finalize the jump by calling
     /// [`Compiler::backpatch_jump`] with the returned patch.
-    fn push_jump(&mut self, condition: Option<JumpCondition>) -> JumpPatch {
+    fn push_jump(&mut self, condition: JumpCondition) -> JumpPatch {
         let chunk = self.chunk_mut();
         let index = chunk.len();
         self.push(InstructionKind::Jump {
@@ -909,7 +933,7 @@ impl Compile for FunctionCall {
 
         // If optional and fn is nullish, we'll skip the arg eval/call
         let jump_patch = if self.optional {
-            Some(compiler.push_jump(Some(JumpCondition::Nullish)))
+            Some(compiler.push_jump(JumpCondition::Nullish))
         } else {
             None
         };
@@ -987,14 +1011,14 @@ impl Compile for If {
         compiler.compile(&self.condition);
 
         // We'll need to backpatch this offset
-        let if_patch = compiler.push_jump(Some(JumpCondition::Falsy));
+        let if_patch = compiler.push_jump(JumpCondition::Falsy);
         compiler.push(InstructionKind::Pop); // Toss the condition value
 
         compiler.compile(&self.body);
 
         if let Some(else_body) = &self.else_body {
             // Add a jump from the end of the `then` to skip the `else`
-            let else_patch = compiler.push_jump(None);
+            let else_patch = compiler.push_jump(JumpCondition::None);
 
             // Initial jump must point to *after* the second jump
             compiler.backpatch_jump(if_patch);

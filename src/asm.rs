@@ -144,7 +144,7 @@ impl Program {
     pub(crate) fn module(&self, id: ModuleId) -> &Chunk {
         self.modules
             .get(&id)
-            .unwrap_or_else(|| panic!("Missing module {id}"))
+            .unwrap_or_else(|| panic!("Missing module {id:?}"))
     }
 
     /// Get a local module AST by its source ID
@@ -183,18 +183,30 @@ impl Program {
 
 impl Display for Program {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (id, chunk) in &self.modules {
-            // Include a helpful name for each module
-            let name = match id {
-                ModuleId::Source(source_id) => {
-                    self.sources().get(*source_id).name()
-                }
-                ModuleId::Constructed => "root",
-            };
-            writeln!(f, "# {name} main\n{chunk}")?;
-        }
-        for function in self.functions.values() {
-            writeln!(f, "{function}")?;
+        // This output is both human readable AND machine parseable. It contains
+        // some information that's helpful for humans but tossed by the parser
+        //
+        // Get an iterator of (id, name, chunk)
+        let iter = self
+            .modules
+            .iter()
+            .map(|(id, chunk)| {
+                // Include a helpful name for each module
+                let name = match id {
+                    ModuleId::Source(source_id) => {
+                        self.sources().get(*source_id).name()
+                    }
+                    ModuleId::Constructed => "root",
+                };
+                (ChunkId::from(*id), name, chunk)
+            })
+            .chain(self.functions.values().map(|function| {
+                (function.id.into(), function.name(), &function.chunk)
+            }));
+
+        for (id, name, chunk) in iter {
+            // ; is the comment symbol
+            writeln!(f, "{id} ; {name}\n{chunk}")?;
         }
         Ok(())
     }
@@ -222,8 +234,8 @@ pub(crate) enum ModuleId {
 impl Display for ModuleId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ModuleId::Source(source_id) => write!(f, "{source_id}"),
-            ModuleId::Constructed => write!(f, "cnstr"),
+            ModuleId::Source(source_id) => write!(f, "m{source_id}"),
+            ModuleId::Constructed => write!(f, "mcnstr"),
         }
     }
 }
@@ -231,6 +243,36 @@ impl Display for ModuleId {
 impl From<SourceId> for ModuleId {
     fn from(source_id: SourceId) -> Self {
         Self::Source(source_id)
+    }
+}
+
+/// Unique identifier for a chunk in a program
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ChunkId {
+    /// Main chunk of a module
+    Module(ModuleId),
+    /// Function chunk
+    Function(FunctionId),
+}
+
+impl Display for ChunkId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ChunkId::Module(module_id) => write!(f, "#{module_id}"),
+            ChunkId::Function(function_id) => write!(f, "#{function_id}"),
+        }
+    }
+}
+
+impl From<ModuleId> for ChunkId {
+    fn from(module_id: ModuleId) -> Self {
+        ChunkId::Module(module_id)
+    }
+}
+
+impl From<FunctionId> for ChunkId {
+    fn from(function_id: FunctionId) -> Self {
+        ChunkId::Function(function_id)
     }
 }
 
@@ -297,7 +339,7 @@ impl ParsedProgram {
     fn module(&self, id: ModuleId) -> &Module {
         self.modules
             .get(&id)
-            .unwrap_or_else(|| panic!("Missing module {id}"))
+            .unwrap_or_else(|| panic!("Missing module {id:?}"))
     }
 
     /// Get the root module of the program

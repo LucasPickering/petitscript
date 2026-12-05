@@ -78,6 +78,27 @@ pub enum Error {
 #[cfg(test)]
 static_assertions::assert_impl_all!(Error: Send, Sync);
 
+impl Error {
+    /// Downcast this error to a [`Report`] trait object
+    ///
+    /// Some error variants (such as [`ParseErrors`] and [`RuntimeError`])
+    /// implement [`Report`], which enables pretty reporting for source-located
+    /// errors. For those variants, this returns `Some` with a `&dyn Report`.
+    /// For variants that don't implement [`Report`], return `None`.
+    #[cfg(feature = "report")]
+    pub fn as_report(&self) -> Option<&dyn Report> {
+        match self {
+            Self::Assembly(error) => Some(error),
+            Self::Parse(error) => Some(error),
+            Self::Runtime(error) => Some(error),
+            Self::DuplicateAppData(_)
+            | Self::Source(_)
+            | Self::UnknownAppData(_)
+            | Self::Value(_) => None,
+        }
+    }
+}
+
 /// Container for one or more [`ParseError`]s during parsing
 ///
 /// Parsing does not fail fast. It collects as many errors as it can, but will
@@ -112,7 +133,7 @@ pub struct ParseErrors {
     pub(crate) sources: SourceTable,
 }
 
-impl ParseErrors {
+impl Report for ParseErrors {
     /// Generate an [`annotate_snippets`] report of these errors
     ///
     /// This report can be used to render the errors prettily. See
@@ -124,7 +145,7 @@ impl ParseErrors {
     /// let renderer = annotate_snippets::Renderer::styled();
     /// eprintln!("{}", renderer.render(&errors.to_report()));
     /// ```
-    pub fn to_report(&self) -> Vec<annotate_snippets::Group<'_>> {
+    fn report(&self) -> Vec<annotate_snippets::Group<'_>> {
         self.errors
             .iter()
             .map(|error| {
@@ -150,10 +171,10 @@ impl Display for ParseErrors {
         // In alternate mode, print the children as well. This behavior is
         // maybe(?) non-standard, but making the error chain easy to access is
         // really important.
-        if f.alternate() {
+        if cfg!(feature = "report") && f.alternate() {
             writeln!(f)?;
             let renderer = annotate_snippets::Renderer::plain();
-            writeln!(f, "{}", renderer.render(&self.to_report()))?;
+            writeln!(f, "{}", renderer.render(&self.report()))?;
         }
 
         Ok(())
@@ -539,10 +560,8 @@ pub struct RuntimeError {
     pub trace: StackTrace,
 }
 
-// ===============
-// Manual impls are needed here to flatten the error stack
-// ===============
-impl RuntimeError {
+#[cfg(feature = "report")]
+impl Report for RuntimeError {
     /// Generate an [`annotate_snippets`] report of this error
     ///
     /// This report can be used to render the error and stack trace prettily.
@@ -557,8 +576,8 @@ impl RuntimeError {
     /// let renderer = annotate_snippets::Renderer::styled();
     /// eprintln!("{}", renderer.render(&[error.to_report()]));
     /// ```
-    pub fn to_report(&self) -> annotate_snippets::Group<'_> {
-        Level::ERROR
+    fn report(&self) -> Vec<annotate_snippets::Group<'_>> {
+        let group = Level::ERROR
             .primary_title(self.error.to_string())
             .element(Level::NOTE.message("most recent call last"))
             .elements(self.trace.iter().map(|frame| {
@@ -575,18 +594,22 @@ impl RuntimeError {
                 } else {
                     Level::NOTE.message("???").into()
                 }
-            }))
+            }));
+        vec![group]
     }
 }
 
+// ===============
+// Manual impls are needed here to flatten the error stack
+// ===============
 impl Display for RuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // In alternate mode, print the stack trace as well. For now this is
         // with annotate-snippets, but I'd like to make a custom renderer
-        if f.alternate() {
+        if cfg!(feature = "report") && f.alternate() {
             writeln!(f)?;
             let renderer = annotate_snippets::Renderer::plain();
-            writeln!(f, "{}", renderer.render(&[self.to_report()]))?;
+            writeln!(f, "{}", renderer.render(&self.report()))?;
         } else {
             write!(f, "{}", self.error)?;
         }
@@ -863,3 +886,19 @@ pub struct UnknownAppData {
 pub struct DuplicateAppData {
     pub type_name: &'static str,
 }
+
+/// Generate a pretty report of a source-located error
+///
+/// Right now, this uses the [`annotate_snippets`] crate. In the future, it may
+/// be replaced with a custom reporting format.
+#[cfg(feature = "report")]
+pub trait Report: StdError {
+    /// Generate an [`annotate_snippets`] report of this error
+    ///
+    /// This report can be used to render the errors prettily. See
+    /// [`annotate_snippets::Renderer`].
+    fn report(&self) -> Vec<annotate_snippets::Group<'_>>;
+}
+
+#[cfg(all(feature = "report", test))]
+static_assertions::assert_obj_safe!(Report);

@@ -29,7 +29,7 @@ use crate::{
         JumpCondition, ModuleId, Reference, Slot,
     },
     ast::{BinaryOperator, Identifier, Literal, NodeId},
-    error::IdentifierError,
+    error::{IdentifierError, Report},
     source::{SourceId, SourceTable, Span, SpanTable},
     util::Id,
 };
@@ -149,18 +149,18 @@ pub struct AssemblyError {
     pub(crate) sources: SourceTable,
 }
 
-impl AssemblyError {
-    /// TODO
-    pub fn to_report(&self) -> annotate_snippets::Group<'_> {
+impl Report for AssemblyError {
+    fn report(&self) -> Vec<annotate_snippets::Group<'_>> {
         let span = self.span;
         let source = self.sources.get(span.source_id);
-        Level::ERROR.primary_title(self.error.to_string()).element(
+        let group = Level::ERROR.primary_title(self.error.to_string()).element(
             Snippet::source(source.text())
                 .path(source.name())
                 .annotation(AnnotationKind::Primary.span(
                     (span.start_offset as usize)..(span.end_offset as usize),
                 )),
-        )
+        );
+        vec![group]
     }
 }
 

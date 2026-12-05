@@ -15,7 +15,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-annotate-snippets = {workspace = true}
+annotate-snippets = {workspace = true, optional = true}
 bytes = {version = "1.0.0", default-features = false, optional = true}
 indexmap = {version = "2.7.0"}
 normalize-path = "0.2.1"
@@ -37,7 +37,8 @@ test-case = "3.3.1"
 
 [features]
 buffer = ["dep:bytes"]
-default = []
+default = ["report"]
+report = ["dep:annotate-snippets"]
 serde = ["dep:serde", "indexmap/serde"]
 unstable-debug = []
 

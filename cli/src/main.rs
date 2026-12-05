@@ -1,22 +1,14 @@
 use annotate_snippets::Renderer;
 use clap::Parser;
-use petitscript::{
-    Engine, Program, Source,
-    error::{AssemblyError, ParseErrors, RuntimeError},
-};
+use petitscript::{Engine, Program, Source, error::Error};
 use std::{
-    error::Error as StdError,
     ffi::OsStr,
-    fs::File,
-    io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     sync::LazyLock,
 };
 
 static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
-
-type BoxError = Box<dyn 'static + StdError>;
 
 /// PetitScript compiler and executor
 #[derive(Parser)]
@@ -35,12 +27,6 @@ enum Subcommand {
     Compile {
         /// Path to a PetitScript file
         path: PathBuf,
-        /// File to write assembly code to
-        ///
-        /// If omitted, print to stdout. If the file already exists, it will be
-        /// overwritten. PetitScript assembly files use the extension `.psm`.
-        #[clap(short)]
-        out: Option<PathBuf>,
     },
     /// Parse, compile, and execute a program
     #[clap(visible_aliases = ["x"])]
@@ -61,32 +47,22 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // Provide better output for parse/runtime errors
-            // TODO make a trait for reporting
-            if let Some(error) = error.downcast_ref::<ParseErrors>() {
-                eprintln!("{}", renderer.render(&error.to_report()));
-            } else if let Some(error) = error.downcast_ref::<RuntimeError>() {
-                eprintln!("{}", renderer.render(&[error.to_report()]));
-            } else if let Some(error) = error.downcast_ref::<AssemblyError>() {
-                eprintln!("{}", renderer.render(&[error.to_report()]));
+            if let Some(error) = error.as_report() {
+                eprintln!("{}", renderer.render(&error.report()));
             } else {
-                eprintln!("{error}");
+                eprintln!("{error:#}");
             }
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(args: Args) -> Result<(), BoxError> {
+fn run(args: Args) -> Result<(), Error> {
     match args.command {
-        Subcommand::Compile { path, out } => {
+        Subcommand::Compile { path } => {
             let source = Source::file(&path)?;
             let program = parse_program(source)?;
-            let mut output: Box<dyn Write> = if let Some(path) = out {
-                Box::new(File::create(path)?)
-            } else {
-                Box::new(io::stdout())
-            };
-            write!(output, "{program}")?;
+            print!("{program}");
         }
         Subcommand::Run { path } => {
             let source = Source::file(&path)?;
@@ -102,7 +78,7 @@ fn run(args: Args) -> Result<(), BoxError> {
 /// Parse a program from a file
 ///
 /// Source could contain PS source or assembly code.
-fn parse_program(source: Source) -> Result<Program, BoxError> {
+fn parse_program(source: Source) -> Result<Program, Error> {
     let program =
         if source.path().and_then(Path::extension) == Some(OsStr::new("psm")) {
             Program::parse_asm(source)?

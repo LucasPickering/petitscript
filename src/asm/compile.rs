@@ -26,14 +26,17 @@ use indexmap::IndexMap;
 /// compilation. Any invalid code that can be generated procedurally by
 /// directly build an AST can be caught here. For example, duplicate exports.
 pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
-    // TODO explain
+    // Each module gets its own compiler, but they share certain state
+    // TODO using a single compiler would be better I think. Follow the VM
     let mut shared = SharedState::default();
-    compile_module(&ast, ast.root_module_id, &mut shared);
+    compile_module(&ast, ast.root_module_id(), &mut shared);
     if shared.errors.is_empty() {
         Ok(Program {
             modules: shared.modules,
             functions: shared.functions,
-            ast,
+            ast_modules: ast.modules,
+            sources: ast.sources,
+            spans: ast.spans,
         })
     } else {
         Err(ParseErrors {

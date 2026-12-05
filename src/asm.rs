@@ -10,6 +10,11 @@
 
 mod compile;
 mod display;
+#[cfg(feature = "unstable-debug")]
+mod parse;
+
+#[cfg(feature = "unstable-debug")]
+pub use parse::{AssemblyError, AssemblyErrorKind};
 
 use crate::{
     Source,
@@ -17,7 +22,6 @@ use crate::{
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
     util::impl_id,
-    value::Function,
 };
 use indexmap::IndexMap;
 
@@ -54,10 +58,6 @@ use indexmap::IndexMap;
 /// ```
 #[derive(Debug)]
 pub struct Program {
-    /// Main chunk for each compiled module
-    ///
-    /// `IndexMap` preserves insert order, which is useful for debugging.
-    modules: IndexMap<ModuleId, Chunk>,
     /// Compiled functions keyed by their ID
     ///
     /// Each ID is unique across the whole program, so all functions across all
@@ -65,13 +65,39 @@ pub struct Program {
     ///
     /// `IndexMap` preserves insert order, which is useful for debugging.
     functions: IndexMap<FunctionId, CompiledFunction>,
-    /// Program metadata provided by parsing
+    /// Main chunk for each compiled module
     ///
-    /// This is everything other than what's generated during codegen.
-    ast: Ast,
+    /// `IndexMap` preserves insert order, which is useful for debugging.
+    modules: IndexMap<ModuleId, Chunk>,
+
+    // Fields brought over from the AST
+    /// Parsed local modules
+    ast_modules: IndexMap<ModuleId, Module>,
+    /// Source(s) that were parsed to make this program
+    sources: SourceTable,
+    /// A debug table of source spans for each node
+    ///
+    /// This will help us produce good error messages at runtime
+    spans: SpanTable,
 }
 
 impl Program {
+    /// Compile a constructed abstract syntax tree into a program
+    ///
+    /// This is helpful for environments where an AST is constructed rather
+    /// than by parsing source code.
+    ///
+    /// ## Errors
+    ///
+    /// Return an error if the program is semantically invalid. This covers any
+    /// error case that is possible to construct an AST for, but would not
+    /// be valid syntax in source code. Examples include a module providing
+    /// multiple default exports or a `return` statement outside a function.
+    pub fn compile_ast(module: Module) -> Result<Self, ParseErrors> {
+        let ast = Ast::build(module);
+        compile::compile(ast)
+    }
+
     /// Parse and compile some source code into an executable program
     ///
     /// The returned program can be executed with
@@ -86,20 +112,15 @@ impl Program {
         compile::compile(ast)
     }
 
-    /// Compile a constructed abstract syntax tree into a program
+    /// Parse *assembly* code into an executable program
     ///
-    /// This is helpful for environments where an AST is constructed rather
-    /// than by parsing source code.
-    ///
-    /// ## Errors
-    ///
-    /// Return an error if the program is semantically invalid, such as
-    /// exporting the same name twice. This covers any error case that is
-    /// possible to construct an AST for, but would not be valid syntax in
-    /// source code.
-    pub fn compile_ast(module: Module) -> Result<Self, ParseErrors> {
-        let ast = Ast::build(module);
-        compile::compile(ast)
+    /// Assembly code is not intended to be handwritten. It can be generated
+    /// by printing a previously compiled program. This is useful primarily for
+    /// debugging the PetitScript runtime. PetitScript assembly files use the
+    /// extension `.psm`.
+    #[cfg(feature = "unstable-debug")]
+    pub fn parse_asm(source: impl Into<Source>) -> Result<Self, AssemblyError> {
+        parse::parse(source.into())
     }
 
     /// Get a compiled function by ID
@@ -132,12 +153,9 @@ impl Program {
     ///
     /// Panic if the module isn't in the map.
     pub(crate) fn module_ast(&self, id: ModuleId) -> &Module {
-        self.ast.module(id)
-    }
-
-    /// Get the ID of the root module
-    pub(crate) fn root_module_id(&self) -> ModuleId {
-        self.ast.root_module_id
+        self.ast_modules
+            .get(&id)
+            .unwrap_or_else(|| panic!("Missing module {id:?}"))
     }
 
     /// Get the root source module of the program
@@ -146,17 +164,22 @@ impl Program {
     ///
     /// Panic if the root module isn't in the map.
     pub fn root_ast(&self) -> &Module {
-        self.ast.root()
+        self.module_ast(self.root_module_id())
+    }
+
+    /// Get the ID of the entrypoint module
+    pub(crate) fn root_module_id(&self) -> ModuleId {
+        *self.modules.get_index(0).expect("Missing root module").0
     }
 
     /// Get the sources parsed to make this program
     pub(crate) fn sources(&self) -> &SourceTable {
-        &self.ast.sources
+        &self.sources
     }
 
     /// Get the source span table
     pub(crate) fn spans(&self) -> &SpanTable {
-        &self.ast.spans
+        &self.spans
     }
 }
 
@@ -218,7 +241,7 @@ impl_id!(FunctionId);
 ///
 /// A [`FunctionDefinition`] is the parsed AST of a function. This is the
 /// compiled version with executable instructions.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct CompiledFunction {
     pub id: FunctionId,
     /// Descriptive name for this function
@@ -235,18 +258,11 @@ pub struct CompiledFunction {
     pub chunk: Chunk,
 }
 
-impl CompiledFunction {
-    /// Get the display name for the function
-    pub fn name(&self) -> &str {
-        self.name.as_deref().unwrap_or(Function::ANONYMOUS)
-    }
-}
-
 /// Collection of related instructions
 ///
 /// A program consists of a series of chunks. A chunk is either a module's
 /// main chunk (everything outside functions) or a function body.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct Chunk {
     /// Chunk instructions
     pub instructions: Vec<Instruction>,
@@ -262,7 +278,7 @@ impl Chunk {
 /// Executable instruction for the stack VM
 ///
 /// A compiled module is composed of instructions.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Instruction {
     /// Instruction content
     pub kind: InstructionKind,
@@ -273,7 +289,7 @@ pub struct Instruction {
 }
 
 /// Variants of [`Instruction`]
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum InstructionKind {
     /// Pop the top two values and apply an operation to them
     ///
@@ -407,7 +423,7 @@ pub enum InstructionKind {
 ///
 /// Conditions are evaluated on the value in the active slot, but it will *not*
 /// be popped.
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub enum JumpCondition {
     /// Jump unconditionally
     None,
@@ -418,7 +434,7 @@ pub enum JumpCondition {
 }
 
 /// Reference to a bound value
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum Reference {
     /// Reference a global value by identifier
     ///
@@ -438,5 +454,5 @@ pub enum Reference {
 /// Slot indexes are always relative to the start of the current call frame.
 /// Slot 0 is the first (lowest) slot in the call frame, slot 1 is above that,
 /// etc.
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Slot(pub usize);

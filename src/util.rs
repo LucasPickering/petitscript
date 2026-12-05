@@ -99,7 +99,7 @@ macro_rules! impl_id {
 }
 pub(crate) use impl_id;
 
-/// [`Display`] a slice as `[1, 2, 3]`
+/// [`Display`] a slice as `[a,b,c]`
 pub struct DisplaySlice<'a, T>(pub &'a [T]);
 
 impl<T: Display> Display for DisplaySlice<'_, T> {
@@ -107,7 +107,7 @@ impl<T: Display> Display for DisplaySlice<'_, T> {
         write!(f, "[")?;
         for (i, element) in self.0.iter().enumerate() {
             if i > 0 {
-                write!(f, ", ")?;
+                write!(f, ",")?;
             }
             write!(f, "{element}")?;
         }

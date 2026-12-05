@@ -18,7 +18,7 @@ impl Display for Program {
         // This output is both human readable AND machine parseable. It contains
         // some information that's helpful for humans but tossed by the parser
         //
-        // Get an iterator of (id, label, chunk)
+        // Get an iterator of (header, chunk)
         let iter = self
             .modules
             .iter()
@@ -30,21 +30,22 @@ impl Display for Program {
                     }
                     ModuleId::Constructed => "root",
                 };
-                (ChunkId::from(*id), format!("{name} main"), chunk)
+                // ; is the comment symbol
+                (format!("{id} ; {name}", id = ChunkId::from(*id)), chunk)
             })
             .chain(self.functions.values().map(|function| {
-                let label = format!(
-                    "{} arity={} rest={}",
-                    function.name(),
-                    function.arity,
-                    function.rest
+                let header = format!(
+                    "{id} name={name} arity={arity} rest={rest}",
+                    id = ChunkId::from(function.id),
+                    name = function.name.as_deref().unwrap_or(""),
+                    arity = function.arity,
+                    rest = function.rest
                 );
-                (function.id.into(), label, &function.chunk)
+                (header, &function.chunk)
             }));
 
-        for (id, label, chunk) in iter {
-            // ; is the comment symbol
-            writeln!(f, "{id} ; {label}\n{chunk}")?;
+        for (header, chunk) in iter {
+            writeln!(f, "{header}\n{chunk}")?;
         }
         Ok(())
     }
@@ -124,14 +125,14 @@ impl Display for InstructionKind {
                 ],
             ),
             InstructionKind::ImportLocal {
-                module,
                 default,
+                module,
                 names,
             } => (
                 "IMPORT_LOCAL",
                 &[
-                    ("source", module.to_string()),
                     ("default", default.to_string()),
+                    ("module", module.to_string()),
                     ("names", DisplaySlice(names).to_string()),
                 ],
             ),
@@ -150,7 +151,7 @@ impl Display for InstructionKind {
                 ("PUSH_FUNCTION", &[("id", function_id.to_string())])
             }
             InstructionKind::PushLiteral(value) => {
-                ("PUSH_LITERAL", &[("value", value.to_string())])
+                ("PUSH_LITERAL", &[("literal", value.to_string())])
             }
             InstructionKind::PushReference(reference) => {
                 ("PUSH_REFERENCE", &[("reference", reference.to_string())])
@@ -168,7 +169,7 @@ impl Display for InstructionKind {
 impl Display for JumpCondition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
-            JumpCondition::None => "none",
+            JumpCondition::None => "",
             JumpCondition::Falsy => "falsy",
             JumpCondition::Nullish => "nullish",
         };
@@ -187,6 +188,7 @@ impl Display for Reference {
 
 impl Display for Slot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The @ is critical to distinguish slots from identifiers
         write!(f, "@{}", self.0)
     }
 }

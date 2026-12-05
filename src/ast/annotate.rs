@@ -247,7 +247,7 @@ mod tests {
     fn parse_module(source: &str) -> Module {
         let mut ast = parse::parse(source.into()).unwrap();
         ast.modules
-            .swap_remove(&ast.root_module_id)
+            .swap_remove(&ast.root_module_id())
             .expect("Missing root module")
     }
 

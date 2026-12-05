@@ -76,7 +76,7 @@ impl VirtualMachine {
             chunk_stack: vec![],
             exports: HashMap::from_iter([(root_module_id, Exports::default())]),
             program_counter: InstructionPointer {
-                chunk: ChunkId::Module(program.root_module_id()),
+                chunk: ChunkId::Module(root_module_id),
                 index: 0,
             },
             root_module_id,
@@ -192,8 +192,13 @@ impl VirtualMachine {
             }
             InstructionKind::PushFunction(function_id) => {
                 // Look up the function's name so we can attach it to the value
-                let name = world.program.function(*function_id).name();
-                self.push(Function::user_vm(*function_id, name.into()).into());
+                let name = world
+                    .program
+                    .function(*function_id)
+                    .name
+                    .as_ref()
+                    .map(|name| name.clone().into());
+                self.push(Function::user_vm(*function_id, name).into());
             }
             InstructionKind::PushLiteral(literal) => {
                 let value = match literal {

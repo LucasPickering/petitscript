@@ -16,6 +16,9 @@ use std::{
 };
 use winnow::error::ContextError;
 
+#[cfg(feature = "unstable-debug")]
+pub use crate::asm::{AssemblyError, AssemblyErrorKind};
+
 // TODO consistent capitalization in errors. Probably should all be lower case
 
 /// Any error that can occur within PetitScript
@@ -32,6 +35,11 @@ use winnow::error::ContextError;
 /// - [`Error::Runtime`]: Error while executing a program
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Error parsing assembly code
+    #[cfg(feature = "unstable-debug")]
+    #[error(transparent)]
+    Assembly(#[from] AssemblyError),
+
     /// Attempted to register two values of the same type as app data
     ///
     /// See [`DuplicateAppData`].

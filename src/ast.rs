@@ -148,28 +148,25 @@ use std::{
 /// annotated, and is ready for compilation.
 #[derive(Debug)]
 pub(crate) struct Ast {
-    /// Parsed local module
+    /// Parsed local modules
     ///
     /// This includes the root module. Use [`self.root_module_id`] (or
     /// [`Self::root`]) to get it. Generally each module will map to a
     /// source, but constructed modules do not have any sources.
     ///
-    /// `IndexMap` preserves insert order, which is useful for debugging.
-    ///
-    /// This is private to force external consumers to construct this via one
-    /// of the methods.
-    modules: IndexMap<ModuleId, Module>,
-    /// ID of the root module
-    ///
-    /// For constructed modules this will be [`Module::Constructed`]. For
-    /// parsed root modules, it will be `self.sources.root_id()`.
-    pub(crate) root_module_id: ModuleId,
+    /// `IndexMap` preserves insert order. The first module is always the root.
+    pub(crate) modules: IndexMap<ModuleId, Module>,
     /// Source(s) that were parsed to make this program
     pub(crate) sources: SourceTable,
     /// A debug table of source spans for each node
     ///
     /// This will help us produce good error messages at runtime
     pub(crate) spans: SpanTable,
+    /// Prevent external construction
+    ///
+    /// It's very important an AST is only constructed via its own methods, to
+    /// enforce it's parsed and annotated correctly.
+    _private: (),
 }
 
 impl Ast {
@@ -183,12 +180,11 @@ impl Ast {
     /// not compile to source code. The annotation step is infallible.
     pub fn build(mut module: Module) -> Self {
         annotate::annotate([&mut module]); // Important!
-        let root_module_id = ModuleId::Constructed;
         Ast {
-            modules: IndexMap::from_iter([(root_module_id, module)]),
-            root_module_id,
+            modules: IndexMap::from_iter([(ModuleId::Constructed, module)]),
             sources: SourceTable::default(),
             spans: SpanTable::default(),
+            _private: (),
         }
     }
 
@@ -220,8 +216,16 @@ impl Ast {
     /// # Panics
     ///
     /// Panic if the root module isn't in the map. Indicates a compilation bug.
+    ///
+    /// TODO remove this?
+    #[cfg(test)]
     pub(crate) fn root(&self) -> &Module {
-        self.module(self.root_module_id)
+        self.module(self.root_module_id())
+    }
+
+    /// Get the ID of the entrypoint module
+    pub(crate) fn root_module_id(&self) -> ModuleId {
+        *self.modules.get_index(0).expect("Missing root module").0
     }
 }
 
@@ -933,6 +937,8 @@ pub enum BinaryOperator {
     LogicalAnd,
     /// `||`
     LogicalOr,
+    /// `??`
+    NullishCoalesce,
 
     /// **Strict** equality: `===`
     Equal,
@@ -947,9 +953,6 @@ pub enum BinaryOperator {
     LessThanEqual,
     /// `>=`
     GreaterThanEqual,
-
-    /// `??`
-    NullishCoalesce,
 }
 
 /// Conditional expression: `condition ? then : else`

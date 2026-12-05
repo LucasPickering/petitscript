@@ -141,6 +141,12 @@ impl From<String> for Source {
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 pub struct SourceId(u16);
 
+impl SourceId {
+    pub(crate) fn new(id: u16) -> Self {
+        Self(id)
+    }
+}
+
 impl Display for SourceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "s{}", self.0)

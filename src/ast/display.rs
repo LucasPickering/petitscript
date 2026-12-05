@@ -290,7 +290,6 @@ impl DisplayIndent for &TemplateLiteral {
 impl DisplayIndent for &TemplateChunk {
     fn fmt(self, ind: &mut Indenter) -> fmt::Result {
         match &self.kind {
-            // TODO escape backticks in here
             TemplateChunkKind::Literal(literal) => {
                 Escape::new(literal, &['`']).fmt(ind)
             }

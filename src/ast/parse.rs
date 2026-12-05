@@ -43,9 +43,9 @@ pub fn parse(source: Source) -> Result<Ast, ParseErrors> {
     let context = context.check_errors()?;
     let mut ast = Ast {
         modules,
-        root_module_id,
         sources: context.sources,
         spans: context.spans,
+        _private: (),
     };
     // Apply annotations now so we can't forget later.
     annotate::annotate(ast.modules.values_mut());

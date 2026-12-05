@@ -1,0 +1,714 @@
+//! Parse assembly code
+//!
+//! The parser is the inverse of the stringification code in
+//! [`crate::asm::display`].
+//!
+//! # Syntax
+//!
+//! Line-delimited. Each chunk starts with a header, followed by a series of
+//! instructions. The header is just the chunk ID:
+//! - `#ms0` for source-based module chunks
+//! - `#cnstr` for constructed module chunks
+//! - `#f0` for function chunks
+//!
+//! Instructions consist of the instruction name in `ALL_CAPS`, followed by
+//! zero or more `argument=value` pairs.
+//!
+//! `;` is a line comment. Everything from there to the next newline is ignored.
+//! The `$n` annotations are AST node numbers.
+//!
+//! ```notrust
+//! #ms0 ; ps/math.js main
+//! PUSH value=3 ; $3
+//! ```
+
+use crate::{
+    Program, Source,
+    asm::{
+        Chunk, CompiledFunction, FunctionId, Instruction, InstructionKind,
+        JumpCondition, ModuleId, Reference, Slot,
+    },
+    ast::{BinaryOperator, Identifier, Literal, NodeId},
+    error::IdentifierError,
+    source::{SourceId, SourceTable, Span, SpanTable},
+    util::Id,
+};
+use annotate_snippets::{AnnotationKind, Level, Snippet};
+use indexmap::IndexMap;
+use std::{
+    collections::HashMap,
+    error::Error as StdError,
+    fmt::{self, Display},
+    mem,
+    num::ParseIntError,
+    str::{FromStr, ParseBoolError},
+    sync::Arc,
+};
+
+/// Parse an executable program from assembly code
+pub fn parse(source: Source) -> Result<Program, AssemblyError> {
+    let sources = SourceTable::new(source);
+    let source_id = sources.root_id();
+    let source = sources.get(source_id);
+    let state = match parse_lines(source.text(), source_id) {
+        Ok(state) => state,
+        Err((error, span)) => {
+            return Err(AssemblyError {
+                error,
+                span,
+                sources,
+            });
+        }
+    };
+
+    Ok(Program {
+        functions: state.functions,
+        modules: state.modules,
+        ast_modules: IndexMap::new(),
+        sources,
+        // This table is empty because node IDs aren't generated
+        spans: SpanTable::default(),
+    })
+}
+
+/// Do the actual parsing
+fn parse_lines(
+    text: &str,
+    source_id: SourceId,
+) -> Result<ParseState, (AssemblyErrorKind, Span)> {
+    let mut state = ParseState::default();
+    let mut token_buffer = Vec::with_capacity(16);
+
+    for line in text.lines() {
+        // Calculate offset on a per-line basis. This pointer math is safe:
+        // - line is always a sub-string of the original text
+        // - we're never actually dereferencing the pointer
+        // Worst case scenario, we report the wrong span.
+        // Cast is safe because the string will never be more than 4GB long.
+        let start_offset =
+            (line.as_ptr() as usize - text.as_ptr() as usize) as u32;
+        let span = Span {
+            source_id,
+            start_offset,
+            end_offset: start_offset + (line.len() as u32),
+        };
+
+        tokenize(line, &mut token_buffer);
+        let line = parse_line(&token_buffer).map_err(|error| (error, span))?;
+
+        match line {
+            Line::Empty => {}
+
+            // Header starts a new chunk
+            Line::ModuleHeader(id) => {
+                state.start_chunk(ChunkWrap::Module {
+                    id,
+                    chunk: Chunk::default(),
+                });
+            }
+            Line::FunctionHeader {
+                id,
+                name,
+                arity,
+                rest,
+            } => {
+                state.start_chunk(ChunkWrap::Function(CompiledFunction {
+                    id,
+                    name,
+                    arity,
+                    rest,
+                    chunk: Chunk::default(),
+                }));
+            }
+
+            // Instruction continues the existing chunk
+            Line::Instruction(instruction) => {
+                let chunk = state
+                    .current_chunk()
+                    .ok_or_else(|| (AssemblyErrorKind::NoChunk, span))?;
+                chunk.instructions.push(instruction);
+            }
+        }
+    }
+    state.finish_chunk(); // Finish the final chunk
+
+    Ok(state)
+}
+
+/// Error parsing PetitScript assembly code
+#[derive(Debug)]
+pub struct AssemblyError {
+    /// What bad thing happen
+    pub error: AssemblyErrorKind,
+    /// Location of the offending code
+    pub span: Span,
+    /// Source table
+    ///
+    /// Really it's just a single source, but [`Program`] uses a table so we
+    /// do too.
+    pub(crate) sources: SourceTable,
+}
+
+impl AssemblyError {
+    /// TODO
+    pub fn to_report(&self) -> annotate_snippets::Group<'_> {
+        let span = self.span;
+        let source = self.sources.get(span.source_id);
+        Level::ERROR.primary_title(self.error.to_string()).element(
+            Snippet::source(source.text())
+                .path(source.name())
+                .annotation(AnnotationKind::Primary.span(
+                    (span.start_offset as usize)..(span.end_offset as usize),
+                )),
+        )
+    }
+}
+
+// ===============
+// Manual impls are needed here to flatten the error stack
+// ===============
+impl Display for AssemblyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl StdError for AssemblyError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.error.source()
+    }
+}
+
+/// Error parsing PetitScript assembly code
+#[derive(Debug, thiserror::Error)]
+pub enum AssemblyErrorKind {
+    /// Field specified twice in the same field set
+    #[error("field `{field}` specified twice")]
+    DuplicateField { field: String },
+    /// Chunk header didn't start with `#m` or `#f`
+    #[error("invalid chunk header `{header}`; must start with #m or #f")]
+    InvalidChunkHeader { header: String },
+    /// Field wasn't in `key=value` form
+    #[error("invalid field `{token}`; must be in form key=value")]
+    InvalidField { token: String },
+    /// Error parsing an field value to its type
+    #[error(transparent)]
+    InvalidFieldValue(Box<dyn StdError + Send + Sync + 'static>),
+    /// Field set missing a required field
+    #[error("missing field `{field}`")]
+    MissingField { field: String },
+    /// Instruction occurred before the first chunk header
+    #[error("instruction outside chunk")]
+    NoChunk,
+    /// Instruction `NAME` didn't match any known ones
+    #[error("unknown instruction `{name}`")]
+    UnknownInstruction { name: String },
+}
+
+impl From<IdentifierError> for AssemblyErrorKind {
+    fn from(error: IdentifierError) -> Self {
+        Self::InvalidFieldValue(error.into())
+    }
+}
+
+impl From<ParseBoolError> for AssemblyErrorKind {
+    fn from(error: ParseBoolError) -> Self {
+        Self::InvalidFieldValue(error.into())
+    }
+}
+
+impl From<ParseIntError> for AssemblyErrorKind {
+    fn from(error: ParseIntError) -> Self {
+        Self::InvalidFieldValue(error.into())
+    }
+}
+
+impl From<String> for AssemblyErrorKind {
+    fn from(error: String) -> Self {
+        Self::InvalidFieldValue(error.into())
+    }
+}
+
+enum Line {
+    Empty,
+    ModuleHeader(ModuleId),
+    FunctionHeader {
+        id: FunctionId,
+        name: Option<Box<str>>,
+        arity: usize,
+        rest: bool,
+    },
+    Instruction(Instruction),
+}
+
+#[derive(Default)]
+struct ParseState {
+    current_chunk: ChunkWrap,
+    functions: IndexMap<FunctionId, CompiledFunction>,
+    modules: IndexMap<ModuleId, Chunk>,
+}
+
+impl ParseState {
+    /// Get the chunk currently being parsed
+    fn current_chunk(&mut self) -> Option<&mut Chunk> {
+        match &mut self.current_chunk {
+            ChunkWrap::Init => None,
+            ChunkWrap::Function(function) => Some(&mut function.chunk),
+            ChunkWrap::Module { chunk, .. } => Some(chunk),
+        }
+    }
+
+    /// Finalize the current chunk and start a new one
+    fn start_chunk(&mut self, chunk: ChunkWrap) {
+        self.finish_chunk();
+        self.current_chunk = chunk;
+    }
+
+    /// Finalize the current chunk
+    fn finish_chunk(&mut self) {
+        let finished = mem::take(&mut self.current_chunk);
+        match finished {
+            ChunkWrap::Init => {}
+            ChunkWrap::Function(function) => {
+                self.functions.insert(function.id, function);
+            }
+            ChunkWrap::Module { id, chunk } => {
+                self.modules.insert(id, chunk);
+            }
+        }
+    }
+}
+
+/// Two types of chunks that can appear in asm
+#[derive(Default)]
+enum ChunkWrap {
+    #[default]
+    Init,
+    Function(CompiledFunction),
+    Module {
+        id: ModuleId,
+        chunk: Chunk,
+    },
+}
+
+/// Split a line into tokens, stripping whitespace and comments
+///
+/// This reuses the same buffer to save allocations.
+fn tokenize<'a>(line: &'a str, buffer: &mut Vec<&'a str>) {
+    /// State to track whether we're in a string literal
+    enum LitState {
+        /// Not in a string literal
+        None,
+        /// In a string literal
+        Literal,
+        /// In a string literal and the next character is escaped
+        Escape,
+    }
+
+    buffer.clear();
+    let mut current_token_start = 0;
+    let mut push_token = |end| {
+        let token = &line[current_token_start..end];
+        if !token.is_empty() {
+            buffer.push(token);
+        }
+        // Next token starts AFTER the char that broke this token
+        current_token_start = end + 1;
+    };
+
+    let mut lit_state = LitState::None;
+
+    // Extend the current token until hitting whitespace
+    for (i, c) in line.char_indices() {
+        // Starting/ending a string literal does NOT start a new token on its
+        // own; could be an extension of a key=value token
+        lit_state = match (lit_state, c) {
+            (LitState::None, '"') => LitState::Literal,
+            (LitState::None, _) => LitState::None,
+
+            // Close the literal
+            (LitState::Literal, '"') => LitState::None,
+            // Escape the next char. We *don't* drop the \, because the
+            // string literal parser will need it to see newlines
+            (LitState::Literal, '\\') => LitState::Escape,
+            // Continue the literal
+            (LitState::Literal, _) => LitState::Literal,
+
+            // Tokenize allows any char to be escaped. Parse will reject some
+            (LitState::Escape, _) => LitState::Literal,
+        };
+
+        // Token can never end while in a literal
+        if matches!(lit_state, LitState::None) {
+            if c.is_whitespace() {
+                push_token(i);
+            } else if c == ';' {
+                // Once a comment starts, the line is done
+                push_token(i);
+                return;
+            }
+        }
+    }
+    push_token(line.len()); // Push the dangler
+}
+
+/// Parse a single line
+fn parse_line(tokens: &[&str]) -> Result<Line, AssemblyErrorKind> {
+    let line = match tokens {
+        [] => Line::Empty,
+        [chunk_id, args @ ..] if chunk_id.starts_with('#') => {
+            let id = &chunk_id[1..];
+            match &id[..1] {
+                "m" => {
+                    let module_id = parse_module_id(id)?;
+                    let [] = parse_fields(args, [])?; // Fields must be empty
+                    Line::ModuleHeader(module_id)
+                }
+                "f" => {
+                    let id = parse_function_id(id)?;
+                    let [name, arity, rest] =
+                        parse_fields(args, ["name", "arity", "rest"])?;
+                    Line::FunctionHeader {
+                        id,
+                        name: if name.is_empty() {
+                            None
+                        } else {
+                            Some(name.into())
+                        },
+                        arity: arity.parse()?,
+                        rest: rest.parse()?,
+                    }
+                }
+                _ => {
+                    return Err(AssemblyErrorKind::InvalidChunkHeader {
+                        header: id.into(),
+                    });
+                }
+            }
+        }
+        [name, args @ ..] => {
+            let instruction = parse_instruction(name, args)?;
+            Line::Instruction(Instruction {
+                kind: instruction,
+                // TODO generate unique node IDs?
+                source_node: NodeId::INITIAL,
+            })
+        }
+    };
+    Ok(line)
+}
+
+fn parse_instruction(
+    name: &str,
+    args: &[&str],
+) -> Result<InstructionKind, AssemblyErrorKind> {
+    let instruction = match name {
+        "BINARY" => {
+            let [op] = parse_fields(args, ["op"])?;
+            InstructionKind::BinaryOperation(op.parse()?)
+        }
+        "CALL" => {
+            let [] = parse_fields(args, [])?;
+            InstructionKind::Call
+        }
+        "COLLECT_ARRAY" => {
+            let [len, spreads] = parse_fields(args, ["len", "spreads"])?;
+            InstructionKind::CollectArray {
+                len: len.parse()?,
+                spreads: parse_spreads(spreads)?,
+            }
+        }
+        "COLLECT_OBJECT" => {
+            let [len_properties, len_values, spreads] = parse_fields(
+                args,
+                ["len_properties", "len_values", "spreads"],
+            )?;
+            InstructionKind::CollectObject {
+                len_properties: len_properties.parse()?,
+                len_values: len_values.parse()?,
+                spreads: parse_spreads(spreads)?,
+            }
+        }
+        "EXPORT_DEFAULT" => {
+            let [] = parse_fields(args, [])?;
+            InstructionKind::ExportDefault
+        }
+        "EXPORT_NAMED" => {
+            let [identifier, slot] =
+                parse_fields(args, ["identifier", "slot"])?;
+            InstructionKind::ExportNamed {
+                identifier: identifier.parse()?,
+                slot: parse_slot(slot)?,
+            }
+        }
+        "IMPORT_LOCAL" => {
+            let [identifier, slot] =
+                parse_fields(args, ["identifier", "slot"])?;
+            InstructionKind::ExportNamed {
+                identifier: identifier.parse()?,
+                slot: parse_slot(slot)?,
+            }
+        }
+        "JUMP" => {
+            let [condition, offset] =
+                parse_fields(args, ["condition", "offset"])?;
+            InstructionKind::Jump {
+                condition: parse_jump_condition(condition)?,
+                offset: offset.parse()?,
+            }
+        }
+        "POP" => {
+            let [] = parse_fields(args, [])?;
+            InstructionKind::Pop
+        }
+        "PROPERTY" => {
+            let [optional] = parse_fields(args, ["optional"])?;
+            InstructionKind::Property {
+                optional: optional.parse()?,
+            }
+        }
+        "PUSH_FUNCTION" => {
+            let [id] = parse_fields(args, ["id"])?;
+            InstructionKind::PushFunction(parse_function_id(id)?)
+        }
+        "PUSH_LITERAL" => {
+            let [literal] = parse_fields(args, ["literal"])?;
+            InstructionKind::PushLiteral(parse_literal(literal)?)
+        }
+        "PUSH_REFERENCE" => {
+            let [reference] = parse_fields(args, ["reference"])?;
+            InstructionKind::PushReference(parse_reference(reference)?)
+        }
+        "RETURN" => {
+            let [] = parse_fields(args, [])?;
+            InstructionKind::Return
+        }
+        _ => {
+            return Err(AssemblyErrorKind::UnknownInstruction {
+                name: name.into(),
+            });
+        }
+    };
+    Ok(instruction)
+}
+
+/// Parse a set of `key=value` fields
+///
+/// Expects exactly one of each `keys`. Fields can be in any order
+fn parse_fields<'a, const N: usize>(
+    tokens: &[&'a str],
+    keys: [&str; N],
+) -> Result<[&'a str; N], AssemblyErrorKind> {
+    // Each token should be a key=value pair
+    let mut map = HashMap::new();
+    for token in tokens {
+        let (key, value) = token.split_once('=').ok_or_else(|| {
+            AssemblyErrorKind::InvalidField {
+                token: (*token).into(),
+            }
+        })?;
+        if map.insert(key, value).is_some() {
+            return Err(AssemblyErrorKind::DuplicateField {
+                field: key.into(),
+            });
+        }
+    }
+    let values = keys
+        .into_iter()
+        .map(|key| {
+            map.remove(key)
+                .ok_or_else(|| AssemblyErrorKind::MissingField {
+                    field: key.into(),
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // Map above ensures the length of values is N
+    // unstable: array::try_map https://github.com/rust-lang/rust/issues/79711
+    Ok(values.try_into().unwrap())
+}
+
+impl FromStr for BinaryOperator {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "+" => Ok(BinaryOperator::Add),
+            "-" => Ok(BinaryOperator::Sub),
+            "*" => Ok(BinaryOperator::Mul),
+            "/" => Ok(BinaryOperator::Div),
+            "%" => Ok(BinaryOperator::Mod),
+            //
+            "&&" => Ok(BinaryOperator::LogicalAnd),
+            "||" => Ok(BinaryOperator::LogicalOr),
+            "??" => Ok(BinaryOperator::NullishCoalesce),
+            //
+            "===" => Ok(BinaryOperator::Equal),
+            "!==" => Ok(BinaryOperator::NotEqual),
+            //
+            "<" => Ok(BinaryOperator::LessThan),
+            ">" => Ok(BinaryOperator::GreaterThan),
+            "<=" => Ok(BinaryOperator::LessThanEqual),
+            ">=" => Ok(BinaryOperator::GreaterThanEqual),
+            //
+            _ => Err(format!("invalid binary operator `{s}`")),
+        }
+    }
+}
+
+fn parse_function_id(s: &str) -> Result<FunctionId, String> {
+    s.strip_prefix('f')
+        .and_then(|s| {
+            let index = s.parse().ok()?;
+            Some(FunctionId(index))
+        })
+        .ok_or_else(|| format!("invalid function ID `{s}`"))
+}
+
+fn parse_jump_condition(s: &str) -> Result<JumpCondition, String> {
+    match s {
+        "" => Ok(JumpCondition::None),
+        "falsy" => Ok(JumpCondition::None),
+        "nullish" => Ok(JumpCondition::None),
+        _ => Err(format!("invalid jump condition `{s}`")),
+    }
+}
+
+fn parse_literal(s: &str) -> Result<Literal, String> {
+    if s == "null" {
+        Ok(Literal::Null)
+    } else if s == "undefined" {
+        Ok(Literal::Undefined)
+    } else if let Ok(b) = s.parse::<bool>() {
+        Ok(Literal::Boolean(b))
+    } else if let Ok(i) = s.parse::<i64>() {
+        Ok(Literal::Int(i))
+    } else if let Ok(f) = s.parse::<f64>() {
+        Ok(Literal::Float(f))
+    } else if let Ok(s) = parse_string_literal(s) {
+        Ok(Literal::String(s))
+    } else {
+        Err(format!("invalid literal `{s}`"))
+    }
+}
+
+/// Parse a `"string literal"`
+fn parse_string_literal(s: &str) -> Result<Arc<str>, ()> {
+    // The string has to be a standalone token at this point, so we don't have
+    // to actually walk down it. Just check that it starts/ends with quotes
+    let s = s.strip_circumfix('"', '"').ok_or(())?;
+
+    // Unescape. This is slow but who cares it's a shitty parser
+    Ok(s.replace(r"\\", r"\")
+        .replace(r#"\""#, r#"""#)
+        .replace(r"\n", "\n")
+        .into())
+}
+
+fn parse_module_id(s: &str) -> Result<ModuleId, String> {
+    // Two forms:
+    // - mcnstr
+    // - ms0
+    s.strip_prefix('m')
+        .and_then(|s| {
+            if s == "cnstr" {
+                Some(ModuleId::Constructed)
+            } else if let Some(s) = s.strip_prefix('s')
+                && let Ok(source_id) = s.parse::<u16>()
+            {
+                Some(ModuleId::Source(SourceId::new(source_id)))
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| format!("invalid module ID `{s}`"))
+}
+
+fn parse_reference(s: &str) -> Result<Reference, String> {
+    if let Ok(identifier) = s.parse::<Identifier>() {
+        Ok(Reference::Global(identifier))
+    } else if let Ok(slot) = parse_slot(s) {
+        Ok(Reference::Local(slot))
+    } else {
+        Err(format!("invalid reference `{s}`"))
+    }
+}
+
+fn parse_slot(s: &str) -> Result<Slot, String> {
+    s.strip_prefix('@')
+        .and_then(|s| {
+            let index = s.parse().ok()?;
+            Some(Slot(index))
+        })
+        .ok_or_else(|| format!("invalid slot `{s}`"))
+}
+
+fn parse_spreads(s: &str) -> Result<Box<[usize]>, String> {
+    s.strip_circumfix('[', ']')
+        .and_then(|s| {
+            // "".split(",") is [""], which SUCKS
+            if s.is_empty() {
+                Some(Box::new([]) as Box<[usize]>)
+            } else {
+                s.split(',')
+                    .map(usize::from_str)
+                    .collect::<Result<Box<[_]>, _>>()
+                    .ok()
+            }
+        })
+        .ok_or_else(|| format!("invalid integer list `{s}`"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Program, ast::Module};
+    use pretty_assertions::assert_eq;
+    use test_case::test_case;
+
+    /// Parse an assembly program
+    #[test_case(
+        r#"
+#mcnstr ; main
+; bare comment
+PUSH_LITERAL literal="i have a; semicolon" ; comment
+POP
+        "#,
+        Module::new(["i have a; semicolon"]);
+        "comments"
+    )]
+    #[test_case(
+        r#"
+#mcnstr
+PUSH_LITERAL literal="\"\n\\"
+POP
+        "#,
+        Module::new(["\"\n\\"]);
+        "string escape"
+    )]
+    fn parse_program(source: &str, expected: Module) {
+        let parsed = Program::parse_asm(source).unwrap();
+        let expected = Program::compile_ast(expected).unwrap();
+        // ASTs won't match, so don't compare the full program
+        NodeId::with_all_equal(|| {
+            assert_eq!(parsed.modules, expected.modules, "modules");
+            assert_eq!(parsed.functions, expected.functions, "functions");
+        });
+    }
+
+    /// Test the tokenizer
+    #[test_case("#mcnstr ; i am ignored", &["#mcnstr"]; "comments")]
+    #[test_case(" \t #mcnstr \t ", &["#mcnstr"]; "whitespace")]
+    #[test_case(
+        r#"PUSH_LITERAL literal=";\\\"\n"; comment "#,
+        &["PUSH_LITERAL", r#"literal=";\\\"\n""#]; "string literal"
+    )]
+    fn test_tokenize(line: &str, expected: &[&str]) {
+        let mut buffer = vec![];
+        tokenize(line, &mut buffer);
+        assert_eq!(buffer, expected);
+    }
+
+    // TODO write a display/parse round trip proptest. Requires an AST
+    // generator. Compiling from an AST to asm is easier than generating
+    // valid asm
+}

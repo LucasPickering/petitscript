@@ -35,7 +35,14 @@ enum Subcommand {
     ///
     /// TODO explain usage
     #[cfg(feature = "debug")]
-    Debug,
+    Debug {
+        /// TCP host to bind to
+        #[clap(long, default_value_t = "127.0.0.1".into())]
+        host: String,
+        /// TCP port to bind to
+        #[clap(long, default_value_t = 6543)]
+        port: u16,
+    },
     /// Parse, compile, and execute a program
     #[clap(visible_aliases = ["x"])]
     Run {
@@ -73,7 +80,7 @@ fn run(args: Args) -> Result<(), Error> {
             print!("{program}");
         }
         #[cfg(feature = "debug")]
-        Subcommand::Debug => debug::debug(),
+        Subcommand::Debug { host, port } => debug::debug(host, port),
         Subcommand::Run { path } => {
             let source = Source::file(&path)?;
             let program = parse_program(source)?;

@@ -114,6 +114,9 @@ impl Program {
 
     /// Parse *assembly* code into an executable program
     ///
+    /// Assembly code is not compiled, only parsed. The assembly code maps 1:1
+    /// to the instructions executed at runtime.
+    ///
     /// Assembly code is not intended to be handwritten. It can be generated
     /// by printing a previously compiled program. This is useful primarily for
     /// debugging the PetitScript runtime. PetitScript assembly files use the

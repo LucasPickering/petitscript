@@ -4,106 +4,150 @@
 
 use crate::ENGINE;
 use dap::{
-    events::Event, requests::Command, responses::ResponseBody, server::Server,
+    events::Event, requests::Command, responses::ResponseBody,
     types::Capabilities,
 };
 use petitscript::{Program, Source, World};
 use std::{
-    io::{self, BufReader, BufWriter, Stdin, Stdout},
+    io::{BufReader, BufWriter},
+    net::{TcpListener, TcpStream},
     path::PathBuf,
+    thread,
 };
 
-/// Execute a program under a Debug Adapter Protocol server
+/// Start a Debug Adapter Protocol TCP server
+///
+/// This supports one client at a time. Each client specifies a PetitScript
+/// assembly file to execute.
+///
+/// <https://microsoft.github.io/debug-adapter-protocol/>
+///
+/// # Panics
 ///
 /// Panic for server errors because stack traces are helpful.
-pub fn debug() {
-    DapServer::new().run();
+pub fn debug(host: String, port: u16) {
+    // TODO return results instead
+    // Spawn a TCP socket to listen for connections
+    let addr = format!("{host}:{port}");
+    println!("Listening for connections on {addr}");
+    let listener = TcpListener::bind(addr).unwrap();
+
+    // Spawn each client on a thread so we can handle multiple at once
+    for incoming in listener.incoming() {
+        let stream = incoming.unwrap();
+        let client = DapSession::new(stream);
+        thread::spawn(move || client.run());
+    }
 }
 
-struct DapServer {
-    server: Server<Stdin, Stdout>,
-    state: ServerState,
+/// One client-server DAP session
+///
+/// Each session is single-use. It runs one program and exits.
+struct DapSession {
+    server: Server,
+    state: State,
 }
 
-impl DapServer {
-    fn new() -> Self {
-        // Stdout is reserved for communicating with the client. Logging will go
-        // to stderr
-        let input = BufReader::new(io::stdin());
-        let output = BufWriter::new(io::stdout());
-        let server = Server::new(input, output);
+impl DapSession {
+    fn new(stream: TcpStream) -> Self {
+        let peer_addr = stream.peer_addr().unwrap();
+        println!("{peer_addr} connected");
+        // The stream is bi-directional, so we can just clone it for
+        // read/write. Docs don't say what could cause a failure
+        let read = stream.try_clone().expect("clone should succeed");
+        let write = stream;
+        let server = Server::new(BufReader::new(read), BufWriter::new(write));
         Self {
             server,
-            state: ServerState::Initial,
+            state: State::Connected,
         }
     }
 
-    /// Run the main server loop
-    ///
-    /// TODO return error
+    /// Listen for messages and update program state accordingly
     fn run(mut self) {
-        eprintln!("Listening for debug input on stdin...");
-        loop {
-            eprintln!("Waiting for command...");
-            let request = self
-                .server
-                .poll_request()
-                .unwrap()
-                .expect("Missing comment");
-            eprintln!("request: {request:?}");
-            let body = match &request.command {
-                Command::Initialize(_) => {
-                    ResponseBody::Initialize(Capabilities {
+        while let Some(request) = self.server.poll_request().unwrap() {
+            println!("request: {request:?}");
+            // Every command has to produce a response. Some also produce an
+            // action that's applied AFTER the response is sent.
+            let (response, action) = match &request.command {
+                Command::Initialize(_) => (
+                    request.success(ResponseBody::Initialize(Capabilities {
                         supports_configuration_done_request: Some(true),
                         ..Default::default()
-                    })
-                }
+                    })),
+                    Action::Initialized,
+                ),
                 Command::Launch(launch) => {
+                    // TODO no unwrap
                     let path = launch
                         .additional_data
                         .as_ref()
                         .expect("missing launch data")["program"]
                         .as_str()
                         .unwrap();
-                    self.state.launch(path.into()).unwrap();
-                    ResponseBody::Launch
+                    let response = match self.state.launch(path.into()) {
+                        Ok(()) => request.success(ResponseBody::Launch),
+                        Err(error) => request.error(&error.to_string()),
+                    };
+                    (response, Action::None)
                 }
-                Command::ConfigurationDone {} => {
-                    ResponseBody::ConfigurationDone
+                Command::ConfigurationDone {} => (
+                    request.success(ResponseBody::ConfigurationDone),
+                    Action::None,
+                ),
+                Command::Disconnect(_) => {
+                    // TODO check params: restart and terminate_debuggee
+                    (request.success(ResponseBody::Disconnect), Action::Quit)
                 }
                 command => {
-                    eprintln!("unknown command {command:#?}");
-                    continue; // No response
+                    println!("unknown command {command:?}");
+                    (request.error("unknown command"), Action::None)
                 }
             };
-            let is_initialize = matches!(body, ResponseBody::Initialize(_));
-            let response = request.success(body);
-            eprintln!("response: {response:?}");
+
+            // Every command needs a response
             self.server.respond(response).unwrap();
 
-            // Initialize message comes *after* the response
-            if is_initialize {
-                eprintln!("initialize event");
-                self.server.send_event(Event::Initialized).unwrap();
+            // Apply additional actions
+            match action {
+                Action::None => {}
+                Action::Initialized => {
+                    self.server.send_event(Event::Initialized).unwrap();
+                }
+                Action::Quit => break,
             }
         }
+        println!("Disconnected");
     }
 }
 
-/// State machine for a single program execution
-enum ServerState {
-    /// Process hasn't been launched yet
-    Initial,
-    /// Process has been provided and parsed
-    Parsed(World),
+type Server = dap::server::Server<TcpStream, TcpStream>;
+
+/// State machine for a single DAP client
+enum State {
+    /// Client has connected but we haven't received any messages yet
+    Connected,
+    /// Program has been parsed and is ready to execute
+    Launched { world: World },
 }
 
-impl ServerState {
+impl State {
+    /// TODO
     fn launch(&mut self, path: PathBuf) -> Result<(), petitscript::Error> {
         let source = Source::file(path)?;
         let program = Program::parse_asm(source)?;
         let world = ENGINE.instantiate(program);
-        *self = Self::Parsed(world);
+        *self = Self::Launched { world };
         Ok(())
     }
+}
+
+/// Action to apply after responding to a message
+enum Action {
+    /// Do nothing
+    None,
+    /// Send an `Initialized` message
+    Initialized,
+    /// End the session
+    Quit,
 }

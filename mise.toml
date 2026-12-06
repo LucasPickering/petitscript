@@ -6,6 +6,16 @@ description = "Run a PetitScript file"
 raw_args = true
 run = "cargo run -p petitscript_cli --"
 
+[tasks.debug]
+description = "Run the debug server and watch for changes"
+run = """
+    watchexec --on-busy-update=restart --shell=none --wrap-process=none \
+    --watch=Cargo.toml --watch=Cargo.lock --watch=src/ --watch=cli/ \
+    -- \
+    cargo run -p petitscript_cli debug
+"""
+tools.watchexec = "2.3.3"
+
 [tasks.doc]
 # Nightly required for automatic feature tagging
 # https://github.com/rust-lang/rust/issues/43781

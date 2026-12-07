@@ -24,9 +24,9 @@ use std::{
 /// A stack-based virtual machine for executing a compiled PetitScript module
 #[derive(Debug)]
 pub struct VirtualMachine {
-    /// TODO
+    /// Mutable VM state
     state: VirtualMachineState,
-    /// TODO
+    /// Immutable program and app data
     world: World,
 }
 
@@ -54,9 +54,26 @@ impl VirtualMachine {
     }
 
     /// Execute to termination
-    fn execute_all(&mut self) -> Result<(), RuntimeError> {
+    ///
+    /// If the VM has already terminated, do nothing.
+    pub fn execute_all(&mut self) -> Result<(), RuntimeError> {
         self.state
             .execute_all(&self.world)
+            // TODO dedupe error mapping
+            .map_err(|error| RuntimeError {
+                error,
+                sources: self.world.program.sources().clone(),
+                trace: StackTrace::default(), // TODO
+            })
+    }
+
+    /// Execute the next instruction
+    ///
+    /// If the VM has already terminated, do nothing.
+    #[cfg(feature = "unstable-debug")]
+    pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
+        self.state
+            .execute_next(&self.world)
             .map_err(|error| RuntimeError {
                 error,
                 sources: self.world.program.sources().clone(),
@@ -73,11 +90,17 @@ impl VirtualMachine {
 struct VirtualMachineState {
     /// Function/module call stack
     ///
-    /// Imported local modules are treated the same as functions. Their root
-    /// module code runs in an isolated stack frame. Unlike the C stack model,
-    /// this call stack is stored independently from the value stack. Because
-    /// this runs in an interpreter rather than natively, we can separate the
-    /// two to keep the types distinct.
+    /// Modules are treated the same as functions. Their root module code runs
+    /// in an isolated stack frame. Unlike the C stack model, this call stack
+    /// is stored independently from the value stack. Because this runs in an
+    /// interpreter rather than natively, we can separate the two to keep the
+    /// types distinct.
+    ///
+    /// # Ivariants
+    ///
+    /// - Always contains at least one *module* frame while the program is
+    ///   running. The bottom frame is always the root module. Once the stack
+    ///   is empty, the program terminates.
     call_stack: Vec<StackFrame>,
     /// Exported values for each module
     ///
@@ -94,8 +117,6 @@ struct VirtualMachineState {
     /// Execution ends when this reaches the end of the instruction list. This
     /// **always** points to the [active chunk](Self::chunk).
     program_counter: InstructionPointer,
-    /// ID of the entrypoint module
-    root_module_id: ModuleId,
     /// Working stack of values
     ///
     /// The top value of this is called the "active" value. This stores both
@@ -109,55 +130,39 @@ struct VirtualMachineState {
 
 impl VirtualMachineState {
     fn new(root_module_id: ModuleId) -> Self {
-        Self {
+        let chunk_id = ChunkId::Module(root_module_id);
+        let mut state = Self {
             call_stack: vec![],
             exports: HashMap::from_iter([(root_module_id, Exports::default())]),
             program_counter: InstructionPointer {
-                chunk: ChunkId::Module(root_module_id),
+                chunk: chunk_id,
                 index: 0,
             },
-            root_module_id,
             value_stack: vec![],
-        }
+        };
+        // Start with an initial frame for the root module
+        state.push_stack_frame(chunk_id);
+        state
     }
 
-    /// Execute the loaded program until termination
+    /// Execute the program until termination
     fn execute_all(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
-        // This loop runs until we hit the end of the current chunk. Instruction
-        // execution can push/pop chunks and modify the program counter, so this
-        // is not necessarily linear start-to-finish.
-        loop {
-            // This loop runs into we reach the end of a chunk. It could execute
-            // across multiple chunks though, if we hit a call/import. It will
-            // only finish the innermost chunk before exiting.
-            while let Some(instruction) =
-                self.program_counter.get(&world.program)
-            {
-                self.execute_next(world, instruction)?;
-            }
-
-            // When hitting the end of a chunk, pop it off the stack
-            if self.call_stack.is_empty() {
-                // This was the root chunk - we're done
-                break;
-            }
-
-            // Close out the current chunk
-            self.push(Value::Undefined); // Push return value
-            self.return_();
+        // We start with the root chunk on the stack. Run until it's popped
+        while !self.call_stack.is_empty() {
+            self.execute_next(world)?;
         }
         Ok(())
     }
 
-    /// Execute one instruction
+    /// Execute the instruction under the program counter
     ///
     /// This will automatically advance the program counter.
-    fn execute_next(
-        &mut self,
-        world: &World,
-        instruction: &Instruction,
-    ) -> Result<(), RuntimeErrorKind> {
+    fn execute_next(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
         let pc = self.program_counter;
+        let Some(instruction) = pc.get(&world.program) else {
+            // Program is terminated
+            return Ok(());
+        };
         match &instruction.kind {
             InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator);
@@ -266,6 +271,13 @@ impl VirtualMachineState {
             self.program_counter = self.program_counter.next();
         }
 
+        // If we hit the end of the chunk, return
+        if self.program_counter.get(&world.program).is_none() {
+            // Close out the current chunk
+            self.push(Value::Undefined); // Push return value
+            self.return_();
+        }
+
         Ok(())
     }
 
@@ -280,8 +292,9 @@ impl VirtualMachineState {
                 ChunkId::Function(_) => None,
             })
             .next_back()
-            // Root module doesn't have a frame
-            .unwrap_or(self.root_module_id);
+            // This is impossible because if the stack is empty, we can't be
+            // executing an instruction!!
+            .expect("VM terminated");
         // Exports should always be inserted for every module on the stack
         self.exports
             .get_mut(&module_id)
@@ -425,6 +438,7 @@ impl VirtualMachineState {
             // Module is not yet imports imported; execute it. Do this in a new
             // frame so we get a clean set of locals.
             self.push_stack_frame(ChunkId::Module(module_id));
+            // TODO remove the recursion
             self.execute_all(world)?;
         }
 

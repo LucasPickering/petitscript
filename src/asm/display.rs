@@ -31,12 +31,12 @@ impl Display for Program {
                     ModuleId::Constructed => "root",
                 };
                 // ; is the comment symbol
-                (format!("{id} ; {name}", id = ChunkId::from(*id)), chunk)
+                (format!("{id} ; {name}", id = ChunkId::Module(*id)), chunk)
             })
             .chain(self.functions.values().map(|function| {
                 let header = format!(
                     "{id} name={name} arity={arity} rest={rest}",
-                    id = ChunkId::from(function.id),
+                    id = ChunkId::Function(function.id),
                     name = function.name.as_deref().unwrap_or(""),
                     arity = function.arity,
                     rest = function.rest

@@ -220,18 +220,6 @@ pub(crate) enum ChunkId {
     Function(FunctionId),
 }
 
-impl From<ModuleId> for ChunkId {
-    fn from(module_id: ModuleId) -> Self {
-        ChunkId::Module(module_id)
-    }
-}
-
-impl From<FunctionId> for ChunkId {
-    fn from(function_id: FunctionId) -> Self {
-        ChunkId::Function(function_id)
-    }
-}
-
 /// Unique ID for a function
 ///
 /// This ID is unique among all functions, across all modules, in a program.

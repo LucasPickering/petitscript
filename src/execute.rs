@@ -7,6 +7,9 @@ mod scope;
 pub mod vm;
 
 pub use scope::{GlobalEnvironment, Prototype};
+// Only expose the VM for debuggery
+#[cfg(feature = "unstable-debug")]
+pub use vm::VirtualMachine;
 
 #[cfg(feature = "serde")]
 use crate::error::ValueError;
@@ -33,6 +36,11 @@ use std::{
 /// - [`run`](Self::run): Run from program entrypoint
 /// - [`call`](Self::call): Call a [`Function`] that was previously returned by
 ///   this world
+///
+/// # Cloning
+///
+/// Like most PetitScript types, this is cheaply cloneable because it uses
+/// reference-counted values internally.
 ///
 /// # App Data
 ///
@@ -109,6 +117,12 @@ impl World {
         self.app_data.set(data)
     }
 
+    /// Spawn a new [`VirtualMachine`] to execute this program
+    #[cfg(feature = "unstable-debug")]
+    pub fn spawn(&self) -> VirtualMachine {
+        VirtualMachine::new(self.clone())
+    }
+
     /// Execute the loaded program and return its exported values
     ///
     /// This will invoke the program from its entrypoint, which is the top of
@@ -119,7 +133,7 @@ impl World {
     /// Return an error if the execution fails. See [`RuntimeError`] for
     /// possible errors.
     pub fn run(&self) -> Result<Exports, RuntimeError> {
-        vm::run(self)
+        vm::VirtualMachine::run(self.clone())
     }
 
     /// Call a function that originated from this world

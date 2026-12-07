@@ -185,6 +185,8 @@ pub use crate::{error::Error, value::Value};
 // A bug in rustdoc shows re-exports from private modules if they're grouped
 // with re-exports from public modules. Separate these out so they're ONLY
 // inlined.
+#[cfg(feature = "unstable-debug")]
+pub use crate::execute::VirtualMachine;
 pub use crate::{
     asm::Program,
     execute::{Exports, World},
@@ -264,7 +266,7 @@ impl Engine {
     pub fn run(&self, source: impl Into<Source>) -> Result<Exports, Error> {
         let program = Program::parse(source.into())?;
         let world = self.instantiate(program);
-        let exports = execute::vm::run(&world)?;
+        let exports = world.run()?;
         Ok(exports)
     }
 }

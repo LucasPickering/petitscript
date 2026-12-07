@@ -13,7 +13,7 @@ use dap::{
     },
     types::{Capabilities, StackFrame, StoppedEventReason, Thread},
 };
-use petitscript::{Program, Source, World};
+use petitscript::{Program, Source, VirtualMachine};
 use std::{
     collections::HashMap,
     fmt::{self, Display},
@@ -313,8 +313,8 @@ struct State {
     breakpoints: HashMap<BreakpointId, Breakpoint>,
     /// TODO
     paused: bool,
-    /// Parsed and primed program
-    world: World,
+    /// Spawned program
+    vm: VirtualMachine,
     /// Guard for tracing span that captures the duration of the program
     ///
     /// The span lives until the enter of the session. It attaches the
@@ -333,10 +333,11 @@ impl State {
         let program = Program::parse_asm(source)?;
         info!("Parsed program");
         let world = ENGINE.instantiate(program);
+        let vm = world.spawn();
         Ok(Self {
             breakpoints: HashMap::new(),
             paused: true,
-            world,
+            vm,
             _span: span,
         })
     }

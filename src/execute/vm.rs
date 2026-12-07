@@ -1,4 +1,9 @@
 //! Stack machine interpreter
+//!
+//! This is loosely modeled on the [bytecode virtual machine from Crafting
+//! Interpreters](https://craftinginterpreters.com/a-bytecode-virtual-machine.html).
+//! Rather than representing instructions as encoded bytes, this uses the
+//! [`Instruction`] enum.
 
 use crate::{
     Exports, Program, Value, World,
@@ -16,31 +21,64 @@ use std::{
     vec::Drain,
 };
 
-/// TODO
-pub fn run(world: &World) -> Result<Exports, RuntimeError> {
-    let mut vm = VirtualMachine::new(&world.program);
-    vm.execute(world).map_err(|error| RuntimeError {
-        error,
-        sources: world.program.sources().clone(),
-        trace: StackTrace::default(), // TODO
-    })?;
-    Ok(vm.into_root_exports())
+/// A stack-based virtual machine for executing a compiled PetitScript module
+#[derive(Debug)]
+pub struct VirtualMachine {
+    /// TODO
+    state: VirtualMachineState,
+    /// TODO
+    world: World,
 }
 
-/// A stack-based virtual machine for executing a compiled PetitScript module
+impl VirtualMachine {
+    /// Spawn a new virtual machine that can execute the given program
+    pub(crate) fn new(world: World) -> Self {
+        Self {
+            state: VirtualMachineState::new(world.program.root_module_id()),
+            world,
+        }
+    }
+
+    /// Execute the given world's program to completion
+    ///
+    /// Return the exports from the root module.
+    pub(crate) fn run(world: World) -> Result<Exports, RuntimeError> {
+        let mut vm = VirtualMachine::new(world);
+        vm.execute_all()?;
+        let exports = vm
+            .state
+            .exports
+            .remove(&vm.world.program.root_module_id())
+            .expect("Missing root module");
+        Ok(exports)
+    }
+
+    /// Execute to termination
+    fn execute_all(&mut self) -> Result<(), RuntimeError> {
+        self.state
+            .execute_all(&self.world)
+            .map_err(|error| RuntimeError {
+                error,
+                sources: self.world.program.sources().clone(),
+                trace: StackTrace::default(), // TODO
+            })
+    }
+}
+
+/// The mutable part of [`VirtualMachine`]
 ///
-/// This is loosely modeled on the [bytecode virtual machine from Crafting
-/// Interpreters](https://craftinginterpreters.com/a-bytecode-virtual-machine.html).
-/// Rather than representing instructions as encoded bytes, this uses the
-/// [`Instruction`] enum. This works because compiled programs never need to be
-/// represented on disk. Programs are always parsed and compiled JIT.
-///
-/// One VM instance is created for each executed module. This ensures they keep
-/// isolated state. TODO update that; not true!
+/// This has to be separated out to detach the lifetime of the `World` from the
+/// mutable state. This would be unnecessary with partial method borrows.
 #[derive(Debug)]
-struct VirtualMachine {
-    /// TODO
-    chunk_stack: Vec<StackFrame>,
+struct VirtualMachineState {
+    /// Function/module call stack
+    ///
+    /// Imported local modules are treated the same as functions. Their root
+    /// module code runs in an isolated stack frame. Unlike the C stack model,
+    /// this call stack is stored independently from the value stack. Because
+    /// this runs in an interpreter rather than natively, we can separate the
+    /// two to keep the types distinct.
+    call_stack: Vec<StackFrame>,
     /// Exported values for each module
     ///
     /// The final result of a script execution will be the exports for the
@@ -69,11 +107,10 @@ struct VirtualMachine {
     value_stack: Vec<Value>,
 }
 
-impl VirtualMachine {
-    fn new(program: &Program) -> Self {
-        let root_module_id = program.root_module_id();
+impl VirtualMachineState {
+    fn new(root_module_id: ModuleId) -> Self {
         Self {
-            chunk_stack: vec![],
+            call_stack: vec![],
             exports: HashMap::from_iter([(root_module_id, Exports::default())]),
             program_counter: InstructionPointer {
                 chunk: ChunkId::Module(root_module_id),
@@ -84,11 +121,8 @@ impl VirtualMachine {
         }
     }
 
-    /// Execute a module to completion
-    ///
-    /// This takes `world` and `module` as arguments rather than storing them
-    /// in the VM to detach their lifetimes from the mutable VM state.
-    fn execute(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
+    /// Execute the loaded program until termination
+    fn execute_all(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
         // This loop runs until we hit the end of the current chunk. Instruction
         // execution can push/pop chunks and modify the program counter, so this
         // is not necessarily linear start-to-finish.
@@ -99,11 +133,11 @@ impl VirtualMachine {
             while let Some(instruction) =
                 self.program_counter.get(&world.program)
             {
-                self.execute_one(world, instruction)?;
+                self.execute_next(world, instruction)?;
             }
 
             // When hitting the end of a chunk, pop it off the stack
-            if self.chunk_stack.is_empty() {
+            if self.call_stack.is_empty() {
                 // This was the root chunk - we're done
                 break;
             }
@@ -118,7 +152,7 @@ impl VirtualMachine {
     /// Execute one instruction
     ///
     /// This will automatically advance the program counter.
-    fn execute_one(
+    fn execute_next(
         &mut self,
         world: &World,
         instruction: &Instruction,
@@ -239,7 +273,7 @@ impl VirtualMachine {
     fn active_exports(&mut self) -> &mut Exports {
         // Find the topmost module on the stack
         let module_id = self
-            .chunk_stack
+            .call_stack
             .iter()
             .filter_map(|frame| match frame.chunk {
                 ChunkId::Module(id) => Some(id),
@@ -337,7 +371,7 @@ impl VirtualMachine {
 
     /// Get the start index of the current frame on the stack
     fn current_frame_start(&self) -> usize {
-        self.chunk_stack
+        self.call_stack
             .last()
             .map(|frame| frame.value_index)
             .unwrap_or(0)
@@ -391,7 +425,7 @@ impl VirtualMachine {
             // Module is not yet imports imported; execute it. Do this in a new
             // frame so we get a clean set of locals.
             self.push_stack_frame(ChunkId::Module(module_id));
-            self.execute(world)?;
+            self.execute_all(world)?;
         }
 
         // Module is guaranteed to be present now
@@ -413,15 +447,6 @@ impl VirtualMachine {
         }
 
         Ok(())
-    }
-
-    /// Get the exports of the root module
-    ///
-    /// This is the final result of script execution.
-    fn into_root_exports(mut self) -> Exports {
-        self.exports
-            .remove(&self.root_module_id)
-            .expect("Missing root module")
     }
 
     /// Jump a fixed number of instructions backward/forward
@@ -549,7 +574,7 @@ impl VirtualMachine {
             chunk: chunk_id,
             index: 0,
         };
-        self.chunk_stack.push(StackFrame {
+        self.call_stack.push(StackFrame {
             chunk: self.program_counter.chunk,
             value_index: self.value_stack.len(),
             return_,
@@ -563,7 +588,7 @@ impl VirtualMachine {
     fn return_(&mut self) {
         let return_value = self.pop();
         // `return` in the module root is illegal - caught at compile time
-        let frame = self.chunk_stack.pop().expect("Not in function");
+        let frame = self.call_stack.pop().expect("Not in function");
         // Pop the call frame, then put the rv back for the parent frame
         self.value_stack.drain(frame.value_index..);
         self.push(return_value);
@@ -688,7 +713,7 @@ mod tests {
             Program::parse(format!("export default {expression_source};"))
                 .unwrap();
         let world = ENGINE.instantiate(program);
-        let exports = run(&world).unwrap();
+        let exports = world.run().unwrap();
         assert_eq!(exports.default.unwrap(), expected.into());
     }
 
@@ -697,7 +722,7 @@ mod tests {
     fn statement(source: &str, expected: impl Into<Value>) {
         let program = Program::parse(source).unwrap();
         let world = ENGINE.instantiate(program);
-        let exports = run(&world).unwrap();
+        let exports = world.run().unwrap();
         assert_eq!(exports.default.unwrap(), expected.into());
     }
 
@@ -708,7 +733,7 @@ export const x = 3, y = 4;
 export const z = x * y;";
         let program = Program::parse(source).unwrap();
         let world = ENGINE.instantiate(program);
-        let exports = run(&world).unwrap();
+        let exports = world.run().unwrap();
         assert_eq!(exports, Exports::named([("x", 3), ("y", 4), ("z", 12)]));
     }
 

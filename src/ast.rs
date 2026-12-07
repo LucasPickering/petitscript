@@ -1162,6 +1162,11 @@ impl NodeId {
         static ALWAYS_EQUAL: Cell<bool> = const { Cell::new(false) };
     }
 
+    #[cfg(test)]
+    pub(crate) fn new(id: u32) -> Self {
+        Self(id)
+    }
+
     /// Execute a function while overriding `NodeId`'s [`Eq`]/[`PartialEq`]
     /// implementations such that they **always return true**
     ///

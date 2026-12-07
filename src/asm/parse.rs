@@ -66,73 +66,8 @@ pub fn parse(source: Source) -> Result<Program, AssemblyError> {
         modules: state.modules,
         ast_modules: IndexMap::new(),
         sources,
-        // This table is empty because node IDs aren't generated
-        spans: SpanTable::default(),
+        spans: state.spans,
     })
-}
-
-/// Do the actual parsing
-fn parse_lines(
-    text: &str,
-    source_id: SourceId,
-) -> Result<ParseState, (AssemblyErrorKind, Span)> {
-    let mut state = ParseState::default();
-    let mut token_buffer = Vec::with_capacity(16);
-
-    for line in text.lines() {
-        // Calculate offset on a per-line basis. This pointer math is safe:
-        // - line is always a sub-string of the original text
-        // - we're never actually dereferencing the pointer
-        // Worst case scenario, we report the wrong span.
-        // Cast is safe because the string will never be more than 4GB long.
-        let start_offset =
-            (line.as_ptr() as usize - text.as_ptr() as usize) as u32;
-        let span = Span {
-            source_id,
-            start_offset,
-            end_offset: start_offset + (line.len() as u32),
-        };
-
-        tokenize(line, &mut token_buffer);
-        let line = parse_line(&token_buffer).map_err(|error| (error, span))?;
-
-        match line {
-            Line::Empty => {}
-
-            // Header starts a new chunk
-            Line::ModuleHeader(id) => {
-                state.start_chunk(ChunkWrap::Module {
-                    id,
-                    chunk: Chunk::default(),
-                });
-            }
-            Line::FunctionHeader {
-                id,
-                name,
-                arity,
-                rest,
-            } => {
-                state.start_chunk(ChunkWrap::Function(CompiledFunction {
-                    id,
-                    name,
-                    arity,
-                    rest,
-                    chunk: Chunk::default(),
-                }));
-            }
-
-            // Instruction continues the existing chunk
-            Line::Instruction(instruction) => {
-                let chunk = state
-                    .current_chunk()
-                    .ok_or_else(|| (AssemblyErrorKind::NoChunk, span))?;
-                chunk.instructions.push(instruction);
-            }
-        }
-    }
-    state.finish_chunk(); // Finish the final chunk
-
-    Ok(state)
 }
 
 /// Error parsing PetitScript assembly code
@@ -238,7 +173,7 @@ enum Line {
         arity: usize,
         rest: bool,
     },
-    Instruction(Instruction),
+    Instruction(InstructionKind),
 }
 
 #[derive(Default)]
@@ -246,6 +181,9 @@ struct ParseState {
     current_chunk: ChunkWrap,
     functions: IndexMap<FunctionId, CompiledFunction>,
     modules: IndexMap<ModuleId, Chunk>,
+    next_node_id: NodeId,
+    /// Each instruction gets a node ID, each ID maps to a span
+    spans: SpanTable,
 }
 
 impl ParseState {
@@ -289,6 +227,80 @@ enum ChunkWrap {
         id: ModuleId,
         chunk: Chunk,
     },
+}
+
+/// Do the actual parsing
+fn parse_lines(
+    text: &str,
+    source_id: SourceId,
+) -> Result<ParseState, (AssemblyErrorKind, Span)> {
+    let mut state = ParseState::default();
+    let mut token_buffer = Vec::with_capacity(16);
+
+    for line in text.lines() {
+        // Calculate offset on a per-line basis. This pointer math is safe:
+        // - line is always a sub-string of the original text
+        // - we're never actually dereferencing the pointer
+        // Worst case scenario, we report the wrong span.
+        // Cast is safe because the string will never be more than 4GB long.
+        let start_offset =
+            (line.as_ptr() as usize - text.as_ptr() as usize) as u32;
+        let span = Span {
+            // Each span is always the full line, because each instruction is
+            // a single line. This will include comments which is kinda dumb,
+            // but it's easy
+            source_id,
+            start_offset,
+            end_offset: start_offset + (line.len() as u32),
+        };
+
+        tokenize(line, &mut token_buffer);
+        let line = parse_line(&token_buffer).map_err(|error| (error, span))?;
+
+        match line {
+            Line::Empty => {}
+
+            // Header starts a new chunk
+            Line::ModuleHeader(id) => {
+                state.start_chunk(ChunkWrap::Module {
+                    id,
+                    chunk: Chunk::default(),
+                });
+            }
+            Line::FunctionHeader {
+                id,
+                name,
+                arity,
+                rest,
+            } => {
+                state.start_chunk(ChunkWrap::Function(CompiledFunction {
+                    id,
+                    name,
+                    arity,
+                    rest,
+                    chunk: Chunk::default(),
+                }));
+            }
+
+            // Instruction continues the existing chunk
+            Line::Instruction(instruction) => {
+                let node_id = state.next_node_id.increment();
+                let instruction = Instruction {
+                    kind: instruction,
+                    source_node: node_id,
+                };
+                let chunk = state
+                    .current_chunk()
+                    .ok_or_else(|| (AssemblyErrorKind::NoChunk, span))?;
+                chunk.instructions.push(instruction);
+                // Track the source span for this instruction
+                state.spans.insert(node_id, span);
+            }
+        }
+    }
+    state.finish_chunk(); // Finish the final chunk
+
+    Ok(state)
 }
 
 /// Split a line into tokens, stripping whitespace and comments
@@ -388,11 +400,7 @@ fn parse_line(tokens: &[&str]) -> Result<Line, AssemblyErrorKind> {
         }
         [name, args @ ..] => {
             let instruction = parse_instruction(name, args)?;
-            Line::Instruction(Instruction {
-                kind: instruction,
-                // TODO generate unique node IDs?
-                source_node: NodeId::INITIAL,
-            })
+            Line::Instruction(instruction)
         }
     };
     Ok(line)
@@ -661,9 +669,16 @@ fn parse_spreads(s: &str) -> Result<Box<[usize]>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Program, ast::Module};
+    use crate::Program;
     use pretty_assertions::assert_eq;
     use test_case::test_case;
+
+    fn instruction(kind: InstructionKind, node_id: u32) -> Instruction {
+        Instruction {
+            kind,
+            source_node: NodeId::new(node_id),
+        }
+    }
 
     /// Parse an assembly program
     #[test_case(
@@ -673,7 +688,15 @@ mod tests {
 PUSH_LITERAL literal="i have a; semicolon" ; comment
 POP
         "#,
-        Module::new(["i have a; semicolon"]);
+        vec![
+            instruction(
+                InstructionKind::PushLiteral(Literal::String(
+                    "i have a; semicolon".into(),
+                )),
+                0,
+            ),
+            instruction(InstructionKind::Pop, 1),
+        ];
         "comments"
     )]
     #[test_case(
@@ -682,17 +705,27 @@ POP
 PUSH_LITERAL literal="\"\n\\"
 POP
         "#,
-        Module::new(["\"\n\\"]);
+        vec![
+            instruction(
+                InstructionKind::PushLiteral(Literal::String("\"\n\\".into())),
+                0,
+            ),
+            instruction(InstructionKind::Pop, 1),
+        ];
         "string escape"
     )]
-    fn parse_program(source: &str, expected: Module) {
+    fn parse_program(source: &str, expected: Vec<Instruction>) {
         let parsed = Program::parse_asm(source).unwrap();
-        let expected = Program::compile_ast(expected).unwrap();
         // ASTs won't match, so don't compare the full program
-        NodeId::with_all_equal(|| {
-            assert_eq!(parsed.modules, expected.modules, "modules");
-            assert_eq!(parsed.functions, expected.functions, "functions");
-        });
+        // Node IDs are compared to make sure they're assigned correctly
+        let expected_modules: IndexMap<_, _> = IndexMap::from_iter([(
+            ModuleId::Constructed,
+            Chunk {
+                instructions: expected,
+            },
+        )]);
+        assert_eq!(parsed.modules, expected_modules);
+        assert_eq!(parsed.functions, IndexMap::new());
     }
 
     /// Test the tokenizer

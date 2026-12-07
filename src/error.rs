@@ -88,6 +88,7 @@ impl Error {
     #[cfg(feature = "report")]
     pub fn as_report(&self) -> Option<&dyn Report> {
         match self {
+            #[cfg(feature = "unstable-debug")]
             Self::Assembly(error) => Some(error),
             Self::Parse(error) => Some(error),
             Self::Runtime(error) => Some(error),

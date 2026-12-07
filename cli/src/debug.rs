@@ -14,6 +14,7 @@ use std::{
     path::PathBuf,
     thread,
 };
+use tracing::{debug, error, info, info_span, span::EnteredSpan, warn};
 
 /// Start a Debug Adapter Protocol TCP server
 ///
@@ -29,14 +30,19 @@ pub fn debug(host: String, port: u16) {
     // TODO return results instead
     // Spawn a TCP socket to listen for connections
     let addr = format!("{host}:{port}");
-    println!("Listening for connections on {addr}");
+    info!(%addr, "Listening for connections");
     let listener = TcpListener::bind(addr).unwrap();
 
     // Spawn each client on a thread so we can handle multiple at once
     for incoming in listener.incoming() {
         let stream = incoming.unwrap();
-        let client = DapSession::new(stream);
-        thread::spawn(move || client.run());
+        thread::spawn(move || {
+            // TODO make sure this span is inherited by child threads?
+            let peer_addr = stream.peer_addr().unwrap();
+            let _enter = info_span!("", client = %peer_addr).entered();
+            info!("Connected");
+            DapSession::new(stream).run();
+        });
     }
 }
 
@@ -50,8 +56,6 @@ struct DapSession {
 
 impl DapSession {
     fn new(stream: TcpStream) -> Self {
-        let peer_addr = stream.peer_addr().unwrap();
-        println!("{peer_addr} connected");
         // The stream is bi-directional, so we can just clone it for
         // read/write. Docs don't say what could cause a failure
         let read = stream.try_clone().expect("clone should succeed");
@@ -66,7 +70,7 @@ impl DapSession {
     /// Listen for messages and update program state accordingly
     fn run(mut self) {
         while let Some(request) = self.server.poll_request().unwrap() {
-            println!("request: {request:?}");
+            debug!("request: {request:?}");
             // Every command has to produce a response. Some also produce an
             // action that's applied AFTER the response is sent.
             let (response, action) = match &request.command {
@@ -87,7 +91,10 @@ impl DapSession {
                         .unwrap();
                     let response = match self.state.launch(path.into()) {
                         Ok(()) => request.success(ResponseBody::Launch),
-                        Err(error) => request.error(&error.to_string()),
+                        Err(error) => {
+                            error!(%error, "Invalid program");
+                            request.error(&error.to_string())
+                        }
                     };
                     (response, Action::None)
                 }
@@ -100,7 +107,7 @@ impl DapSession {
                     (request.success(ResponseBody::Disconnect), Action::Quit)
                 }
                 command => {
-                    println!("unknown command {command:?}");
+                    warn!(?command, "Unknown command");
                     (request.error("unknown command"), Action::None)
                 }
             };
@@ -117,7 +124,7 @@ impl DapSession {
                 Action::Quit => break,
             }
         }
-        println!("Disconnected");
+        info!("Disconnected");
     }
 }
 
@@ -128,16 +135,25 @@ enum State {
     /// Client has connected but we haven't received any messages yet
     Connected,
     /// Program has been parsed and is ready to execute
-    Launched { world: World },
+    Launched {
+        world: World,
+        /// Guard for tracing span that captures the duration of the program
+        ///
+        /// The span lives until the enter of the session. It attaches the
+        /// program path to each tracing event.
+        _span: EnteredSpan,
+    },
 }
 
 impl State {
     /// TODO
     fn launch(&mut self, path: PathBuf) -> Result<(), petitscript::Error> {
+        let span = info_span!("", path = %path.display()).entered();
         let source = Source::file(path)?;
         let program = Program::parse_asm(source)?;
+        info!("Parsed program");
         let world = ENGINE.instantiate(program);
-        *self = Self::Launched { world };
+        *self = Self::Launched { world, _span: span };
         Ok(())
     }
 }

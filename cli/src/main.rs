@@ -5,10 +5,17 @@ use annotate_snippets::Renderer;
 use clap::Parser;
 use petitscript::{Engine, Program, Source, error::Error};
 use std::{
+    env,
     ffi::OsStr,
+    io,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::LazyLock,
+};
+use tracing::level_filters::LevelFilter;
+use tracing_subscriber::{
+    filter::Targets, fmt::format::FmtSpan, layer::SubscriberExt,
+    util::SubscriberInitExt,
 };
 
 static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
@@ -73,6 +80,7 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Args) -> Result<(), Error> {
+    initialize_tracing();
     match args.command {
         Subcommand::Compile { path } => {
             let source = Source::file(&path)?;
@@ -90,6 +98,23 @@ fn run(args: Args) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Set up tracing to stdout
+fn initialize_tracing() {
+    let targets = match env::var("RUST_LOG") {
+        Ok(env_var) => env_var.parse::<Targets>().unwrap(),
+        Err(_) => Targets::new().with_default(LevelFilter::INFO),
+    };
+    let subscriber = tracing_subscriber::fmt::layer()
+        .with_writer(io::stderr)
+        .with_target(true)
+        .with_span_events(FmtSpan::NONE)
+        .without_time();
+    tracing_subscriber::registry()
+        .with(targets)
+        .with(subscriber)
+        .init();
 }
 
 /// Parse a program from a file

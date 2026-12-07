@@ -19,6 +19,8 @@ annotate-snippets = {workspace = true}
 clap = {version = "4.6.9", default-features = false, features = ["derive", "help", "std"]}
 dap = {path = "../../dap-rs/dap", optional = true}
 petitscript = {path = "..", version = "0.1.0"}
+tracing = {version = "0.1.44", default-features = false}
+tracing-subscriber = {version = "0.3.23", default-features = false, features = ["ansi", "fmt", "registry"]}
 
 [features]
 debug = ["dep:dap", "petitscript/unstable-debug"]

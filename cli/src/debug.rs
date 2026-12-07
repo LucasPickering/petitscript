@@ -4,11 +4,15 @@
 
 use crate::ENGINE;
 use dap::{
-    events::Event, requests::Command, responses::ResponseBody,
-    types::Capabilities,
+    events::Event,
+    requests::Command,
+    responses::{ResponseBody, SetBreakpointsResponse, ThreadsResponse},
+    types::{Capabilities, Thread},
 };
 use petitscript::{Program, Source, World};
 use std::{
+    collections::HashMap,
+    fmt::{self, Display},
     io::{BufReader, BufWriter},
     net::{TcpListener, TcpStream},
     path::PathBuf,
@@ -50,6 +54,8 @@ pub fn debug(host: String, port: u16) {
 ///
 /// Each session is single-use. It runs one program and exits.
 struct DapSession {
+    /// Next breakpoint ID to hand out
+    next_breakpoint_id: BreakpointId,
     server: Server,
     state: State,
 }
@@ -62,9 +68,17 @@ impl DapSession {
         let write = stream;
         let server = Server::new(BufReader::new(read), BufWriter::new(write));
         Self {
+            next_breakpoint_id: BreakpointId(0),
             server,
             state: State::Connected,
         }
+    }
+
+    /// Generate a new breakpoint ID
+    fn next_breakpoint_id(&mut self) -> BreakpointId {
+        let id = self.next_breakpoint_id;
+        self.next_breakpoint_id.0 += 1;
+        id
     }
 
     /// Listen for messages and update program state accordingly
@@ -98,6 +112,7 @@ impl DapSession {
                     };
                     (response, Action::None)
                 }
+
                 Command::ConfigurationDone {} => (
                     request.success(ResponseBody::ConfigurationDone),
                     Action::None,
@@ -106,6 +121,42 @@ impl DapSession {
                     // TODO check params: restart and terminate_debuggee
                     (request.success(ResponseBody::Disconnect), Action::Quit)
                 }
+                Command::SetBreakpoints(breakpoints) => {
+                    // Assembly programs are single-source, so we don't need to
+                    // check the source location
+                    let breakpoints: Vec<Breakpoint> = breakpoints
+                        .breakpoints
+                        .iter()
+                        .map(|_| Breakpoint::new(self.next_breakpoint_id(), 0))
+                        .collect();
+                    let result =
+                        self.state.set_breakpoints(breakpoints.clone());
+                    let response = match result {
+                        Ok(()) => {
+                            // Reply with the created breakpoints
+                            request.success(ResponseBody::SetBreakpoints(
+                                SetBreakpointsResponse {
+                                    breakpoints: breakpoints
+                                        .into_iter()
+                                        .map(From::from)
+                                        .collect(),
+                                },
+                            ))
+                        }
+                        Err(error) => request.error(&error.to_string()),
+                    };
+                    (response, Action::None)
+                }
+                Command::Threads {} => (
+                    // PS is single-threaded, so we don't need to track threads
+                    request.success(ResponseBody::Threads(ThreadsResponse {
+                        threads: vec![Thread {
+                            id: 0,
+                            name: "main".into(),
+                        }],
+                    })),
+                    Action::None,
+                ),
                 command => {
                     warn!(?command, "Unknown command");
                     (request.error("unknown command"), Action::None)
@@ -134,8 +185,11 @@ type Server = dap::server::Server<TcpStream, TcpStream>;
 enum State {
     /// Client has connected but we haven't received any messages yet
     Connected,
-    /// Program has been parsed and is ready to execute
-    Launched {
+    /// Program has been parsed but is not yet running
+    Parsed {
+        /// TODO
+        breakpoints: HashMap<BreakpointId, Breakpoint>,
+        /// Parsed and primed program
         world: World,
         /// Guard for tracing span that captures the duration of the program
         ///
@@ -153,8 +207,42 @@ impl State {
         let program = Program::parse_asm(source)?;
         info!("Parsed program");
         let world = ENGINE.instantiate(program);
-        *self = Self::Launched { world, _span: span };
+        *self = Self::Parsed {
+            breakpoints: HashMap::new(),
+            world,
+            _span: span,
+        };
         Ok(())
+    }
+
+    /// Set some breakpoints
+    fn set_breakpoints(
+        &mut self,
+        breakpoints: Vec<Breakpoint>,
+    ) -> Result<(), WrongState> {
+        let new = breakpoints;
+        match self {
+            State::Parsed { breakpoints, .. } => {
+                for bp in new {
+                    // TODO ignore duplicate breakpoints - communicate that to
+                    // the caller
+                    info!(breakpoint = %bp, "Set breakpoint");
+                    breakpoints.insert(bp.id, bp);
+                }
+                Ok(())
+            }
+            State::Connected => Err(WrongState),
+        }
+    }
+}
+
+/// Attempted an action that isn't valid in the current state
+#[derive(Debug)]
+struct WrongState;
+
+impl Display for WrongState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid action in this debugger state")
     }
 }
 
@@ -167,3 +255,47 @@ enum Action {
     /// End the session
     Quit,
 }
+
+/// TODO
+#[derive(Clone, Debug)]
+struct Breakpoint {
+    id: BreakpointId,
+    line: u32,
+}
+
+impl Breakpoint {
+    fn new(id: BreakpointId, line: u32) -> Self {
+        Self { id, line }
+    }
+}
+
+impl Display for Breakpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "id={} line={}", self.id.0, self.line)
+    }
+}
+
+impl From<Breakpoint> for dap::types::Breakpoint {
+    /// Convert to a DAP breakpoint
+    fn from(bp: Breakpoint) -> Self {
+        dap::types::Breakpoint {
+            id: Some(bp.id.0.into()),
+            verified: true,
+            message: None,
+            source: None, // TODO
+            line: Some(bp.line.into()),
+            column: None,
+            end_line: None,
+            end_column: None,
+            instruction_reference: None,
+            offset: None,
+        }
+    }
+}
+
+/// Unique ID for a breakpoint
+///
+/// Each breakpoint gets an ID unique to the *session*. This lets the debugger
+/// make further changes to the breakpoint.
+#[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+struct BreakpointId(u16);

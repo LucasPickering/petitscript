@@ -82,9 +82,10 @@ struct Compiler<'ast> {
     ///
     /// TODO explain how this correponds to slots on the stack
     ///
-    /// Invariant: for each element, `depth` is greater than or equal to
-    /// `depth` of the previous element. This means for any depth `n`, its
-    /// locals will be contiguous in this list.
+    /// # Invariants
+    /// - For each element, `depth` is greater than or equal to `depth` of the
+    ///   previous element. This means for any depth `n`, its locals will be
+    ///   contiguous in this list.
     locals: Vec<Local>,
     /// Instructions for the module root
     ///
@@ -205,25 +206,31 @@ impl<'ast> Compiler<'ast> {
 
     /// Exit the current lexical scope, freeing its locals
     ///
+    /// If `pop` is `true`, the locals from this scope will be popped off the
+    /// stack manually. Disable this for function/module scopes, because those
+    /// values are popped automatically by the VM.
+    ///
     /// ## Panics
     ///
     /// Panics if already in the global scope.
-    fn exit_scope(&mut self) {
+    fn exit_scope(&mut self, pop: bool) {
         self.current_scope = self
             .current_scope
             .checked_sub(1)
             .expect("Cannot exit global scope");
 
-        // Free the locals from this scope.
-        // Each scope is contiguous, so find where the current starts.
-        let index = self
-            .locals
-            .iter()
-            .position(|local| local.scope > self.current_scope)
-            .unwrap_or(self.locals.len());
-        let len = self.locals.drain(index..).count();
-        for _ in 0..len {
-            self.push(InstructionKind::Pop);
+        if pop {
+            // Free the locals from this scope.
+            // Each scope is contiguous, so find where the current starts.
+            let index = self
+                .locals
+                .iter()
+                .position(|local| local.scope > self.current_scope)
+                .unwrap_or(self.locals.len());
+            let len = self.locals.drain(index..).count();
+            for _ in 0..len {
+                self.push(InstructionKind::Pop);
+            }
         }
     }
 
@@ -363,7 +370,7 @@ impl Compile for Statement {
             StatementKind::Block(block) => {
                 compiler.enter_scope();
                 compiler.compile(block);
-                compiler.exit_scope();
+                compiler.exit_scope(true);
             }
             StatementKind::Declaration(declaration) => {
                 compiler.compile(declaration);
@@ -604,7 +611,7 @@ impl Compile for FunctionDefinition {
         compiler.enter_scope(); // Each function is its own scope
         compiler.compile(&self.parameters);
         compiler.compile(&self.body);
-        compiler.exit_scope();
+        compiler.exit_scope(false);
         // Finalize the function
         let function = compiler.function_stack.pop().expect("TODO");
         let id = function.id;

@@ -178,8 +178,7 @@ impl Program {
     }
 
     /// Get the sources parsed to make this program
-    #[cfg(feature = "unstable-debug")]
-    pub fn sources(&self) -> &SourceTable {
+    pub(crate) fn sources(&self) -> &SourceTable {
         &self.sources
     }
 

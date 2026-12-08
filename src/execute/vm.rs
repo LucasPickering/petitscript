@@ -121,28 +121,19 @@ struct VirtualMachineState {
     /// - Always contains the key [`ModuleId::ROOT`]
     /// - Contains every module that is in, or has been in, `self.chunk_stack`
     exports: HashMap<ModuleId, Exports>,
-    /// Working stack of values
-    ///
-    /// The top value of this is called the "active" value. This stores both
-    /// temporaries (for expression evaluation) as well as locals. This is akin
-    /// to The Stack (of Stack & Heap fame) for native programs.
-    ///
-    /// The stack is delineated into frames, with one frame per function call.
-    /// `self.call_stack` defines the boundaries between frames.
-    value_stack: Vec<Value>,
 }
 
 impl VirtualMachineState {
     fn new(root_module_id: ModuleId) -> Self {
         let chunk_id = ChunkId::Module(root_module_id);
-        let mut state = Self {
-            call_stack: vec![],
+        Self {
+            // Start with an initial frame for the root module
+            call_stack: vec![StackFrame {
+                instruction_pointer: InstructionPointer::new(chunk_id),
+                values: vec![],
+            }],
             exports: HashMap::from_iter([(root_module_id, Exports::default())]),
-            value_stack: vec![],
-        };
-        // Start with an initial frame for the root module
-        state.push_stack_frame(chunk_id);
-        state
+        }
     }
 
     /// Execute the program until termination
@@ -158,7 +149,7 @@ impl VirtualMachineState {
     /// This will automatically advance the program counter. If the program has
     /// already terminated, do nothing.
     fn execute_next(&mut self, world: &World) -> Result<(), RuntimeError> {
-        let old_pc = self.active_frame().instruction_pointer;
+        let old_pc = self.active_frame_mut().instruction_pointer;
         let Some(instruction) = old_pc.get(&world.program) else {
             // Program is terminated
             return Ok(());
@@ -179,7 +170,7 @@ impl VirtualMachineState {
 
         // If the PC wasn't modified (i.e. it wasn't a jump), advance it
         // automatically
-        let frame = self.active_frame();
+        let frame = self.active_frame_mut();
         if frame.instruction_pointer == old_pc {
             frame.instruction_pointer += 1;
         }
@@ -310,8 +301,8 @@ impl VirtualMachineState {
         Ok(())
     }
 
-    /// Get the [`Exports`] for the current module
-    fn active_exports(&mut self) -> &mut Exports {
+    /// Get a mutable reference to the [`Exports`] for the current module
+    fn active_exports_mut(&mut self) -> &mut Exports {
         // Find the topmost module on the stack
         let module_id = self
             .call_stack
@@ -335,8 +326,17 @@ impl VirtualMachineState {
     /// # Panics
     ///
     /// Panic if the call stack is empty.
-    fn active_frame(&mut self) -> &mut StackFrame {
-        self.call_stack.last_mut().expect("VM terminated")
+    fn active_frame(&self) -> &StackFrame {
+        self.call_stack.last().expect("Call stack empty")
+    }
+
+    /// Get a mutable reference to the top stack frame
+    ///
+    /// # Panics
+    ///
+    /// Panic if the call stack is empty.
+    fn active_frame_mut(&mut self) -> &mut StackFrame {
+        self.call_stack.last_mut().expect("Call stack empty")
     }
 
     /// Apply a binary operator
@@ -413,25 +413,17 @@ impl VirtualMachineState {
             .chain(iter::repeat(Value::Undefined)) // Pad with undefined
             .take(function.arity);
         // Unpack the arguments into the stack slots the function expects
-        self.value_stack.extend(fixed_args);
+        self.active_frame_mut().values.extend(fixed_args);
         // If there's a ... arg, pass the rest to it. Otherwise, toss em
         if function.rest {
             self.push(Array::from_iter(arguments).into());
         }
     }
 
-    /// Get the start index of the current frame on the stack
-    fn current_frame_start(&self) -> usize {
-        self.call_stack
-            .last()
-            .map(|frame| frame.value_index)
-            .unwrap_or(0)
-    }
-
     /// Pop the top value and export it as the default
     fn export_default(&mut self) -> Result<(), RuntimeErrorKind> {
         let value = self.pop();
-        self.active_exports().export_default(value)
+        self.active_exports_mut().export_default(value)
     }
 
     /// Export a named value
@@ -441,7 +433,7 @@ impl VirtualMachineState {
         slot: Slot,
     ) -> Result<(), RuntimeErrorKind> {
         let value = self.local(slot).clone();
-        self.active_exports().export(identifier.into(), value)
+        self.active_exports_mut().export(identifier.into(), value)
     }
 
     /// Has the VM stopped running?
@@ -484,11 +476,14 @@ impl VirtualMachineState {
             .exports
             .get(&module_id)
             .unwrap_or_else(|| panic!("Module {module_id} not loaded"));
+
+        // Copy out of exports so we can drop the ref to it
+        let mut values = Vec::new();
         if default {
             let value = exports.default.as_ref().ok_or_else(|| {
                 RuntimeErrorKind::UnknownImport { identifier: None }
             })?;
-            self.value_stack.push(value.clone());
+            values.push(value.clone());
         }
         for identifier in names {
             let value =
@@ -497,8 +492,10 @@ impl VirtualMachineState {
                         identifier: Some(identifier.clone()),
                     }
                 })?;
-            self.value_stack.push(value.clone());
+            values.push(value.clone());
         }
+
+        self.active_frame_mut().values.extend(values);
 
         Ok(())
     }
@@ -512,7 +509,7 @@ impl VirtualMachineState {
             JumpCondition::Nullish => value.is_nullish(),
         };
         if do_it {
-            self.active_frame().instruction_pointer += offset;
+            self.active_frame_mut().instruction_pointer += offset;
         }
     }
 
@@ -528,26 +525,18 @@ impl VirtualMachineState {
 
     /// Get a local from the current stack frame by slot
     fn local(&self, slot: Slot) -> &Value {
-        &self.locals()[slot.0]
-    }
-
-    /// Get a reference to the locals in the current call frame
-    ///
-    /// This should be used for **all** reads from the stack. Locals are indexed
-    /// based on the current frame (not the bottom of the stack).
-    fn locals(&self) -> &[Value] {
-        // The current frame always goes to the top of the stack
-        &self.value_stack[self.current_frame_start()..]
+        &self.active_frame().values[slot.0]
     }
 
     /// Get the active value on the stack without moving it
-    fn peek(&mut self) -> &Value {
-        self.value_stack.last().expect("TODO")
+    fn peek(&self) -> &Value {
+        self.active_frame().values.last().expect("TODO")
     }
 
     /// Remove the active value from the top of the stack
     fn pop(&mut self) -> Value {
-        self.value_stack.pop().expect("TODO")
+        // Compiler ensures we never pop more than we push
+        self.active_frame_mut().values.pop().expect("Frame empty")
     }
 
     /// Pop multiple items off the stack
@@ -559,13 +548,13 @@ impl VirtualMachineState {
     ///
     /// Panics if there's `< n` values in the current frame
     fn pop_n(&mut self, n: usize) -> StackSlice<'_> {
-        let stack_len = self.value_stack.len();
-        let frame_len = stack_len - self.current_frame_start();
+        let values = &mut self.active_frame_mut().values;
+        let len = values.len();
         assert!(
-            n <= frame_len,
-            "Cannot pop {n} values; only {frame_len} in current frame"
+            n <= len,
+            "Cannot pop {n} values; only {len} in current frame"
         );
-        StackSlice(self.value_stack.drain((stack_len - n)..))
+        StackSlice(values.drain((len - n)..))
     }
 
     /// Get a property from a value
@@ -624,7 +613,7 @@ impl VirtualMachineState {
 
     /// Push a value onto the top of the stack
     fn push(&mut self, value: Value) {
-        self.value_stack.push(value);
+        self.active_frame_mut().values.push(value);
     }
 
     /// Push a new stack frame to execute the specified chunk
@@ -632,11 +621,8 @@ impl VirtualMachineState {
     /// Could be a module *or* function chunk.
     fn push_stack_frame(&mut self, chunk_id: ChunkId) {
         self.call_stack.push(StackFrame {
-            instruction_pointer: InstructionPointer {
-                chunk: chunk_id,
-                index: 0,
-            },
-            value_index: self.value_stack.len(),
+            instruction_pointer: InstructionPointer::new(chunk_id),
+            values: vec![],
         });
     }
 
@@ -644,15 +630,17 @@ impl VirtualMachineState {
     ///
     /// When called, then return value **must** be in the active slot. It will
     /// be moved back to the active slot after popping the call frame.
+    ///
+    /// # Panics
+    ///
+    /// Panic if the call stack is empty.
     fn return_(&mut self) {
         let return_value = self.pop();
-        // `return` in the module root is illegal - caught at compile time
-        let frame = self.call_stack.pop().expect("Not in function");
-        // Pop the call frame, then put the rv back for the parent frame
-        self.value_stack.drain(frame.value_index..);
+        // Pop the call frame, then put the rv back in the parent frame
+        self.call_stack.pop().expect("Call stack empty");
         self.push(return_value);
         // We left the IP pointing to the CALL/IMPORT; increment past that
-        self.active_frame().instruction_pointer += 1;
+        self.active_frame_mut().instruction_pointer += 1;
     }
 
     /// Build a stack trace to the current program location
@@ -682,6 +670,8 @@ impl VirtualMachineState {
 }
 
 /// TODO
+///
+/// The top frame on the stack is called the "active" frame.
 #[derive(Debug)]
 struct StackFrame {
     /// Execution location within this chunk
@@ -694,8 +684,20 @@ struct StackFrame {
     /// chunk was exited (the import/call). The pointer will need to be
     /// incremented upon return to the chunk.
     instruction_pointer: InstructionPointer,
-    /// Index of the first value on the value stack included in this frame
-    value_index: usize,
+    /// Working stack of values
+    ///
+    /// The top value of the active frame is called the "active" value. This
+    /// stores both temporaries (for expression evaluation), locals, and
+    /// function arguments.
+    ///
+    /// This is akin to The Stack (of Stack & Heap fame) for native programs.
+    /// However, it's broken apart each stack frame to make it easy to pop them
+    /// when exiting a frame.
+    ///
+    /// Lexically, each frame is subsequently divided into scopes. Scopes don't
+    /// exist at runtime though. The compiler enforces visibility, then throws
+    /// away the scope context.
+    values: Vec<Value>,
 }
 
 /// Pointer to an instruction in a specific chunk
@@ -711,6 +713,11 @@ struct InstructionPointer {
 }
 
 impl InstructionPointer {
+    /// Create a pointer to the start of a chunk
+    fn new(chunk: ChunkId) -> Self {
+        Self { chunk, index: 0 }
+    }
+
     /// Look up an instruction in a program
     fn get(self, program: &Program) -> Option<&Instruction> {
         let chunk = match self.chunk {

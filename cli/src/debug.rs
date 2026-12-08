@@ -11,7 +11,7 @@ use dap::{
         ContinueResponse, Response, ResponseBody, SetBreakpointsResponse,
         StackTraceResponse, ThreadsResponse,
     },
-    types::{Capabilities, StackFrame, StoppedEventReason, Thread},
+    types::{Capabilities, StoppedEventReason, Thread},
 };
 use petitscript::{Program, Source, VirtualMachine};
 use std::{
@@ -209,20 +209,24 @@ impl DapSession {
             }
             Command::StackTrace(_) => {
                 // We don't check the params, just always return all frames
+                let stack_trace = self.debuggee()?.state().vm.stack_trace();
                 let response = ResponseBody::StackTrace(StackTraceResponse {
-                    stack_frames: vec![StackFrame {
-                        id: 0,
-                        name: "TODO".into(),
-                        source: None,
-                        line: 1,
-                        column: 1,
-                        end_line: None,
-                        end_column: None,
-                        can_restart: None,
-                        instruction_pointer_reference: None,
-                        module_id: None,
-                        presentation_hint: None,
-                    }],
+                    stack_frames: stack_trace
+                        .into_iter()
+                        .map(|frame| dap::types::StackFrame {
+                            id: 0, // TODO
+                            name: frame.name,
+                            source: None,
+                            line: 1,   // TODO
+                            column: 1, // TODO
+                            end_line: None,
+                            end_column: None,
+                            can_restart: None,
+                            instruction_pointer_reference: None,
+                            module_id: None,
+                            presentation_hint: None,
+                        })
+                        .collect(),
                     total_frames: None,
                 });
                 self.respond(request, response)?;

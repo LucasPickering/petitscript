@@ -22,6 +22,7 @@ use crate::{
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
     util::impl_id,
+    value::Function,
 };
 use indexmap::IndexMap;
 
@@ -247,6 +248,13 @@ pub struct CompiledFunction {
     pub rest: bool,
     /// Body code
     pub chunk: Chunk,
+}
+
+impl CompiledFunction {
+    /// Get the display name for the function
+    pub fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or(Function::ANONYMOUS)
+    }
 }
 
 /// Collection of related instructions

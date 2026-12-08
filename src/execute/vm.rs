@@ -11,8 +11,8 @@ use crate::{
         ChunkId, CompiledFunction, Instruction, InstructionKind, JumpCondition,
         ModuleId, Reference, Slot,
     },
-    ast::{BinaryOperator, Identifier, Literal},
-    error::{RuntimeError, RuntimeErrorKind, StackTrace},
+    ast::{BinaryOperator, Identifier, Literal, NodeId},
+    error::{RuntimeError, RuntimeErrorKind, StackTrace, StackTraceFrame},
     value::{Array, Function, Number, Object, function::FunctionInner},
 };
 use std::{
@@ -59,12 +59,7 @@ impl VirtualMachine {
     pub fn execute_all(&mut self) -> Result<(), RuntimeError> {
         self.state
             .execute_all(&self.world)
-            // TODO dedupe error mapping
-            .map_err(|error| RuntimeError {
-                error,
-                sources: self.world.program.sources().clone(),
-                trace: StackTrace::default(), // TODO
-            })
+            .map_err(|error| self.map_error(error))
     }
 
     /// Execute the next instruction
@@ -74,11 +69,42 @@ impl VirtualMachine {
     pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
         self.state
             .execute_next(&self.world)
-            .map_err(|error| RuntimeError {
-                error,
-                sources: self.world.program.sources().clone(),
-                trace: StackTrace::default(), // TODO
+            .map_err(|error| self.map_error(error))
+    }
+
+    /// Build a stack trace to the current program location
+    pub fn stack_trace(&self) -> StackTrace {
+        let spans = self.world.program.spans();
+        let frames = self
+            .state
+            .call_stack
+            .iter()
+            .map(|frame| {
+                let name = match frame.chunk {
+                    ChunkId::Module(_) => "<module>".into(),
+                    ChunkId::Function(id) => {
+                        let function = self.world.program.function(id);
+                        function.name().into()
+                    }
+                };
+                let call_location =
+                    frame.call_location.and_then(|node_id| spans.get(node_id));
+                StackTraceFrame {
+                    call_location,
+                    name,
+                }
             })
+            .collect();
+        StackTrace::new(frames)
+    }
+
+    /// Attach metadata to an error
+    fn map_error(&self, error: RuntimeErrorKind) -> RuntimeError {
+        RuntimeError {
+            error,
+            sources: self.world.program.sources().clone(),
+            trace: self.stack_trace(),
+        }
     }
 }
 
@@ -141,7 +167,7 @@ impl VirtualMachineState {
             value_stack: vec![],
         };
         // Start with an initial frame for the root module
-        state.push_stack_frame(chunk_id);
+        state.push_stack_frame(chunk_id, None);
         state
     }
 
@@ -167,7 +193,9 @@ impl VirtualMachineState {
             InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator);
             }
-            InstructionKind::Call => self.call(world)?,
+            InstructionKind::Call => {
+                self.call(world, instruction.source_node)?
+            }
             InstructionKind::CollectArray { len, spreads } => {
                 // Elements are sliced off in the order they were pushed, so we
                 // don't need to reverse
@@ -219,7 +247,13 @@ impl VirtualMachineState {
                 default,
                 module,
                 names,
-            } => self.import(world, *module, *default, names)?,
+            } => self.import(
+                world,
+                *module,
+                *default,
+                names,
+                instruction.source_node,
+            )?,
             InstructionKind::Jump { condition, offset } => {
                 self.jump(*condition, *offset);
             }
@@ -328,7 +362,11 @@ impl VirtualMachineState {
     /// Call a function
     ///
     /// The args should be the active value with the function right under that.
-    fn call(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
+    fn call(
+        &mut self,
+        world: &World,
+        call_location: NodeId,
+    ) -> Result<(), RuntimeErrorKind> {
         // TODO it's an internal error if this isn't an array - panic?
         let arguments = Vec::from_iter(self.pop().try_into_array()?);
         let function = self.pop().try_into_function()?;
@@ -336,7 +374,7 @@ impl VirtualMachineState {
             FunctionInner::User { .. } => todo!(),
             FunctionInner::UserVm { id, .. } => {
                 let function = world.program.function(*id);
-                self.call_user(function, arguments);
+                self.call_user(function, arguments, call_location);
             }
             // TODO make sure these are traced
             FunctionInner::Native { function, .. } => {
@@ -363,9 +401,13 @@ impl VirtualMachineState {
         &mut self,
         function: &CompiledFunction,
         arguments: Vec<Value>,
+        call_location: NodeId,
     ) {
         // Init a new stack frame to put the args in
-        self.push_stack_frame(ChunkId::Function(function.id));
+        self.push_stack_frame(
+            ChunkId::Function(function.id),
+            Some(call_location),
+        );
 
         // Allow front popping. This doesn't rellocate
         let mut arguments: VecDeque<Value> = arguments.into();
@@ -433,11 +475,15 @@ impl VirtualMachineState {
         module_id: ModuleId,
         default: bool,
         names: &[Identifier],
+        call_location: NodeId,
     ) -> Result<(), RuntimeErrorKind> {
         if !self.exports.contains_key(&module_id) {
             // Module is not yet imports imported; execute it. Do this in a new
             // frame so we get a clean set of locals.
-            self.push_stack_frame(ChunkId::Module(module_id));
+            self.push_stack_frame(
+                ChunkId::Module(module_id),
+                Some(call_location),
+            );
             // TODO remove the recursion
             self.execute_all(world)?;
         }
@@ -580,7 +626,11 @@ impl VirtualMachineState {
     /// Push a new stack frame to execute the specified chunk
     ///
     /// Could be a module *or* function chunk.
-    fn push_stack_frame(&mut self, chunk_id: ChunkId) {
+    fn push_stack_frame(
+        &mut self,
+        chunk_id: ChunkId,
+        call_location: Option<NodeId>,
+    ) {
         // Return to the instruction AFTER the call/import
         let return_ = self.program_counter.next();
         // Start at the top of the function's chunk
@@ -589,6 +639,7 @@ impl VirtualMachineState {
             index: 0,
         };
         self.call_stack.push(StackFrame {
+            call_location,
             chunk: self.program_counter.chunk,
             value_index: self.value_stack.len(),
             return_,
@@ -614,6 +665,15 @@ impl VirtualMachineState {
 /// TODO
 #[derive(Debug)]
 struct StackFrame {
+    /// Source node from which this module/function was invoked
+    ///
+    /// Use the program's span table to map this to a source location.
+    ///
+    /// `None` if:
+    /// - This is the root frame
+    /// - This function was invoked from a native function (TODO - denote this)
+    /// - The instruction is unmapped (e.g. compiled from a constructed AST)
+    call_location: Option<NodeId>,
     /// TODO
     chunk: ChunkId,
     /// Index of the first value on the value stack included in this frame

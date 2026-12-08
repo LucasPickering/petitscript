@@ -148,14 +148,14 @@ impl<'world> Fiber<'world> {
                     Location::Native => None,
                 };
 
-                let function_name = frame
+                let name = frame
                     .function_name
                     .as_deref()
                     .unwrap_or(Function::ANONYMOUS)
                     .to_owned();
                 StackTraceFrame {
-                    called_from: span,
-                    function_name,
+                    call_location: span,
+                    name,
                 }
             })
             .collect();

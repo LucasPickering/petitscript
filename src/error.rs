@@ -582,7 +582,7 @@ impl Report for RuntimeError {
             .primary_title(self.error.to_string())
             .element(Level::NOTE.message("most recent call last"))
             .elements(self.trace.iter().map(|frame| {
-                if let Some(span) = frame.called_from {
+                if let Some(span) = frame.call_location {
                     let source = self.sources.get(span.source_id);
                     Element::from(
                         Snippet::source(source.text())
@@ -748,6 +748,10 @@ pub struct StackTrace(
 );
 
 impl StackTrace {
+    pub(crate) fn new(frames: Vec<StackTraceFrame>) -> Self {
+        Self(frames)
+    }
+
     /// Get the last (most recent) frame on the stack
     pub fn last(&self) -> &StackTraceFrame {
         self.0.last().expect("Stack trace cannot be empty")
@@ -786,9 +790,9 @@ pub struct StackTraceFrame {
     /// procedurally.
     ///
     /// TODO differentiate native code from built ASTs
-    pub called_from: Option<Span>,
-    /// Name of the invoked function
-    pub function_name: String,
+    pub call_location: Option<Span>,
+    /// Name of the invoked function/module
+    pub name: String,
 }
 
 /// An error that can occur while converting to/from [`Value`]

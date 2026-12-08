@@ -9,7 +9,8 @@ use dap::{
     requests::{Command, Request},
     responses::{
         ContinueResponse, Response, ResponseBody, ResponseMessage,
-        SetBreakpointsResponse, StackTraceResponse, ThreadsResponse,
+        ScopesResponse, SetBreakpointsResponse, StackTraceResponse,
+        ThreadsResponse,
     },
     server::Server,
     types::{Capabilities, StoppedEventReason, Thread},
@@ -91,7 +92,7 @@ impl DapSession {
     fn run(stream: TcpStream) {
         // Read timeout allows us to check the VM state between messages
         stream
-            .set_read_timeout(Some(Duration::from_millis(1000)))
+            .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
         // The stream is bi-directional, so we can just clone it for
         // read/write. Docs don't say what could cause a failure
@@ -244,6 +245,13 @@ impl DapSession {
             Command::Pause(_) => {
                 state.pause();
                 self.server.respond(request.success(ResponseBody::Pause))?;
+            }
+            Command::Scopes(_) => {
+                let scopes = ScopesResponse {
+                    scopes: vec![], // TODO
+                };
+                self.server
+                    .respond(request.success(ResponseBody::Scopes(scopes)))?;
             }
             Command::SetBreakpoints(breakpoints) => {
                 // Assembly programs are single-source, so we don't need to
@@ -485,24 +493,48 @@ impl DebuggeeState {
 
     /// Generate a stack trace in DAP format
     fn stack_trace(&self) -> StackTraceResponse {
+        let sources = self.vm.world().program().sources();
         let stack_trace = self.vm.stack_trace();
-        StackTraceResponse {
-            stack_frames: stack_trace
-                .into_iter()
-                .map(|frame| dap::types::StackFrame {
-                    id: 0, // TODO
+        let stack_frames = stack_trace
+            .into_iter()
+            .rev() // DAP puts the most recent call *first*
+            .enumerate()
+            .map(|(i, frame)| {
+                let (source, line, column) = frame
+                    .location
+                    .map(|span| {
+                        let source = sources.get(span.source_id);
+                        let dap_source = dap::types::Source {
+                            name: Some(source.name().into()),
+                            path: source
+                                .path()
+                                .map(|path| path.display().to_string()),
+                            ..Default::default()
+                        };
+                        // Map to lines/columns
+                        let span = sources.qualify(span);
+                        (
+                            Some(dap_source),
+                            span.start_line.into(),
+                            span.end_line.into(),
+                        )
+                    })
+                    .unwrap_or((None, 0, 0));
+                dap::types::StackFrame {
+                    // Indexes will inherently be stable IDs because frames
+                    // can't be reordered. These need to be unique across
+                    // threads, but PS is single-threaded!
+                    id: i as i64,
                     name: frame.name,
-                    source: None,     // TODO
-                    line: 1,          // TODO
-                    column: 1,        // TODO
-                    end_line: None,   // TODO
-                    end_column: None, // TODO
-                    can_restart: None,
-                    instruction_pointer_reference: Some("TODO".into()),
-                    module_id: None,
-                    presentation_hint: None,
-                })
-                .collect(),
+                    source,
+                    line,
+                    column,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        StackTraceResponse {
+            stack_frames,
             total_frames: None,
         }
     }

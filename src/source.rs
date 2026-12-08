@@ -160,7 +160,7 @@ impl Display for SourceId {
 /// source code that produced a program. Each source (each file typically) is
 /// assigned an ID that can be used in [`Span`] throughout the AST.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct SourceTable(HashMap<SourceId, Source>);
+pub struct SourceTable(HashMap<SourceId, Source>);
 
 impl SourceTable {
     /// TODO
@@ -197,15 +197,60 @@ impl SourceTable {
     ///
     /// Return an error if the table already has the max number of sources
     /// (256).
-    pub fn insert(&mut self, source: Source) -> SourceId {
+    pub(crate) fn insert(&mut self, source: Source) -> SourceId {
         let id = SourceId(self.0.len() as u16);
         self.0.insert(id, source);
         id
     }
 
-    /// Get an iterator over the sources
-    pub fn iter(&self) -> impl Iterator<Item = &Source> {
-        self.0.values()
+    /// Map a span from byte offsets to lines and columns
+    ///
+    /// Spans are stored as byte offsets. Mapping to line/column requires
+    /// walking over the source's text to count line breaks.
+    ///
+    /// # Panics
+    ///
+    /// Panic if the span's source isn't in the table, or if the start/end
+    /// offset is out of bounds of that source's text.
+    #[cfg(feature = "unstable-debug")]
+    pub fn qualify(&self, span: Span) -> QualifiedSpan {
+        let text = self.get(span.source_id).text();
+        // Lines/columns are 1-indexed, because reasons
+        let mut line = 1;
+        let mut column = 1;
+        let mut start_line = 0;
+        let mut start_column = 0;
+        let mut end_line = 0;
+        let mut end_column = 0;
+        for (index, c) in text.char_indices() {
+            let index = index as u32;
+            if index == span.start_offset {
+                start_line = line;
+                start_column = column;
+            }
+            if index == span.end_offset {
+                end_line = line;
+                end_column = column;
+            }
+            if index > span.end_offset {
+                break;
+            }
+
+            // Reset at the end of the line
+            if c == '\n' {
+                line += 1;
+                column = 1;
+            } else {
+                column += 1;
+            }
+        }
+
+        QualifiedSpan {
+            start_line,
+            start_column,
+            end_line,
+            end_column,
+        }
     }
 
     /// Get a span of text from the corresponding source
@@ -214,7 +259,7 @@ impl SourceTable {
     ///
     /// Panic if the span's source isn't in the table, or if the start/end
     /// offset is out of bounds of that source's text.
-    pub fn span(&self, span: Span) -> &str {
+    pub fn span_text(&self, span: Span) -> &str {
         let source = self.get(span.source_id);
         &source.text()[span.as_range()]
     }
@@ -232,11 +277,15 @@ pub struct Span {
     pub source_id: SourceId,
     /// Byte offset for the beginning of this span (inclusive)
     ///
-    /// Always <= `end_span`.
+    /// # Invariants
+    /// - `<= end_span`
+    /// - Points to a character boundary in the source's text
     pub start_offset: u32,
     /// Byte offset for the end of this span (inclusive)
     ///
-    /// Always >= `start_span`.
+    /// # Invariants
+    /// - `>= start_span`
+    /// - Points to a character boundary in the source's text
     pub end_offset: u32,
 }
 
@@ -259,6 +308,22 @@ impl Span {
     pub fn as_range(self) -> Range<usize> {
         (self.start_offset as usize)..(self.end_offset as usize)
     }
+}
+
+/// A range of source code, mapped to lines/columns
+///
+/// This format is suitable for error printing.
+#[cfg(feature = "unstable-debug")]
+#[derive(Debug)]
+pub struct QualifiedSpan {
+    /// 1-indexed line where the span starts (inclusive)
+    pub start_line: u32,
+    /// 1-indexed column where the span starts (inclusive)
+    pub start_column: u32,
+    /// 1-indexed line where the span ends (exclusive)
+    pub end_line: u32,
+    /// 1-indexed column where the span ends (exclusive)
+    pub end_column: u32,
 }
 
 /// A table of all spans for each node in the AST

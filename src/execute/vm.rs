@@ -83,6 +83,12 @@ impl VirtualMachine {
     pub fn is_terminated(&self) -> bool {
         self.state.is_terminated()
     }
+
+    /// Get a reference to the [`World`] that spawned this VM
+    #[cfg(feature = "unstable-debug")]
+    pub fn world(&self) -> &World {
+        &self.world
+    }
 }
 
 /// The mutable part of [`VirtualMachine`]

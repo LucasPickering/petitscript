@@ -14,7 +14,7 @@ pub use vm::VirtualMachine;
 #[cfg(feature = "serde")]
 use crate::error::ValueError;
 use crate::{
-    Engine, Source,
+    Engine,
     asm::Program,
     error::{DuplicateAppData, RuntimeError, RuntimeErrorKind, UnknownAppData},
     execute::fiber::{Fiber, Location},
@@ -73,13 +73,9 @@ impl World {
         }
     }
 
-    /// Get an iterator over all sources in the program
-    ///
-    /// The first will be the root source passed to the compiler, and subsequent
-    /// items will be other imported modules. This will exclude native modules,
-    /// as they have no source code.
-    pub fn sources(&self) -> impl Iterator<Item = &Source> {
-        self.program.sources().iter()
+    /// Get a reference to the program
+    pub fn program(&self) -> &Program {
+        &self.program
     }
 
     /// Get user-defined app data attached to the world

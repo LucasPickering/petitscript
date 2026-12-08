@@ -177,7 +177,8 @@ impl Program {
     }
 
     /// Get the sources parsed to make this program
-    pub(crate) fn sources(&self) -> &SourceTable {
+    #[cfg(feature = "unstable-debug")]
+    pub fn sources(&self) -> &SourceTable {
         &self.sources
     }
 
@@ -189,7 +190,7 @@ impl Program {
     /// Get the source text that generated a specific AST node
     pub(crate) fn node_text(&self, id: NodeId) -> Option<&str> {
         let span = self.spans.get(id)?;
-        Some(self.sources.span(span))
+        Some(self.sources.span_text(span))
     }
 }
 

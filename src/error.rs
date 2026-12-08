@@ -582,7 +582,7 @@ impl Report for RuntimeError {
             .primary_title(self.error.to_string())
             .element(Level::NOTE.message("most recent call last"))
             .elements(self.trace.iter().map(|frame| {
-                if let Some(span) = frame.call_location {
+                if let Some(span) = frame.location {
                     let source = self.sources.get(span.source_id);
                     Element::from(
                         Snippet::source(source.text())
@@ -783,14 +783,14 @@ impl FromIterator<StackTraceFrame> for StackTrace {
 /// One frame in a stack trace
 #[derive(Debug)]
 pub struct StackTraceFrame {
-    /// Location from which this function was *invoked*
+    /// Location of execution within the frmae
     ///
-    /// `None` if the function was invoked from native code, or if the span
-    /// couldn't be located. The latter indicates the AST was build
-    /// procedurally.
+    /// For the top frame, this will be the current program location. For lower
+    /// frames, it will be the instruction where the subsequent frame was
+    /// pushed (either the import or function call).
     ///
-    /// TODO differentiate native code from built ASTs
-    pub call_location: Option<Span>,
+    /// `None` for native functions.
+    pub location: Option<Span>,
     /// Name of the invoked function/module
     pub name: String,
 }

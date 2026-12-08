@@ -6,8 +6,8 @@
 use crate::{
     Program,
     asm::{
-        Chunk, ChunkId, FunctionId, Instruction, InstructionKind,
-        JumpCondition, ModuleId, Reference, Slot,
+        ChunkId, FunctionId, Instruction, InstructionKind, JumpCondition,
+        ModuleId, Reference, Slot,
     },
     util::DisplaySlice,
 };
@@ -44,18 +44,33 @@ impl Display for Program {
                 (header, &function.chunk)
             }));
 
+        // Print each chunk
         for (header, chunk) in iter {
-            writeln!(f, "{header}\n{chunk}")?;
+            writeln!(f, "{header}")?;
+            for instruction in &chunk.instructions {
+                // In alternate mode, include the source code that generated
+                // each instruction.
+                let node_text = f
+                    .alternate()
+                    .then(|| self.node_text(instruction.source_node))
+                    .flatten();
+                if let Some(text) = node_text {
+                    // If it's multiple lines, put it first. Otherwise inline
+                    if text.lines().count() > 1 {
+                        for line in text.lines() {
+                            writeln!(f, "; {line}")?;
+                        }
+                        writeln!(f, "{instruction}")?;
+                    } else {
+                        writeln!(f, "{instruction} ; {text}")?;
+                    }
+                } else {
+                    writeln!(f, "{instruction}")?;
+                }
+            }
+            writeln!(f)?;
         }
-        Ok(())
-    }
-}
 
-impl Display for Chunk {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for instruction in &self.instructions {
-            writeln!(f, "{instruction}")?;
-        }
         Ok(())
     }
 }
@@ -86,7 +101,7 @@ impl Display for FunctionId {
 
 impl Display for Instruction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ; {}", self.kind, self.source_node)
+        write!(f, "{}", self.kind)
     }
 }
 

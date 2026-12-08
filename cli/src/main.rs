@@ -85,7 +85,7 @@ fn run(args: Args) -> Result<(), Error> {
         Subcommand::Compile { path } => {
             let source = Source::file(&path)?;
             let program = parse_program(source)?;
-            print!("{program}");
+            print!("{program:#}");
         }
         #[cfg(feature = "debug")]
         Subcommand::Debug { host, port } => debug::debug(host, port),

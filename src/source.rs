@@ -11,6 +11,7 @@ use std::{
     env,
     fmt::{self, Debug, Display},
     fs,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -206,6 +207,17 @@ impl SourceTable {
     pub fn iter(&self) -> impl Iterator<Item = &Source> {
         self.0.values()
     }
+
+    /// Get a span of text from the corresponding source
+    ///
+    /// # Panics
+    ///
+    /// Panic if the span's source isn't in the table, or if the start/end
+    /// offset is out of bounds of that source's text.
+    pub fn span(&self, span: Span) -> &str {
+        let source = self.get(span.source_id);
+        &source.text()[span.as_range()]
+    }
 }
 
 /// A range of source code, defined as byte offsets
@@ -241,6 +253,11 @@ impl Span {
             start_offset,
             end_offset,
         }
+    }
+
+    /// Get this span as a `start..end` range for str slicing
+    pub fn as_range(self) -> Range<usize> {
+        (self.start_offset as usize)..(self.end_offset as usize)
     }
 }
 

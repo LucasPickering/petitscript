@@ -214,8 +214,8 @@ impl<'ast> Compiler<'ast> {
             .checked_sub(1)
             .expect("Cannot exit global scope");
 
-        // Free the locals from this scope. Each scope is contiguous, so find
-        // where the current starts
+        // Free the locals from this scope.
+        // Each scope is contiguous, so find where the current starts.
         let index = self
             .locals
             .iter()

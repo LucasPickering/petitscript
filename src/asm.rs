@@ -185,6 +185,12 @@ impl Program {
     pub(crate) fn spans(&self) -> &SpanTable {
         &self.spans
     }
+
+    /// Get the source text that generated a specific AST node
+    pub(crate) fn node_text(&self, id: NodeId) -> Option<&str> {
+        let span = self.spans.get(id)?;
+        Some(self.sources.span(span))
+    }
 }
 
 /// Unique ID for a module in a program

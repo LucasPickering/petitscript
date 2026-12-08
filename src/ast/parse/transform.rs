@@ -205,7 +205,6 @@ impl Transform for oxc::Statement<'_> {
             // export default c;
             Self::ExportDefaultDeclaration(export_default_declaration) => {
                 export_default_declaration
-                    .declaration
                     .transform(context)?
                     // Filter out type-only exports
                     .map(StatementKind::Export)
@@ -501,7 +500,7 @@ impl Transform for oxc::ExportDeclaration<'_> {
 }
 
 /// `export default c;`
-impl Transform for oxc::ExportDefaultDeclarationKind<'_> {
+impl Transform for oxc::ExportDefaultDeclaration<'_> {
     /// `None` for TypeScript exports
     type Output = Option<ExportDeclaration>;
 
@@ -509,19 +508,21 @@ impl Transform for oxc::ExportDefaultDeclarationKind<'_> {
         &self,
         context: &mut ParseContext,
     ) -> Result<Self::Output, Reg> {
-        match self {
+        match &self.declaration {
             // export function() { ... } (ILLEGAL)
-            Self::FunctionDeclaration(_) => {
+            oxc::ExportDefaultDeclarationKind::FunctionDeclaration(_) => {
                 unsupported!(context, self, Unsupported::AnonymousFunction);
             }
-            Self::ClassDeclaration(_) => {
+            oxc::ExportDefaultDeclarationKind::ClassDeclaration(_) => {
                 unsupported!(context, self, Unsupported::Class);
             }
-            Self::TSInterfaceDeclaration(_) => Ok(None),
+            oxc::ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => {
+                Ok(None)
+            }
             // Everything else is an expression
-            _ => {
+            expression => {
                 let expression =
-                    as_expression!(context, self).transform(context)?;
+                    as_expression!(context, expression).transform(context)?;
                 Ok(Some(ExportDeclaration {
                     id: context.id(self),
                     kind: ExportDeclarationKind::DefaultExpression(expression),

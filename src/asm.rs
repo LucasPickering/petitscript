@@ -270,6 +270,7 @@ impl CompiledFunction {
 /// main chunk (everything outside functions) or a function body.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Chunk {
+    // TODO include ID?
     /// Chunk instructions
     pub instructions: Vec<Instruction>,
 }

@@ -216,9 +216,6 @@ impl Ast {
     /// # Panics
     ///
     /// Panic if the root module isn't in the map. Indicates a compilation bug.
-    ///
-    /// TODO remove this?
-    #[cfg(test)]
     pub(crate) fn root(&self) -> &Module {
         self.module(self.root_module_id())
     }

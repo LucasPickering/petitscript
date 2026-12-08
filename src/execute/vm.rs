@@ -118,8 +118,8 @@ struct VirtualMachineState {
     ///
     /// # Invariants
     ///
-    /// - Always contains the key [`ModuleId::ROOT`]
-    /// - Contains every module that is in, or has been in, `self.chunk_stack`
+    /// - Contains every *module* that is in, or has been in,
+    ///   `self.call_stack`. This includes the root module.
     exports: HashMap<ModuleId, Exports>,
 }
 
@@ -620,6 +620,7 @@ impl VirtualMachineState {
     ///
     /// Could be a module *or* function chunk.
     fn push_stack_frame(&mut self, chunk_id: ChunkId) {
+        // TODO push into exports here if it's a module
         self.call_stack.push(StackFrame {
             instruction_pointer: InstructionPointer::new(chunk_id),
             values: vec![],

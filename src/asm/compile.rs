@@ -19,6 +19,7 @@ use crate::{
     util::Id,
 };
 use indexmap::IndexMap;
+use std::{collections::VecDeque, mem};
 
 /// Compile a parsed program into a VM assembly program
 ///
@@ -27,36 +28,22 @@ use indexmap::IndexMap;
 /// directly build an AST can be caught here. For example, duplicate exports.
 pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
     // Each module gets its own compiler, but they share certain state
-    // TODO using a single compiler would be better I think. Follow the VM
-    let mut shared = SharedState::default();
-    compile_module(&ast, ast.root_module_id(), &mut shared);
-    if shared.errors.is_empty() {
+    let mut compiler = Compiler::new(&ast);
+    compiler.compile_all();
+    if compiler.errors.is_empty() {
         Ok(Program {
-            modules: shared.modules,
-            functions: shared.functions,
+            modules: compiler.modules,
+            functions: compiler.functions,
             ast_modules: ast.modules,
             sources: ast.sources,
             spans: ast.spans,
         })
     } else {
         Err(ParseErrors {
-            errors: shared.errors,
+            errors: compiler.errors,
             sources: ast.sources,
         })
     }
-}
-
-/// Compile a single module into instructions
-fn compile_module(
-    ast: &Ast,
-    module_id: ModuleId, // ID of the module to compile
-    shared: &mut SharedState,
-) {
-    let module = ast.module(module_id);
-    let mut compiler = Compiler::new(ast, shared);
-    compiler.compile(module);
-    let chunk = compiler.main_chunk;
-    shared.modules.insert(module_id, chunk);
 }
 
 /// State for code generation
@@ -67,53 +54,83 @@ fn compile_module(
 ///
 /// A new compiler is built for each module to make sure state stays isolated.
 struct Compiler<'ast> {
-    /// Scope depth of the AST node currently being compiled
-    ///
-    /// `0` for the global scope and increasing by `1` for each block/function
-    /// body (each pair of `{}`).
-    current_scope: u16,
-    /// Partially compiled function(s)
-    ///
-    /// Empty when compiling in the module root. A new function is pushed when
-    /// entering a function definition. When exiting that definition, it's
-    /// popped and transferred to `self.compiled_functions`.
-    function_stack: Vec<CompiledFunction>,
-    /// List of bindings accessible in the current scope
-    ///
-    /// TODO explain how this correponds to slots on the stack
-    ///
-    /// # Invariants
-    /// - For each element, `depth` is greater than or equal to `depth` of the
-    ///   previous element. This means for any depth `n`, its locals will be
-    ///   contiguous in this list.
-    locals: Vec<Local>,
-    /// Instructions for the module root
-    ///
-    /// This encompasses all instructions outside of any function. Function
-    /// instructions go in `self.functions`.
-    main_chunk: Chunk,
-    /// Track the node being compiled
-    ///
-    /// Each new node in the AST is compiled is pushed onto the stack. This
-    /// connects each generated instruction back to its source AST node. The
-    /// node is popped when it's done compiling.
-    node_stack: Vec<NodeId>,
     /// AST being compiled
     ast: &'ast Ast,
-    /// Output state shared among all modules
-    shared: &'ast mut SharedState,
+    /// Compilation state for the chunk currently being compiled
+    active: ChunkState,
+    /// Error(s) that have occurred during compilation
+    ///
+    /// If this is non-empty at the end of compilation, the compilation will
+    /// fail.
+    errors: Vec<ParseError>,
+    /// Compiled functions
+    functions: IndexMap<FunctionId, CompiledFunction>,
+    /// Compiled modules
+    ///
+    /// Each module is just its main chunk. Functions are stored in the global
+    /// function table.
+    modules: IndexMap<ModuleId, Chunk>,
+    /// ID of the next function to define
+    ///
+    /// Function IDs are global across the program, so this is shared.
+    next_function_id: FunctionId,
+    /// Chunks to be compiled after the current one is done
+    ///
+    /// Chunks are added to the queue in the order they are referenced. For
+    /// modules, that's when they're imported. For functions, it's where
+    /// they're defined.
+    ///
+    /// We can compile chunks linearly rather than recursively because they are
+    /// independent. Module's don't need any static information about their
+    /// imports, and callers don't need static info about their callees.
+    queue: VecDeque<QueuedChunk<'ast>>,
 }
 
 impl<'ast> Compiler<'ast> {
-    fn new(ast: &'ast Ast, shared: &'ast mut SharedState) -> Self {
+    fn new(ast: &'ast Ast) -> Self {
+        let initial_chunk = QueuedChunk::Module {
+            id: ast.root_module_id(),
+            module: ast.root(),
+        };
         Compiler {
-            current_scope: 0,
-            function_stack: vec![],
-            locals: vec![],
-            main_chunk: Chunk::default(),
-            node_stack: vec![],
             ast,
-            shared,
+            active: ChunkState::default(),
+            errors: vec![],
+            functions: IndexMap::new(),
+            modules: IndexMap::new(),
+            next_function_id: FunctionId::INITIAL,
+            queue: VecDeque::from_iter([initial_chunk]),
+        }
+    }
+
+    /// Compile until there's nothing left to compile
+    fn compile_all(&mut self) {
+        while let Some(chunk) = self.queue.pop_front() {
+            // Reset state for the new chunk
+            self.active = ChunkState::default();
+            match chunk {
+                QueuedChunk::Module { id, module } => {
+                    self.compile(module);
+                    self.modules.insert(id, mem::take(&mut self.active.chunk));
+                }
+                QueuedChunk::Function { id, definition } => {
+                    self.compile(&definition.parameters);
+                    self.compile(&definition.body);
+
+                    // Finalize the function
+                    let function = CompiledFunction {
+                        id,
+                        name: definition
+                            .name
+                            .as_ref()
+                            .map(|identifier| identifier.as_str().into()),
+                        arity: definition.parameters.parameters.len(), /* Do NOT include ...rest */
+                        rest: definition.parameters.rest.is_some(),
+                        chunk: mem::take(&mut self.active.chunk),
+                    };
+                    self.functions.insert(id, function);
+                }
+            }
         }
     }
 
@@ -127,7 +144,7 @@ impl<'ast> Compiler<'ast> {
     /// will point to the next generated instruction.
     fn backpatch_jump(&mut self, patch: JumpPatch) {
         let index = patch.index;
-        let chunk = self.chunk_mut();
+        let chunk = &mut self.active.chunk;
         let len = chunk.len();
         match &mut chunk.instructions[index].kind {
             InstructionKind::Jump { offset, .. } => {
@@ -139,15 +156,6 @@ impl<'ast> Compiler<'ast> {
         }
     }
 
-    /// Get a mutable reference to the chunk being compiled
-    fn chunk_mut(&mut self) -> &mut Chunk {
-        // If a function is being compiled, write into its chunk
-        self.function_stack
-            .last_mut()
-            .map(|function| &mut function.chunk)
-            .unwrap_or(&mut self.main_chunk)
-    }
-
     /// Compile a node, adding its instructions to the list
     ///
     /// TODO explain node tracking
@@ -156,13 +164,13 @@ impl<'ast> Compiler<'ast> {
     /// compiler. Node types implement [`Compile::compile`], which fails
     /// fast if a child has an error. This registers the error instead of
     /// propagating it so parent and sibling nodes can keep compiling.
-    fn compile(&mut self, node: &impl Compile) {
-        self.node_stack.push(node.id());
+    fn compile(&mut self, node: &'ast impl Compile) {
+        self.active.node_stack.push(node.id());
         let result = node.compile(self);
         if let Err(error) = result {
             self.register_error(error);
         }
-        self.node_stack.pop();
+        self.active.node_stack.pop();
     }
 
     /// Get the ID of the node currently being compiled
@@ -171,7 +179,11 @@ impl<'ast> Compiler<'ast> {
     ///
     /// Panic if no node is being compiled currently.
     fn current_node(&self) -> NodeId {
-        *self.node_stack.last().expect("No node being compiled")
+        *self
+            .active
+            .node_stack
+            .last()
+            .expect("No node being compiled")
     }
 
     /// Declare an identifier for a local on the stack
@@ -183,17 +195,18 @@ impl<'ast> Compiler<'ast> {
         identifier: &IdentifierNode,
     ) -> Result<(), ParseErrorKind> {
         // If the identifier already exists *at the same scope*, that's illegal
-        if self.locals.iter().any(|l| {
+        let state = &mut self.active;
+        if state.locals.iter().any(|l| {
             l.identifier == identifier.identifier
-                && l.scope == self.current_scope
+                && l.scope == state.current_scope
         }) {
             Err(ParseErrorKind::DuplicateBinding {
                 identifier: identifier.identifier.clone(),
             })
         } else {
-            self.locals.push(Local {
+            state.locals.push(Local {
                 identifier: identifier.identifier.clone(),
-                scope: self.current_scope,
+                scope: state.current_scope,
             });
             Ok(())
         }
@@ -201,36 +214,31 @@ impl<'ast> Compiler<'ast> {
 
     /// Declare a new nested lexical scope
     fn enter_scope(&mut self) {
-        self.current_scope += 1;
+        self.active.current_scope += 1;
     }
 
     /// Exit the current lexical scope, freeing its locals
     ///
-    /// If `pop` is `true`, the locals from this scope will be popped off the
-    /// stack manually. Disable this for function/module scopes, because those
-    /// values are popped automatically by the VM.
-    ///
     /// ## Panics
     ///
     /// Panics if already in the global scope.
-    fn exit_scope(&mut self, pop: bool) {
-        self.current_scope = self
+    fn exit_scope(&mut self) {
+        let state = &mut self.active;
+        state.current_scope = state
             .current_scope
             .checked_sub(1)
             .expect("Cannot exit global scope");
 
-        if pop {
-            // Free the locals from this scope.
-            // Each scope is contiguous, so find where the current starts.
-            let index = self
-                .locals
-                .iter()
-                .position(|local| local.scope > self.current_scope)
-                .unwrap_or(self.locals.len());
-            let len = self.locals.drain(index..).count();
-            for _ in 0..len {
-                self.push(InstructionKind::Pop);
-            }
+        // Free the locals from this scope.
+        // Each scope is contiguous, so find where the current starts.
+        let index = state
+            .locals
+            .iter()
+            .position(|local| local.scope > state.current_scope)
+            .unwrap_or(state.locals.len());
+        let len = state.locals.drain(index..).count();
+        for _ in 0..len {
+            self.push(InstructionKind::Pop);
         }
     }
 
@@ -244,7 +252,8 @@ impl<'ast> Compiler<'ast> {
         // The index of the local in the locals list is equal to its index in
         // the value stack
         // TODO slots must be relative to the stack frame
-        self.locals
+        self.active
+            .locals
             .iter()
             .rposition(|local| &local.identifier == identifier)
             .map(Slot)
@@ -256,7 +265,7 @@ impl<'ast> Compiler<'ast> {
     /// node](Self::current_node).
     fn push(&mut self, instruction: InstructionKind) {
         let source_node = self.current_node();
-        self.chunk_mut().instructions.push(Instruction {
+        self.active.chunk.instructions.push(Instruction {
             kind: instruction,
             source_node,
         });
@@ -270,8 +279,7 @@ impl<'ast> Compiler<'ast> {
     /// subsequent code has been generated. Finalize the jump by calling
     /// [`Compiler::backpatch_jump`] with the returned patch.
     fn push_jump(&mut self, condition: JumpCondition) -> JumpPatch {
-        let chunk = self.chunk_mut();
-        let index = chunk.len();
+        let index = self.active.chunk.len();
         self.push(InstructionKind::Jump {
             condition,
             offset: 0,
@@ -284,36 +292,82 @@ impl<'ast> Compiler<'ast> {
         self.push(InstructionKind::PushLiteral(literal));
     }
 
+    /// Queue a local module for compilation
+    fn queue_module(&mut self, id: ModuleId) {
+        let module = self.ast.module(id);
+        // Queue the module to be compiled later. If it's is already
+        // compiled OR queued, don't queue it.
+        let is_queued = self.modules.contains_key(&id)
+            || self.queue.iter().any(|chunk| {
+                matches!(chunk, QueuedChunk::Module { id: o, .. } if o == &id)
+            });
+        if !is_queued {
+            self.queue.push_back(QueuedChunk::Module { id, module });
+        }
+    }
+
     /// Generate and register a compile error at the current node
     fn register_error(&mut self, error: ParseErrorKind) {
         // Span could be unknown if the AST was generated dynamically
         let span = self.ast.spans.get(self.current_node());
-        self.shared.errors.push(ParseError { error, span });
+        self.errors.push(ParseError { error, span });
     }
 }
 
-/// State shared across all [`Compiler`] instances of a program
+/// A chunk to compile later
+enum QueuedChunk<'ast> {
+    Module {
+        id: ModuleId,
+        module: &'ast Module,
+    },
+    Function {
+        id: FunctionId,
+        definition: &'ast FunctionDefinition,
+    },
+}
+
+/// Compilation state for a single chunk
 ///
-/// This is everything shared across all modules. It holds the eventual outputs
-/// of a program's compilation.
+/// This encapsulates everything that is tracked per-chunk and reset at the
+/// end of each chunk's compilation.
 #[derive(Debug, Default)]
-struct SharedState {
-    /// Error(s) that have occurred during compilation
+struct ChunkState {
+    /// Partially compiled chunk
     ///
-    /// If this is non-empty at the end of compilation, the compilation will
-    /// fail.
-    errors: Vec<ParseError>,
-    /// Functions that have been completely compiled
-    functions: IndexMap<FunctionId, CompiledFunction>,
-    /// Modules that have been completely compiled
+    /// Instructions are pushed into this as the chunk is compiled.
+    chunk: Chunk,
+    /// Scope depth of the AST node currently being compiled
     ///
-    /// Each module is just its main chunk. Functions are stored in the global
-    /// function table.
-    modules: IndexMap<ModuleId, Chunk>,
-    /// ID of the next function to define
+    /// `0` for the chunk's root scope and increasing by `1` for each
+    /// block/function body (each pair of `{}`).
     ///
-    /// Function IDs are global across the program, so this is shared.
-    next_function_id: FunctionId,
+    /// Lexically, functions' scopes are children of the parent chunk's scope.
+    /// However at runtime, that's achieved via captures rather than scoping.
+    /// Therefore, each chunk's scope is independent.
+    current_scope: u16,
+    /// List of bindings declared in the chunk
+    ///
+    /// Each local corresponds to a slot on the value stack.
+    ///
+    /// # Invariants
+    ///
+    /// - For each element, `depth` is greater than or equal to `depth` of the
+    ///   previous element. This means for any depth `n`, its locals will be
+    ///   contiguous in this list.
+    locals: Vec<Local>,
+    /// Stack of AST nodes actively being compiled
+    ///
+    /// When beginning to compile an AST node, it's pushed onto the stack. This
+    /// connects each generated instruction back to its source AST node. The
+    /// node is popped when it's done compiling.
+    node_stack: Vec<NodeId>,
+}
+
+impl ChunkState {
+    /// Is this chunk a function?
+    fn is_function(&self) -> bool {
+        true // TODO
+    }
 }
 
 /// TODO
@@ -346,17 +400,26 @@ trait Compile: Node + Sized {
     /// This should **not** be called directly from a parent node. Use
     /// [`Compiler::compile`] instead, which will handle span tracking and
     /// errors correctly.
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind>;
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind>;
 }
 
 impl<T: Compile> Compile for Box<T> {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         (**self).compile(compiler)
     }
 }
 
 impl Compile for Module {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         for statement in &self.statements {
             compiler.compile(statement);
         }
@@ -365,12 +428,15 @@ impl Compile for Module {
 }
 
 impl Compile for Statement {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         match &self.kind {
             StatementKind::Block(block) => {
                 compiler.enter_scope();
                 compiler.compile(block);
-                compiler.exit_scope(true);
+                compiler.exit_scope();
             }
             StatementKind::Declaration(declaration) => {
                 compiler.compile(declaration);
@@ -392,7 +458,7 @@ impl Compile for Statement {
             }
             StatementKind::Return(expression) => {
                 // If not in a function, return is illegal
-                if compiler.function_stack.is_empty() {
+                if !compiler.active.is_function() {
                     return Err(ParseErrorKind::IllegalReturn);
                 }
 
@@ -410,7 +476,10 @@ impl Compile for Statement {
 }
 
 impl Compile for Block {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // New scope is NOT declared here, because this could be a function
         // body in which case it shares its scope with the parameters.
         for statement in &self.statements {
@@ -421,7 +490,10 @@ impl Compile for Block {
 }
 
 impl Compile for Declaration {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         for variable in &self.variables {
             compiler.compile(variable);
         }
@@ -430,7 +502,10 @@ impl Compile for Declaration {
 }
 
 impl Compile for Variable {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // First put the value on the stack
         compiler.compile(&self.init);
         // Then bind it
@@ -440,7 +515,10 @@ impl Compile for Variable {
 }
 
 impl Compile for Binding {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         match &self.kind {
             BindingKind::Identifier(identifier) => compiler.declare(identifier),
             BindingKind::Object { .. } => todo!("object binding"),
@@ -450,8 +528,11 @@ impl Compile for Binding {
 }
 
 impl Compile for ExportDeclaration {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
-        if compiler.current_scope > 0 {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
+        if compiler.active.current_scope > 0 {
             return Err(ParseErrorKind::IllegalExport);
         }
 
@@ -461,13 +542,12 @@ impl Compile for ExportDeclaration {
             ExportDeclarationKind::Declaration(declaration) => {
                 // Collect the set of names to export by checking what's added
                 // to the locals list
-                let start_len = compiler.locals.len();
+                let start_len = compiler.active.locals.len();
                 compiler.compile(declaration);
-                for slot in start_len..compiler.locals.len() {
-                    let identifier = &compiler.locals[slot].identifier;
+                for slot in start_len..compiler.active.locals.len() {
+                    let identifier = &compiler.active.locals[slot].identifier;
                     compiler.push(InstructionKind::ExportNamed {
                         identifier: identifier.clone(),
-                        // TODO slots must be relative to stack frame
                         slot: Slot(slot),
                     });
                 }
@@ -478,7 +558,7 @@ impl Compile for ExportDeclaration {
                 // Check if there's already a default export in this chunk.
                 // This is a little clumsy, but the perf impact should be low
                 // because `export default` is not common!
-                if compiler.chunk_mut().instructions.iter().any(|instr| {
+                if compiler.active.chunk.instructions.iter().any(|instr| {
                     matches!(instr.kind, InstructionKind::ExportDefault)
                 }) {
                     return Err(ParseErrorKind::DuplicateExportDefault);
@@ -494,7 +574,10 @@ impl Compile for ExportDeclaration {
 impl Compile for Expression {
     /// An expression's instructions will **always** leave a single additional
     /// value on the top of the stack, which is the expression's resolved value
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         match &self.kind {
             ExpressionKind::Parenthesized(expression) => {
                 compiler.compile(expression);
@@ -534,7 +617,10 @@ impl Compile for Expression {
 }
 
 impl Compile for ArrayLiteral {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // Evaluate each element
         let mut spreads = vec![];
         for (i, element) in self.elements.iter().enumerate() {
@@ -552,7 +638,10 @@ impl Compile for ArrayLiteral {
 }
 
 impl Compile for ObjectLiteral {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // TODO explain
         let mut len_values = 0;
         let mut spreads = vec![];
@@ -592,30 +681,18 @@ impl Compile for ObjectLiteral {
 }
 
 impl Compile for FunctionDefinition {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // All this function's instructions go in a new chunk
-        let id = compiler.shared.next_function_id.increment();
-        let function = CompiledFunction {
-            id,
-            name: self
-                .name
-                .as_ref()
-                .map(|identifier| identifier.as_str().into()),
-            arity: self.parameters.parameters.len(), // Do NOT include ...rest
-            rest: self.parameters.rest.is_some(),
-            chunk: Chunk::default(),
-        };
+        let id = compiler.next_function_id.increment();
 
-        // Compile into the new function body
-        compiler.function_stack.push(function);
-        compiler.enter_scope(); // Each function is its own scope
-        compiler.compile(&self.parameters);
-        compiler.compile(&self.body);
-        compiler.exit_scope(false);
-        // Finalize the function
-        let function = compiler.function_stack.pop().expect("TODO");
-        let id = function.id;
-        compiler.shared.functions.insert(id, function);
+        // Compiler the function later, and just insert a pointer to it now
+        compiler.queue.push_back(QueuedChunk::Function {
+            id,
+            definition: self,
+        });
         compiler.push(InstructionKind::PushFunction(id));
 
         Ok(())
@@ -623,7 +700,10 @@ impl Compile for FunctionDefinition {
 }
 
 impl Compile for FunctionParameters {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // Args are passed as locals on the new frame: bind them
         for parameter in &self.parameters {
             compiler.compile(&parameter.binding);
@@ -637,7 +717,10 @@ impl Compile for FunctionParameters {
 }
 
 impl Compile for FunctionBody {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // Parameters should be on the stack already
         match self {
             FunctionBody::Expression(expression) => {
@@ -650,7 +733,10 @@ impl Compile for FunctionBody {
 }
 
 impl Compile for FunctionCall {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // Load the function pointer into the active slot
         compiler.compile(&self.function);
 
@@ -692,7 +778,10 @@ impl Compile for FunctionCall {
 }
 
 impl Compile for PropertyAccess {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // Property goes on top of the stack, target goes below
         compiler.compile(&self.target);
         match &self.property.kind {
@@ -711,7 +800,10 @@ impl Compile for PropertyAccess {
 }
 
 impl Compile for BinaryOperation {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // Push the two operands on the stack
         // TODO some binary operators must short-circuit
         compiler.compile(&self.lhs);
@@ -722,7 +814,10 @@ impl Compile for BinaryOperation {
 }
 
 impl Compile for If {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // https://craftinginterpreters.com/jumping-back-and-forth.html
         //
         // PUSH <condition>
@@ -757,7 +852,10 @@ impl Compile for If {
 }
 
 impl Compile for ImportDeclaration {
-    fn compile(&self, compiler: &mut Compiler) -> Result<(), ParseErrorKind> {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
         // Compile the module first
         match &self.module.kind {
             ImportModuleKind::Native(_) => {
@@ -766,16 +864,13 @@ impl Compile for ImportDeclaration {
                 todo!()
             }
             ImportModuleKind::Local { source, .. } => {
-                let source = *source;
-                // Compile the local module
-                // If the module fails to compile, it'll register errors and
-                // the whole thing will fail eventually.
-                compile_module(compiler.ast, source.into(), compiler.shared);
+                let module_id = (*source).into();
+                compiler.queue_module(module_id);
+
                 // Tell the VM to load that module and import from it
-                let module = source.into();
-                compiler.push(InstructionKind::LoadLocal { module });
+                compiler.push(InstructionKind::LoadLocal { module: module_id });
                 compiler.push(InstructionKind::ImportLocal {
-                    module,
+                    module: module_id,
                     default: self.default.is_some(),
                     names: self
                         .named

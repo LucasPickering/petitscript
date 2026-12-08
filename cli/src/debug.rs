@@ -82,7 +82,7 @@ struct DapSession {
     /// Track the most recently reported pause/continue status
     ///
     /// This makes it easy to detect when this changes so we can send
-    /// corresponding events to the debugger.
+    /// corresponding events to the development tool.
     last_reported_status: Status,
 }
 
@@ -266,27 +266,8 @@ impl DapSession {
             }
             Command::StackTrace(_) => {
                 // We don't check the params, just always return all frames
-                let stack_trace = state.vm.stack_trace();
-                let response = ResponseBody::StackTrace(StackTraceResponse {
-                    stack_frames: stack_trace
-                        .into_iter()
-                        .map(|frame| dap::types::StackFrame {
-                            id: 0, // TODO
-                            name: frame.name,
-                            source: None,
-                            line: 1,   // TODO
-                            column: 1, // TODO
-                            end_line: None,
-                            end_column: None,
-                            can_restart: None,
-                            instruction_pointer_reference: None,
-                            module_id: None,
-                            presentation_hint: None,
-                        })
-                        .collect(),
-                    total_frames: None,
-                });
-                self.server.respond(request.success(response))?;
+                let body = ResponseBody::StackTrace(state.stack_trace());
+                self.server.respond(request.success(body))?;
             }
             Command::StepIn(_) => {
                 // Function calls are just instructions, so Step In is the same
@@ -324,7 +305,7 @@ impl DapSession {
         Ok(ControlFlow::Continue(()))
     }
 
-    /// Notify the debugger of the current execution status
+    /// Notify the development tool of the current execution status
     ///
     /// If the current status is the same as the last reported status, do
     /// nothing.
@@ -468,6 +449,11 @@ impl DebuggeeState {
         self.status = Status::Execute;
     }
 
+    /// Execute the next instruction
+    fn next(&mut self) {
+        self.status = Status::ExecuteOne;
+    }
+
     /// Enable the `paused` flag
     ///
     /// If already paused, do nothing.
@@ -475,9 +461,9 @@ impl DebuggeeState {
         self.status = Status::Pause;
     }
 
-    /// Execute the next instruction
-    fn next(&mut self) {
-        self.status = Status::ExecuteOne;
+    /// Terminate the VM
+    fn quit(&mut self) {
+        self.status = Status::Terminate;
     }
 
     /// Step out of the current function call, discarding its stack frame
@@ -497,9 +483,28 @@ impl DebuggeeState {
         }
     }
 
-    /// Terminate the VM
-    fn quit(&mut self) {
-        self.status = Status::Terminate;
+    /// Generate a stack trace in DAP format
+    fn stack_trace(&self) -> StackTraceResponse {
+        let stack_trace = self.vm.stack_trace();
+        StackTraceResponse {
+            stack_frames: stack_trace
+                .into_iter()
+                .map(|frame| dap::types::StackFrame {
+                    id: 0, // TODO
+                    name: frame.name,
+                    source: None,     // TODO
+                    line: 1,          // TODO
+                    column: 1,        // TODO
+                    end_line: None,   // TODO
+                    end_column: None, // TODO
+                    can_restart: None,
+                    instruction_pointer_reference: Some("TODO".into()),
+                    module_id: None,
+                    presentation_hint: None,
+                })
+                .collect(),
+            total_frames: None,
+        }
     }
 }
 
@@ -596,8 +601,8 @@ impl From<Breakpoint> for dap::types::Breakpoint {
 
 /// Unique ID for a breakpoint
 ///
-/// Each breakpoint gets an ID unique to the *session*. This lets the debugger
-/// make further changes to the breakpoint.
+/// Each breakpoint gets an ID unique to the *session*. This lets the
+/// development tool make further changes to the breakpoint.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 struct BreakpointId(u16);
 

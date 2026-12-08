@@ -13,7 +13,7 @@ use dap::{
     },
     types::{Capabilities, StoppedEventReason, Thread},
 };
-use petitscript::{Program, Source, VirtualMachine};
+use petitscript::{Program, Source, VirtualMachine, error::RuntimeError};
 use std::{
     collections::HashMap,
     fmt::{self, Display},
@@ -345,6 +345,7 @@ impl Debuggee {
         let vm = world.spawn();
         let inner = DebuggeeState {
             breakpoints: HashMap::new(),
+            error: None,
             paused: true,
             vm,
         };
@@ -361,16 +362,24 @@ impl Debuggee {
         Ok(debuggee)
     }
 
-    /// TODO
+    /// Run the VM
+    ///
+    /// This should be called in a background thread.
     fn run(self) {
         // We hold one guard the whole time, but it will be released whenever
         // we're blocked on the condvar.
         let mut state = self.state.lock().unwrap();
         loop {
-            // This condvar is notified each time the state is modified.
+            // This condvar is notified each time the state is modified. If
+            // the VM is still paused, we'll go right back to sleep.
             state = self.condvar.wait(state).unwrap();
             if !state.paused {
-                state.vm.execute_next();
+                let result = state.vm.execute_next();
+                if let Err(error) = result {
+                    error!("{error:#}");
+                    state.error = Some(error);
+                    break;
+                }
             }
         }
     }
@@ -426,13 +435,20 @@ impl Debuggee {
 struct DebuggeeState {
     /// TODO
     breakpoints: HashMap<BreakpointId, Breakpoint>,
+    /// Error that killed the VM
+    error: Option<RuntimeError>,
     /// TODO
     paused: bool,
     /// Spawned program
     vm: VirtualMachine,
 }
 
-/// TODO
+/// Wrapper for the mutex guard on the state
+///
+/// This automatically notifies the VM thread whenever the guard is dropped so
+/// it can run the VM (if appropriate). There weren't necessarily changes when
+/// the guard was held, but doing it automatically too often is easier than
+/// doing it manually only when it's needed.
 struct StateGuard<'a> {
     guard: MutexGuard<'a, DebuggeeState>,
     condvar: &'a Condvar,

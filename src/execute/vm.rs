@@ -57,9 +57,7 @@ impl VirtualMachine {
     ///
     /// If the VM has already terminated, do nothing.
     pub fn execute_all(&mut self) -> Result<(), RuntimeError> {
-        self.state
-            .execute_all(&self.world)
-            .map_err(|error| self.map_error(error))
+        self.state.execute_all(&self.world)
     }
 
     /// Execute the next instruction
@@ -67,44 +65,12 @@ impl VirtualMachine {
     /// If the VM has already terminated, do nothing.
     #[cfg(feature = "unstable-debug")]
     pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
-        self.state
-            .execute_next(&self.world)
-            .map_err(|error| self.map_error(error))
+        self.state.execute_next(&self.world)
     }
 
     /// Build a stack trace to the current program location
     pub fn stack_trace(&self) -> StackTrace {
-        let spans = self.world.program.spans();
-        let frames = self
-            .state
-            .call_stack
-            .iter()
-            .map(|frame| {
-                let name = match frame.chunk {
-                    ChunkId::Module(_) => "<module>".into(),
-                    ChunkId::Function(id) => {
-                        let function = self.world.program.function(id);
-                        function.name().into()
-                    }
-                };
-                let call_location =
-                    frame.call_location.and_then(|node_id| spans.get(node_id));
-                StackTraceFrame {
-                    call_location,
-                    name,
-                }
-            })
-            .collect();
-        StackTrace::new(frames)
-    }
-
-    /// Attach metadata to an error
-    fn map_error(&self, error: RuntimeErrorKind) -> RuntimeError {
-        RuntimeError {
-            error,
-            sources: self.world.program.sources().clone(),
-            trace: self.stack_trace(),
-        }
+        self.state.stack_trace(&self.world)
     }
 }
 
@@ -172,7 +138,7 @@ impl VirtualMachineState {
     }
 
     /// Execute the program until termination
-    fn execute_all(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
+    fn execute_all(&mut self, world: &World) -> Result<(), RuntimeError> {
         // We start with the root chunk on the stack. Run until it's popped
         while !self.call_stack.is_empty() {
             self.execute_next(world)?;
@@ -182,19 +148,61 @@ impl VirtualMachineState {
 
     /// Execute the instruction under the program counter
     ///
-    /// This will automatically advance the program counter.
-    fn execute_next(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
+    /// This will automatically advance the program counter. If the program has
+    /// already terminated, do nothing.
+    fn execute_next(&mut self, world: &World) -> Result<(), RuntimeError> {
         let pc = self.program_counter;
         let Some(instruction) = pc.get(&world.program) else {
             // Program is terminated
             return Ok(());
         };
+
+        // This is the only fallible chunk in here, which allows the error
+        // handling to be unitary.
+        self.execute_one(world, instruction).map_err(|error| {
+            // Set the PC to an invalid index to prevent further execution
+            self.program_counter = InstructionPointer {
+                chunk: ChunkId::Module(world.program.root_module_id()),
+                index: usize::MAX,
+            };
+            RuntimeError {
+                error,
+                sources: world.program.sources().clone(),
+                trace: self.stack_trace(world),
+            }
+        })?;
+
+        // If the PC wasn't modified (i.e. it wasn't a jump), advance it
+        // automatically
+        if self.program_counter == pc {
+            self.program_counter = self.program_counter.next();
+        }
+
+        // If we hit the end of the chunk, return
+        if self.program_counter.get(&world.program).is_none() {
+            // Close out the current chunk
+            self.push(Value::Undefined); // Push return value
+            self.return_();
+        }
+
+        Ok(())
+    }
+
+    /// Execute the given instruction
+    ///
+    /// This does *not* do any of the PC manipulation. It just runs the
+    /// instruction.
+    fn execute_one(
+        &mut self,
+        world: &World,
+        instruction: &Instruction,
+    ) -> Result<(), RuntimeErrorKind> {
         match &instruction.kind {
             InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator);
             }
             InstructionKind::Call => {
-                self.call(world, instruction.source_node)?
+                self.call(world, instruction.source_node)?;
             }
             InstructionKind::CollectArray { len, spreads } => {
                 // Elements are sliced off in the order they were pushed, so we
@@ -298,20 +306,6 @@ impl VirtualMachineState {
             }
             InstructionKind::Return => self.return_(),
         }
-
-        // If the PC wasn't modified (i.e. it wasn't a jump), advance it
-        // automatically
-        if self.program_counter == pc {
-            self.program_counter = self.program_counter.next();
-        }
-
-        // If we hit the end of the chunk, return
-        if self.program_counter.get(&world.program).is_none() {
-            // Close out the current chunk
-            self.push(Value::Undefined); // Push return value
-            self.return_();
-        }
-
         Ok(())
     }
 
@@ -485,7 +479,7 @@ impl VirtualMachineState {
                 Some(call_location),
             );
             // TODO remove the recursion
-            self.execute_all(world)?;
+            self.execute_all(world).map_err(|error| error.error)?;
         }
 
         // Module is guaranteed to be present now
@@ -659,6 +653,32 @@ impl VirtualMachineState {
         self.push(return_value);
         // Go back to the old code
         self.program_counter = frame.return_;
+    }
+
+    /// Build a stack trace to the current program location
+    fn stack_trace(&self, world: &World) -> StackTrace {
+        let program = &world.program;
+        let spans = program.spans();
+        let frames = self
+            .call_stack
+            .iter()
+            .map(|frame| {
+                let name = match frame.chunk {
+                    ChunkId::Module(_) => "<module>".into(),
+                    ChunkId::Function(id) => {
+                        let function = program.function(id);
+                        function.name().into()
+                    }
+                };
+                let call_location =
+                    frame.call_location.and_then(|node_id| spans.get(node_id));
+                StackTraceFrame {
+                    call_location,
+                    name,
+                }
+            })
+            .collect();
+        StackTrace::new(frames)
     }
 }
 

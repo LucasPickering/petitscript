@@ -765,8 +765,10 @@ impl Compile for ImportDeclaration {
                 // the whole thing will fail eventually.
                 compile_module(compiler.ast, source.into(), compiler.shared);
                 // Tell the VM to load that module and import from it
+                let module = source.into();
+                compiler.push(InstructionKind::LoadLocal { module });
                 compiler.push(InstructionKind::ImportLocal {
-                    module: source.into(),
+                    module,
                     default: self.default.is_some(),
                     names: self
                         .named

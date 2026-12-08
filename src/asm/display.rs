@@ -158,6 +158,9 @@ impl Display for InstructionKind {
                     ("offset", offset.to_string()),
                 ],
             ),
+            InstructionKind::LoadLocal { module } => {
+                ("LOAD_LOCAL", &[("module", module.to_string())])
+            }
             InstructionKind::Pop => ("POP", &[]),
             InstructionKind::Property { optional } => {
                 ("PROPERTY", &[("optional", optional.to_string())])

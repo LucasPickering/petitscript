@@ -173,6 +173,7 @@ impl Program {
 
     /// Get the ID of the entrypoint module
     pub(crate) fn root_module_id(&self) -> ModuleId {
+        // TODO first module is not necessarily root! store root ID separately
         *self.modules.get_index(0).expect("Missing root module").0
     }
 
@@ -354,11 +355,10 @@ pub enum InstructionKind {
         /// Stack slot containing the value to export
         slot: Slot,
     },
-    /// Execute a local module and import from it
+    /// Execute import values from the load module
     ///
-    /// This instruction triggers two things:
-    /// - Execute the imported module and stores its exports
-    /// - Push the imported values onto the stack
+    /// The module **must be loaded** first. Every instance of this instruction
+    /// should be preceded by a corresponding [`Self::LoadLocal`].
     ///
     /// The values are **early-bound**, meaning the compiler statically maps
     /// each imported name to a stack slot. This instruction tells the VM what
@@ -392,6 +392,15 @@ pub enum InstructionKind {
         /// will *not* be automatically incremented after a jump,
         /// unless the offset is 0.
         offset: i16,
+    },
+    /// Execute a local module and store its exports
+    ///
+    /// If the module has already been loaded, do nothing. This should be
+    /// run before any local import to ensure the module is loaded. It has to
+    /// be a separate instruction because loading pushes a new chunk.
+    LoadLocal {
+        /// ID of the module to import
+        module: ModuleId,
     },
     /// Pop the active value
     ///

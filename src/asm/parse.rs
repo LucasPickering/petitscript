@@ -423,7 +423,7 @@ fn parse_instruction(
             let [len, spreads] = parse_fields(args, ["len", "spreads"])?;
             InstructionKind::CollectArray {
                 len: len.parse()?,
-                spreads: parse_spreads(spreads)?,
+                spreads: parse_list(spreads)?,
             }
         }
         "COLLECT_OBJECT" => {
@@ -434,7 +434,7 @@ fn parse_instruction(
             InstructionKind::CollectObject {
                 len_properties: len_properties.parse()?,
                 len_values: len_values.parse()?,
-                spreads: parse_spreads(spreads)?,
+                spreads: parse_list(spreads)?,
             }
         }
         "EXPORT_DEFAULT" => {
@@ -450,11 +450,12 @@ fn parse_instruction(
             }
         }
         "IMPORT_LOCAL" => {
-            let [identifier, slot] =
-                parse_fields(args, ["identifier", "slot"])?;
-            InstructionKind::ExportNamed {
-                identifier: identifier.parse()?,
-                slot: parse_slot(slot)?,
+            let [default, module, names] =
+                parse_fields(args, ["default", "module", "names"])?;
+            InstructionKind::ImportLocal {
+                default: default.parse()?,
+                module: parse_module_id(module)?,
+                names: parse_list(names)?,
             }
         }
         "JUMP" => {
@@ -463,6 +464,12 @@ fn parse_instruction(
             InstructionKind::Jump {
                 condition: parse_jump_condition(condition)?,
                 offset: offset.parse()?,
+            }
+        }
+        "LOAD_LOCAL" => {
+            let [module] = parse_fields(args, ["module"])?;
+            InstructionKind::LoadLocal {
+                module: parse_module_id(module)?,
             }
         }
         "POP" => {
@@ -650,20 +657,23 @@ fn parse_slot(s: &str) -> Result<Slot, String> {
         .ok_or_else(|| format!("invalid slot `{s}`"))
 }
 
-fn parse_spreads(s: &str) -> Result<Box<[usize]>, String> {
+/// Parse a list in the format `[a,b,c]`
+///
+/// Requires that the elements do not contain commas!
+fn parse_list<T: FromStr>(s: &str) -> Result<Box<[T]>, String> {
     s.strip_circumfix('[', ']')
         .and_then(|s| {
             // "".split(",") is [""], which SUCKS
             if s.is_empty() {
-                Some(Box::new([]) as Box<[usize]>)
+                Some(Box::new([]) as Box<[T]>)
             } else {
                 s.split(',')
-                    .map(usize::from_str)
+                    .map(T::from_str)
                     .collect::<Result<Box<[_]>, _>>()
                     .ok()
             }
         })
-        .ok_or_else(|| format!("invalid integer list `{s}`"))
+        .ok_or_else(|| format!("invalid list `{s}`"))
 }
 
 #[cfg(test)]

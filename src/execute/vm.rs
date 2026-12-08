@@ -261,10 +261,11 @@ impl VirtualMachineState {
                 default,
                 module,
                 names,
-            } => self.import(world, *module, *default, names)?,
+            } => self.import(*module, *default, names)?,
             InstructionKind::Jump { condition, offset } => {
                 self.jump(*condition, *offset);
             }
+            InstructionKind::LoadLocal { module } => self.load(*module),
             InstructionKind::Pop => {
                 self.pop();
             }
@@ -468,27 +469,21 @@ impl VirtualMachineState {
         })
     }
 
-    /// Execute a local module and store its exports
+    /// Import values from a local module's exports
     ///
-    /// If the local module has already been imported once, this does nothing.
-    /// See [`Instruction::ImportLocal`] to explain the params.
+    /// The values will be pushed onto the stack, starting with the default.
+    /// The module **must** have been loaded already by a separate instruction.
+    /// See [`InstructionKind::ImportLocal`] to explain the params.
     fn import(
         &mut self,
-        world: &World,
         module_id: ModuleId,
         default: bool,
         names: &[Identifier],
     ) -> Result<(), RuntimeErrorKind> {
-        if !self.exports.contains_key(&module_id) {
-            // Module is not yet imports imported; execute it. Do this in a new
-            // frame so we get a clean set of locals.
-            self.push_stack_frame(ChunkId::Module(module_id));
-            // TODO remove the recursion
-            self.execute_all(world).map_err(|error| error.error)?;
-        }
-
-        // Module is guaranteed to be present now
-        let exports = self.exports.get(&module_id).expect("TODO");
+        let exports = self
+            .exports
+            .get(&module_id)
+            .unwrap_or_else(|| panic!("Module {module_id} not loaded"));
         if default {
             let value = exports.default.as_ref().ok_or_else(|| {
                 RuntimeErrorKind::UnknownImport { identifier: None }
@@ -518,6 +513,16 @@ impl VirtualMachineState {
         };
         if do_it {
             self.active_frame().instruction_pointer += offset;
+        }
+    }
+
+    /// Execute a local module and store its exports
+    ///
+    /// If the local module has already been loaded, this does nothing.
+    fn load(&mut self, module_id: ModuleId) {
+        if !self.exports.contains_key(&module_id) {
+            // Just push the chunk and it will execute
+            self.push_stack_frame(ChunkId::Module(module_id));
         }
     }
 

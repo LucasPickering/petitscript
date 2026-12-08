@@ -8,8 +8,15 @@ run = "cargo run -p petitscript_cli --"
 
 [tasks.debug]
 description = "Run the debug server and watch for changes"
+usage = """
+flag "--log -l <level>" {
+  help "Log level"
+  default "info"
+  choices "error" "warn" "info" "debug" "trace"
+}
+"""
 run = """
-    watchexec --on-busy-update=restart --shell=none --wrap-process=none \
+RUST_LOG=$usage_log watchexec --on-busy-update=restart --shell=none --wrap-process=none \
     --watch=Cargo.toml --watch=Cargo.lock --watch=src/ --watch=cli/ \
     -- \
     cargo run -p petitscript_cli debug

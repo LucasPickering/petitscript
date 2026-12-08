@@ -69,8 +69,18 @@ impl VirtualMachine {
     }
 
     /// Build a stack trace to the current program location
+    #[cfg(feature = "unstable-debug")]
     pub fn stack_trace(&self) -> StackTrace {
         self.state.stack_trace(&self.world)
+    }
+
+    /// Has the VM stopped running?
+    ///
+    /// This could be caused by hitting the end of the program or hitting an
+    /// error. Once this is `true`, subsequent executions will do nothing.
+    #[cfg(feature = "unstable-debug")]
+    pub fn is_terminated(&self) -> bool {
+        self.state.is_terminated()
     }
 }
 
@@ -88,7 +98,7 @@ struct VirtualMachineState {
     /// interpreter rather than natively, we can separate the two to keep the
     /// types distinct.
     ///
-    /// # Ivariants
+    /// # Invariants
     ///
     /// - Always contains at least one *module* frame while the program is
     ///   running. The bottom frame is always the root module. Once the stack
@@ -139,8 +149,7 @@ impl VirtualMachineState {
 
     /// Execute the program until termination
     fn execute_all(&mut self, world: &World) -> Result<(), RuntimeError> {
-        // We start with the root chunk on the stack. Run until it's popped
-        while !self.call_stack.is_empty() {
+        while !self.is_terminated() {
             self.execute_next(world)?;
         }
         Ok(())
@@ -160,16 +169,14 @@ impl VirtualMachineState {
         // This is the only fallible chunk in here, which allows the error
         // handling to be unitary.
         self.execute_one(world, instruction).map_err(|error| {
-            // Set the PC to an invalid index to prevent further execution
-            self.program_counter = InstructionPointer {
-                chunk: ChunkId::Module(world.program.root_module_id()),
-                index: usize::MAX,
-            };
-            RuntimeError {
+            let error = RuntimeError {
                 error,
                 sources: world.program.sources().clone(),
                 trace: self.stack_trace(world),
-            }
+            };
+            // Clear the call stack to force termination
+            self.call_stack.clear();
+            error
         })?;
 
         // If the PC wasn't modified (i.e. it wasn't a jump), advance it
@@ -440,6 +447,14 @@ impl VirtualMachineState {
     ) -> Result<(), RuntimeErrorKind> {
         let value = self.local(slot).clone();
         self.active_exports().export(identifier.into(), value)
+    }
+
+    /// Has the VM stopped running?
+    ///
+    /// This could be caused by hitting the end of the program or hitting an
+    /// error.
+    fn is_terminated(&self) -> bool {
+        self.call_stack.is_empty()
     }
 
     /// Look up a global value by its identifier

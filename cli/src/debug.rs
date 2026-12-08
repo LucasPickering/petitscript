@@ -8,21 +8,23 @@ use dap::{
     events::{ContinuedEventBody, Event, StoppedEventBody},
     requests::{Command, Request},
     responses::{
-        ContinueResponse, Response, ResponseBody, SetBreakpointsResponse,
-        StackTraceResponse, ThreadsResponse,
+        ContinueResponse, Response, ResponseBody, ResponseMessage,
+        SetBreakpointsResponse, StackTraceResponse, ThreadsResponse,
     },
+    server::Server,
     types::{Capabilities, StoppedEventReason, Thread},
 };
-use petitscript::{Program, Source, VirtualMachine, error::RuntimeError};
+use petitscript::{Program, Source, VirtualMachine};
 use std::{
     collections::HashMap,
     fmt::{self, Display},
-    io::{BufReader, BufWriter},
+    io::{self, BufReader, BufWriter},
     net::{TcpListener, TcpStream},
-    ops::{ControlFlow, Deref, DerefMut},
+    ops::ControlFlow,
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    sync::{Arc, Mutex},
     thread,
+    time::Duration,
 };
 use tracing::{debug, error, info, info_span, warn};
 
@@ -52,13 +54,16 @@ pub fn debug(host: String, port: u16) {
     // Spawn each client on a thread so we can handle multiple at once
     for incoming in listener.incoming() {
         let stream = incoming.unwrap();
-        thread::spawn(move || {
-            // TODO make sure this span is inherited by child threads?
-            let peer_addr = stream.peer_addr().unwrap();
-            let _enter = info_span!("", client = %peer_addr).entered();
-            info!("Connected");
-            DapSession::new(stream).run();
-        });
+        // TODO make sure this span is inherited by child threads?
+        let peer_addr = stream.peer_addr().unwrap();
+        thread::Builder::new()
+            .name(format!("session {peer_addr}"))
+            .spawn(move || {
+                let _enter = info_span!("", client = %peer_addr).entered();
+                info!("Connected");
+                DapSession::run(stream);
+            })
+            .unwrap();
     }
 }
 
@@ -68,53 +73,84 @@ pub fn debug(host: String, port: u16) {
 struct DapSession {
     /// Next breakpoint ID to hand out
     next_breakpoint_id: BreakpointId,
-    server: Server,
+    server: Server<TcpStream, TcpStream>,
     /// VM being debugged
     ///
     /// `None` only during init. Commands other than `launch` will fail if this
     /// is not populated.
     debuggee: Option<Debuggee>,
+    /// Track the most recently reported pause/continue status
+    ///
+    /// This makes it easy to detect when this changes so we can send
+    /// corresponding events to the debugger.
+    last_reported_status: Status,
 }
 
 impl DapSession {
-    fn new(stream: TcpStream) -> Self {
+    /// Start and run a DAP session
+    fn run(stream: TcpStream) {
+        // Read timeout allows us to check the VM state between messages
+        stream
+            .set_read_timeout(Some(Duration::from_millis(1000)))
+            .unwrap();
         // The stream is bi-directional, so we can just clone it for
         // read/write. Docs don't say what could cause a failure
         let read = stream.try_clone().expect("clone should succeed");
         let write = stream;
         let server = Server::new(BufReader::new(read), BufWriter::new(write));
-        Self {
+        let mut session = Self {
             next_breakpoint_id: BreakpointId(0),
             server,
             debuggee: None,
-        }
-    }
+            // Debuggers assume the program starts running
+            last_reported_status: Status::Execute,
+        };
 
-    /// Generate a new breakpoint ID
-    fn next_breakpoint_id(&mut self) -> BreakpointId {
-        let id = self.next_breakpoint_id;
-        self.next_breakpoint_id.0 += 1;
-        id
-    }
+        loop {
+            let request = match session.server.poll_request() {
+                Ok(Some(request)) => request,
+                Ok(None) => break, // Connection closed
+                // Timeouts are intentional. They allow us to periodically check
+                // and report on the VM state between messages.
+                Err(ServerError::IoError(error))
+                    if error.kind() == io::ErrorKind::WouldBlock =>
+                {
+                    // TODO dedupe this call?
+                    session.report_status().expect("TODO");
+                    continue;
+                }
+                Err(error) => {
+                    // Failed to read; try again
+                    error!(%error, "Error reading from client: {error:?}");
+                    continue;
+                }
+            };
 
-    /// Listen for messages and update program state accordingly
-    fn run(mut self) {
-        while let Some(request) = self.server.poll_request().unwrap() {
             // Add attach the request ID to inner traces
-            let _enter =
-                info_span!("request", request_seq = request.seq).entered();
-            match self.handle_request(&request) {
+            let request_seq = request.seq;
+            let _enter = info_span!("request", request_seq).entered();
+            match session.handle_request(request) {
                 Ok(ControlFlow::Continue(())) => {}
                 Ok(ControlFlow::Break(())) => break,
                 Err(error) => {
-                    error!(%error, ?request, "Error handling request");
-                    let response = request.error(&error.to_string());
-                    if let Err(error) = self.server.respond(response) {
+                    // TODO include request in error message
+                    error!(%error, "Error handling request");
+                    let response = Response {
+                        request_seq,
+                        success: false,
+                        message: Some(ResponseMessage::Error(
+                            error.to_string(),
+                        )),
+                        body: None,
+                        error: None,
+                    };
+                    if let Err(error) = session.server.respond(response) {
                         // oopsies...
                         error!(%error, "Error sending error response");
                     }
                 }
             }
+            session.report_status().expect("TODO");
         }
         info!("Disconnected");
     }
@@ -126,10 +162,8 @@ impl DapSession {
     /// less verbose.
     fn handle_request(
         &mut self,
-        request: &Request,
-    ) -> Result<ControlFlow<()>, MessageError> {
-        let started_paused = self.is_paused();
-
+        request: Request,
+    ) -> Result<ControlFlow<()>, RequestError> {
         debug!(?request, "Handling request");
         // Every command must provide a response.
         //
@@ -142,10 +176,12 @@ impl DapSession {
             Command::Initialize(_) => {
                 let body = ResponseBody::Initialize(Capabilities {
                     supports_configuration_done_request: Some(true),
+                    supports_terminate_request: Some(true),
                     ..Default::default()
                 });
-                self.respond(request, body)?;
+                self.server.respond(request.success(body))?;
                 self.server.send_event(Event::Initialized)?;
+                Ok(ControlFlow::Continue(()))
             }
             Command::Launch(launch) => {
                 // TODO no unwrap
@@ -156,36 +192,58 @@ impl DapSession {
                     .as_str()
                     .unwrap();
                 // Parse the program and start a VM
-                let state = Debuggee::launch(path.into())?;
-                self.debuggee = Some(state);
-                self.respond(request, ResponseBody::Launch)?;
+                let debuggee = Debuggee::launch(path.into())?;
+                self.debuggee = Some(debuggee);
+                self.server.respond(request.success(ResponseBody::Launch))?;
+                Ok(ControlFlow::Continue(()))
             }
+            _ => self.handle_request2(request),
+        }
+    }
+
+    /// TODO
+    fn handle_request2(
+        &mut self,
+        request: Request,
+    ) -> Result<ControlFlow<()>, RequestError> {
+        // TODO explain
+        let debuggee =
+            self.debuggee.as_ref().ok_or(RequestError::Uninitialized)?;
+        // Hold onto this lock the entire time we're handling the message
+        // to prevent the VM executing midway through our changes
+        let mut state = debuggee.state.lock().unwrap();
+
+        match &request.command {
+            // Init commands
+            Command::Initialize(_) | Command::Launch(_) => unreachable!("TODO"),
             Command::ConfigurationDone {} => {
-                self.respond(request, ResponseBody::ConfigurationDone)?;
+                self.server.respond(
+                    request.success(ResponseBody::ConfigurationDone),
+                )?;
             }
             Command::Disconnect(_) => {
                 // TODO check params: restart and terminate_debuggee
-                self.respond(request, ResponseBody::Disconnect)?;
+                self.server
+                    .respond(request.success(ResponseBody::Disconnect))?;
                 return Ok(ControlFlow::Break(()));
             }
 
             // Debug control commands
             Command::Continue(_) => {
-                self.debuggee()?.continue_();
-                self.respond(
-                    request,
+                state.continue_();
+                self.server.respond(request.success(
                     ResponseBody::Continue(ContinueResponse {
                         all_threads_continued: None,
                     }),
-                )?;
+                ))?;
             }
             Command::Next(_) => {
-                self.debuggee()?.next();
-                self.respond(request, ResponseBody::Next)?;
+                state.next();
+                self.server.respond(request.success(ResponseBody::Next))?;
             }
             Command::Pause(_) => {
-                self.debuggee()?.pause();
-                self.respond(request, ResponseBody::Pause)?;
+                state.pause();
+                self.server.respond(request.success(ResponseBody::Pause))?;
             }
             Command::SetBreakpoints(breakpoints) => {
                 // Assembly programs are single-source, so we don't need to
@@ -193,23 +251,22 @@ impl DapSession {
                 let breakpoints: Vec<Breakpoint> = breakpoints
                     .breakpoints
                     .iter()
-                    .map(|_| Breakpoint::new(self.next_breakpoint_id(), 0))
+                    .map(|_| {
+                        Breakpoint::new(self.next_breakpoint_id.increment(), 0)
+                    })
                     .collect();
                 // Reply with the created breakpoints
-                self.debuggee()?.set_breakpoints(breakpoints.clone());
-                self.respond(
-                    request,
+                state.set_breakpoints(breakpoints.clone());
+                self.server.respond(request.success(
                     ResponseBody::SetBreakpoints(SetBreakpointsResponse {
-                        breakpoints: breakpoints
-                            .into_iter()
-                            .map(From::from)
-                            .collect(),
+                        breakpoints:
+                            breakpoints.into_iter().map(From::from).collect(),
                     }),
-                )?;
+                ))?;
             }
             Command::StackTrace(_) => {
                 // We don't check the params, just always return all frames
-                let stack_trace = self.debuggee()?.state().vm.stack_trace();
+                let stack_trace = state.vm.stack_trace();
                 let response = ResponseBody::StackTrace(StackTraceResponse {
                     stack_frames: stack_trace
                         .into_iter()
@@ -229,40 +286,69 @@ impl DapSession {
                         .collect(),
                     total_frames: None,
                 });
-                self.respond(request, response)?;
+                self.server.respond(request.success(response))?;
             }
             Command::StepIn(_) => {
                 // Function calls are just instructions, so Step In is the same
                 // as executing the CALL under the cursor
-                self.debuggee()?.next();
-                self.respond(request, ResponseBody::StepIn)?;
+                state.next();
+                self.server.respond(request.success(ResponseBody::StepIn))?;
             }
             Command::StepOut(_) => {
-                self.debuggee()?.step_out();
-                self.respond(request, ResponseBody::StepOut)?;
+                state.step_out();
+                self.server
+                    .respond(request.success(ResponseBody::StepOut))?;
             }
-            Command::Threads {} => self.respond(
-                request,
-                ResponseBody::Threads(ThreadsResponse {
+            Command::Terminate(_) => {
+                state.quit();
+                self.server
+                    .respond(request.success(ResponseBody::Terminate))?;
+            }
+            Command::Threads {} => {
+                let body = ResponseBody::Threads(ThreadsResponse {
                     threads: vec![Thread {
                         id: THREAD_ID,
                         name: "main".into(),
                     }],
-                }),
-            )?,
+                });
+                self.server.respond(request.success(body))?;
+            }
             command => {
                 warn!(?command, "Unknown command");
-                return Err(MessageError::UnknownCommand(Box::new(
+                return Err(RequestError::UnknownCommand(Box::new(
                     command.clone(),
                 )));
             }
         }
 
-        // If the pause state changed, send a message
-        let paused_now = self.is_paused();
-        if started_paused != paused_now {
-            if paused_now {
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// Notify the debugger of the current execution status
+    ///
+    /// If the current status is the same as the last reported status, do
+    /// nothing.
+    fn report_status(&mut self) -> Result<(), ServerError> {
+        let Some(debuggee) = self.debuggee.as_ref() else {
+            return Ok(());
+        };
+        let status = debuggee.state.lock().unwrap().status;
+        if self.last_reported_status == status {
+            return Ok(());
+        }
+
+        match status {
+            Status::Execute | Status::ExecuteOne => {
+                self.server.send_event(Event::Continued(
+                    ContinuedEventBody {
+                        thread_id: THREAD_ID,
+                        all_threads_continued: None,
+                    },
+                ))?;
+            }
+            Status::Pause => {
                 self.server.send_event(Event::Stopped(StoppedEventBody {
+                    // TODO use the correct reason
                     reason: StoppedEventReason::Pause,
                     description: None,
                     thread_id: Some(THREAD_ID),
@@ -271,53 +357,15 @@ impl DapSession {
                     all_threads_stopped: Some(true),
                     hit_breakpoint_ids: None,
                 }))?;
-            } else {
-                self.server.send_event(Event::Continued(
-                    ContinuedEventBody {
-                        thread_id: THREAD_ID,
-                        all_threads_continued: None,
-                    },
-                ))?;
+            }
+            Status::Terminate => {
+                self.server.send_event(Event::Terminated(None))?;
             }
         }
-
-        Ok(ControlFlow::Continue(()))
-    }
-
-    fn is_paused(&self) -> bool {
-        self.debuggee
-            .as_ref()
-            .is_some_and(|debuggee| debuggee.state().paused)
-    }
-
-    /// Respond to a specific request with success
-    fn respond(
-        &mut self,
-        request: &Request,
-        body: ResponseBody,
-    ) -> Result<(), ServerError> {
-        let response = Response {
-            request_seq: request.seq,
-            success: true,
-            message: None,
-            body: Some(body),
-            error: None,
-        };
-        self.server.respond(response)
-    }
-
-    /// Get a mutable reference to state
-    ///
-    /// The debuggee lives inside a mutex, so the returned state should be held
-    /// as short as possible.
-    fn debuggee(
-        &mut self,
-    ) -> Result<impl DerefMut<Target = Debuggee>, MessageError> {
-        self.debuggee.as_mut().ok_or(MessageError::Uninitialized)
+        self.last_reported_status = status;
+        Ok(())
     }
 }
-
-type Server = dap::server::Server<TcpStream, TcpStream>;
 
 /// VM being debugged
 ///
@@ -325,8 +373,6 @@ type Server = dap::server::Server<TcpStream, TcpStream>;
 /// communication. The state is stored in a mutex to be shared between threads.
 #[derive(Clone)]
 struct Debuggee {
-    /// TODO
-    condvar: Arc<Condvar>,
     /// TODO
     state: Arc<Mutex<DebuggeeState>>,
 }
@@ -343,21 +389,22 @@ impl Debuggee {
         info!("Parsed program");
         let world = ENGINE.instantiate(program);
         let vm = world.spawn();
-        let inner = DebuggeeState {
+        let state = DebuggeeState {
             breakpoints: HashMap::new(),
-            error: None,
-            paused: true,
+            status: Status::Pause,
             vm,
         };
         let debuggee = Debuggee {
-            condvar: Arc::new(Condvar::new()),
-            state: Arc::new(Mutex::new(inner)),
+            state: Arc::new(Mutex::new(state)),
         };
 
         // Spawn another thread to run the program
         let d = debuggee.clone();
         // TODO add a tracing span for the thread
-        thread::spawn(move || d.run());
+        thread::Builder::new()
+            .name("debuggee".into())
+            .spawn(move || d.run())
+            .unwrap();
 
         Ok(debuggee)
     }
@@ -366,42 +413,71 @@ impl Debuggee {
     ///
     /// This should be called in a background thread.
     fn run(self) {
-        // We hold one guard the whole time, but it will be released whenever
-        // we're blocked on the condvar.
-        let mut state = self.state.lock().unwrap();
         loop {
-            // This condvar is notified each time the state is modified. If
-            // the VM is still paused, we'll go right back to sleep.
-            state = self.condvar.wait(state).unwrap();
-            if !state.paused {
-                let result = state.vm.execute_next();
-                if let Err(error) = result {
-                    error!("{error:#}");
-                    state.error = Some(error);
-                    break;
+            // We hold one guard the whole time, but it will be released
+            // whenever we're blocked on the condvar.
+            let mut state = self.state.lock().unwrap();
+
+            // If the VM has ended on its own, mark that in our state
+            if state.vm.is_terminated() {
+                state.status = Status::Terminate;
+            }
+
+            let result = match state.status {
+                Status::Execute => state.vm.execute_next(),
+                Status::ExecuteOne => {
+                    let result = state.vm.execute_next();
+                    state.status = Status::Pause;
+                    result
                 }
+                Status::Pause => {
+                    // Throttle the thread while paused
+                    drop(state); // Release the lock first!!
+                    thread::sleep(Duration::from_millis(100));
+                    Ok(())
+                }
+                Status::Terminate => break,
+            };
+
+            if let Err(error) = result {
+                error!("{error:#}");
             }
         }
-    }
 
+        info!("Terminated");
+    }
+}
+
+/// Mutable state for the debuggee
+///
+/// This lives inside a mutex so both threads (DAP and VM) can modify it.
+struct DebuggeeState {
+    /// TODO
+    breakpoints: HashMap<BreakpointId, Breakpoint>,
+    /// Execution status
+    status: Status,
+    /// Spawned program
+    vm: VirtualMachine,
+}
+
+impl DebuggeeState {
     /// Disable the `paused` flag
     ///
     /// If already running, do nothing.
     fn continue_(&mut self) {
-        self.state().paused = false;
+        self.status = Status::Execute;
     }
 
     /// Enable the `paused` flag
     ///
     /// If already paused, do nothing.
     fn pause(&mut self) {
-        self.state().paused = true;
+        self.status = Status::Pause;
     }
 
     /// Execute the next instruction
     fn next(&mut self) {
-        self.state().paused = false;
-        // TODO
+        self.status = Status::ExecuteOne;
     }
 
     /// Step out of the current function call, discarding its stack frame
@@ -409,74 +485,27 @@ impl Debuggee {
     /// This effectively steps "back" to the location where the function was
     /// called. If at the root stack frame, do nothing.
     fn step_out(&mut self) {
-        self.state().paused = false;
         // TODO
     }
 
     /// Set some breakpoints
     fn set_breakpoints(&mut self, breakpoints: Vec<Breakpoint>) {
-        let state_breakpoints = &mut self.state().breakpoints;
         for bp in breakpoints {
             // TODO ignore duplicate breakpoints - communicate that to caller
             info!(breakpoint = %bp, "Set breakpoint");
-            state_breakpoints.insert(bp.id, bp);
+            self.breakpoints.insert(bp.id, bp);
         }
     }
 
-    /// Lock the mutex to get the inner state
-    fn state(&self) -> StateGuard<'_> {
-        StateGuard {
-            guard: self.state.lock().unwrap(),
-            condvar: &self.condvar,
-        }
+    /// Terminate the VM
+    fn quit(&mut self) {
+        self.status = Status::Terminate;
     }
 }
 
-struct DebuggeeState {
-    /// TODO
-    breakpoints: HashMap<BreakpointId, Breakpoint>,
-    /// Error that killed the VM
-    error: Option<RuntimeError>,
-    /// TODO
-    paused: bool,
-    /// Spawned program
-    vm: VirtualMachine,
-}
-
-/// Wrapper for the mutex guard on the state
-///
-/// This automatically notifies the VM thread whenever the guard is dropped so
-/// it can run the VM (if appropriate). There weren't necessarily changes when
-/// the guard was held, but doing it automatically too often is easier than
-/// doing it manually only when it's needed.
-struct StateGuard<'a> {
-    guard: MutexGuard<'a, DebuggeeState>,
-    condvar: &'a Condvar,
-}
-
-impl Deref for StateGuard<'_> {
-    type Target = DebuggeeState;
-
-    fn deref(&self) -> &Self::Target {
-        &self.guard
-    }
-}
-
-impl DerefMut for StateGuard<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.guard
-    }
-}
-
-impl Drop for StateGuard<'_> {
-    fn drop(&mut self) {
-        self.condvar.notify_all();
-    }
-}
-
-/// Error handling a message
+/// Error handling a request
 #[derive(Debug)]
-enum MessageError {
+enum RequestError {
     /// Error parsing/launch a program
     Launch(petitscript::Error),
     /// Error communicating with the client
@@ -488,7 +517,7 @@ enum MessageError {
     UnknownCommand(Box<Command>),
 }
 
-impl Display for MessageError {
+impl Display for RequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Launch(error) => write!(f, "{error}"),
@@ -503,16 +532,29 @@ impl Display for MessageError {
     }
 }
 
-impl From<petitscript::Error> for MessageError {
+impl From<petitscript::Error> for RequestError {
     fn from(error: petitscript::Error) -> Self {
         Self::Launch(error)
     }
 }
 
-impl From<ServerError> for MessageError {
+impl From<ServerError> for RequestError {
     fn from(error: ServerError) -> Self {
         Self::Server(error)
     }
+}
+
+/// VM run/pause status
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Status {
+    /// Do all execution fast zoom
+    Execute,
+    /// Execute a single instruction, then pause
+    ExecuteOne,
+    /// Do not do an execution
+    Pause,
+    /// Terminate the VM and exit its thread
+    Terminate,
 }
 
 /// TODO
@@ -558,3 +600,12 @@ impl From<Breakpoint> for dap::types::Breakpoint {
 /// make further changes to the breakpoint.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 struct BreakpointId(u16);
+
+impl BreakpointId {
+    /// Increment this ID, returning the previous value
+    fn increment(&mut self) -> BreakpointId {
+        let id = *self;
+        self.0 += 1;
+        id
+    }
+}

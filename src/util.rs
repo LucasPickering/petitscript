@@ -80,6 +80,7 @@ pub trait Id: Copy {
     const INITIAL: Self;
 
     /// Increment *this* ID, returning the **previous** value
+    #[must_use]
     fn increment(&mut self) -> Self;
 }
 

@@ -198,16 +198,18 @@ impl DapSession {
                 self.server.respond(request.success(ResponseBody::Launch))?;
                 Ok(ControlFlow::Continue(()))
             }
-            _ => self.handle_request2(request),
+            _ => self.handle_request_inner(request),
         }
     }
 
-    /// TODO
-    fn handle_request2(
+    /// Handle a request while the debuggee is defined
+    ///
+    /// Separating this into its own method simplifies the logic a little. I
+    /// don't love it.
+    fn handle_request_inner(
         &mut self,
         request: Request,
     ) -> Result<ControlFlow<()>, RequestError> {
-        // TODO explain
         let debuggee =
             self.debuggee.as_ref().ok_or(RequestError::Uninitialized)?;
         // Hold onto this lock the entire time we're handling the message
@@ -335,10 +337,9 @@ impl DapSession {
                     },
                 ))?;
             }
-            Status::Pause => {
+            Status::Stopped(reason) => {
                 self.server.send_event(Event::Stopped(StoppedEventBody {
-                    // TODO use the correct reason
-                    reason: StoppedEventReason::Pause,
+                    reason: reason.into(),
                     description: None,
                     thread_id: Some(THREAD_ID),
                     preserve_focus_hint: None,
@@ -380,7 +381,7 @@ impl Debuggee {
         let vm = world.spawn();
         let state = DebuggeeState {
             breakpoints: HashMap::new(),
-            status: Status::Pause,
+            status: Status::Stopped(StoppedReason::Entry),
             vm,
         };
         let debuggee = Debuggee {
@@ -416,10 +417,10 @@ impl Debuggee {
                 Status::Execute => state.vm.execute_next(),
                 Status::ExecuteOne => {
                     let result = state.vm.execute_next();
-                    state.status = Status::Pause;
+                    state.status = Status::Stopped(StoppedReason::Step);
                     result
                 }
-                Status::Pause => {
+                Status::Stopped(_) => {
                     // Throttle the thread while paused
                     drop(state); // Release the lock first!!
                     thread::sleep(Duration::from_millis(100));
@@ -466,7 +467,7 @@ impl DebuggeeState {
     ///
     /// If already paused, do nothing.
     fn pause(&mut self) {
-        self.status = Status::Pause;
+        self.status = Status::Stopped(StoppedReason::Pause);
     }
 
     /// Terminate the VM
@@ -589,9 +590,28 @@ enum Status {
     /// Execute a single instruction, then pause
     ExecuteOne,
     /// Do not do an execution
-    Pause,
+    ///
+    /// Includes the reason why execution was paused.
+    Stopped(StoppedReason),
     /// Terminate the VM and exit its thread
     Terminate,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum StoppedReason {
+    Entry,
+    Pause,
+    Step,
+}
+
+impl From<StoppedReason> for StoppedEventReason {
+    fn from(value: StoppedReason) -> Self {
+        match value {
+            StoppedReason::Entry => StoppedEventReason::Entry,
+            StoppedReason::Pause => StoppedEventReason::Pause,
+            StoppedReason::Step => StoppedEventReason::Step,
+        }
+    }
 }
 
 /// TODO

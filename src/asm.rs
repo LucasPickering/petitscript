@@ -178,7 +178,7 @@ impl Program {
     }
 
     /// Get the sources parsed to make this program
-    pub(crate) fn sources(&self) -> &SourceTable {
+    pub fn sources(&self) -> &SourceTable {
         &self.sources
     }
 

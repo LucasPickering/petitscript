@@ -154,8 +154,13 @@ pub(crate) struct Ast {
     /// [`Self::root`]) to get it. Generally each module will map to a
     /// source, but constructed modules do not have any sources.
     ///
-    /// `IndexMap` preserves insert order. The first module is always the root.
+    /// `IndexMap` preserves insert order.
+    ///
+    /// # Invariants
+    /// - Contains `root_module_id`
     pub(crate) modules: IndexMap<ModuleId, Module>,
+    /// ID of the entrypoint module
+    pub(crate) root_module_id: ModuleId,
     /// Source(s) that were parsed to make this program
     pub(crate) sources: SourceTable,
     /// A debug table of source spans for each node
@@ -180,8 +185,10 @@ impl Ast {
     /// not compile to source code. The annotation step is infallible.
     pub fn build(mut module: Module) -> Self {
         annotate::annotate([&mut module]); // Important!
+        let root_module_id = ModuleId::Constructed;
         Ast {
-            modules: IndexMap::from_iter([(ModuleId::Constructed, module)]),
+            modules: IndexMap::from_iter([(root_module_id, module)]),
+            root_module_id,
             sources: SourceTable::default(),
             spans: SpanTable::default(),
             _private: (),
@@ -217,12 +224,7 @@ impl Ast {
     ///
     /// Panic if the root module isn't in the map. Indicates a compilation bug.
     pub(crate) fn root(&self) -> &Module {
-        self.module(self.root_module_id())
-    }
-
-    /// Get the ID of the entrypoint module
-    pub(crate) fn root_module_id(&self) -> ModuleId {
-        *self.modules.get_index(0).expect("Missing root module").0
+        self.module(self.root_module_id)
     }
 }
 

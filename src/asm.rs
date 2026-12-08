@@ -74,6 +74,8 @@ pub struct Program {
     // Fields brought over from the AST
     /// Parsed local modules
     ast_modules: IndexMap<ModuleId, Module>,
+    /// ID of the entrypoint module
+    root_module_id: ModuleId,
     /// Source(s) that were parsed to make this program
     sources: SourceTable,
     /// A debug table of source spans for each node
@@ -173,8 +175,7 @@ impl Program {
 
     /// Get the ID of the entrypoint module
     pub(crate) fn root_module_id(&self) -> ModuleId {
-        // TODO first module is not necessarily root! store root ID separately
-        *self.modules.get_index(0).expect("Missing root module").0
+        self.root_module_id
     }
 
     /// Get the sources parsed to make this program

@@ -27,14 +27,15 @@ use std::{collections::VecDeque, mem};
 /// compilation. Any invalid code that can be generated procedurally by
 /// directly build an AST can be caught here. For example, duplicate exports.
 pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
-    // Each module gets its own compiler, but they share certain state
     let mut compiler = Compiler::new(&ast);
     compiler.compile_all();
     if compiler.errors.is_empty() {
         Ok(Program {
             modules: compiler.modules,
             functions: compiler.functions,
+            // AST fields
             ast_modules: ast.modules,
+            root_module_id: ast.root_module_id,
             sources: ast.sources,
             spans: ast.spans,
         })
@@ -89,12 +90,12 @@ struct Compiler<'ast> {
 impl<'ast> Compiler<'ast> {
     fn new(ast: &'ast Ast) -> Self {
         let initial_chunk = QueuedChunk::Module {
-            id: ast.root_module_id(),
+            id: ast.root_module_id,
             module: ast.root(),
         };
         Compiler {
             ast,
-            active: ChunkState::default(),
+            active: ChunkState::new(false),
             errors: vec![],
             functions: IndexMap::new(),
             modules: IndexMap::new(),
@@ -106,14 +107,17 @@ impl<'ast> Compiler<'ast> {
     /// Compile until there's nothing left to compile
     fn compile_all(&mut self) {
         while let Some(chunk) = self.queue.pop_front() {
-            // Reset state for the new chunk
-            self.active = ChunkState::default();
             match chunk {
                 QueuedChunk::Module { id, module } => {
+                    // Reset state for the new chunk
+                    self.active = ChunkState::new(false);
                     self.compile(module);
                     self.modules.insert(id, mem::take(&mut self.active.chunk));
                 }
                 QueuedChunk::Function { id, definition } => {
+                    // Reset state for the new chunk
+                    self.active = ChunkState::new(true);
+
                     self.compile(&definition.parameters);
                     self.compile(&definition.body);
 
@@ -330,7 +334,7 @@ enum QueuedChunk<'ast> {
 ///
 /// This encapsulates everything that is tracked per-chunk and reset at the
 /// end of each chunk's compilation.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct ChunkState {
     /// Partially compiled chunk
     ///
@@ -345,6 +349,8 @@ struct ChunkState {
     /// However at runtime, that's achieved via captures rather than scoping.
     /// Therefore, each chunk's scope is independent.
     current_scope: u16,
+    /// Is this chunk a function?
+    is_function: bool,
     /// List of bindings declared in the chunk
     ///
     /// Each local corresponds to a slot on the value stack.
@@ -364,9 +370,14 @@ struct ChunkState {
 }
 
 impl ChunkState {
-    /// Is this chunk a function?
-    fn is_function(&self) -> bool {
-        true // TODO
+    fn new(is_function: bool) -> Self {
+        Self {
+            chunk: Chunk::default(),
+            current_scope: 0,
+            is_function,
+            locals: vec![],
+            node_stack: vec![],
+        }
     }
 }
 
@@ -458,7 +469,7 @@ impl Compile for Statement {
             }
             StatementKind::Return(expression) => {
                 // If not in a function, return is illegal
-                if !compiler.active.is_function() {
+                if !compiler.active.is_function {
                     return Err(ParseErrorKind::IllegalReturn);
                 }
 

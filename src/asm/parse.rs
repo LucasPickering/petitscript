@@ -31,7 +31,7 @@ use crate::{
     ast::{BinaryOperator, Identifier, Literal, NodeId},
     error::{IdentifierError, Report},
     source::{SourceId, SourceTable, Span, SpanTable},
-    util::Id,
+    util::{DisplaySlice, Id},
 };
 use annotate_snippets::{AnnotationKind, Level, Snippet};
 use indexmap::IndexMap;
@@ -61,13 +61,23 @@ pub fn parse(source: Source) -> Result<Program, AssemblyError> {
         }
     };
 
-    Ok(Program {
-        functions: state.functions,
-        modules: state.modules,
-        ast_modules: IndexMap::new(),
-        sources,
-        spans: state.spans,
-    })
+    // Assume the first module is the root
+    if let Some((&root_module_id, _)) = state.modules.first() {
+        Ok(Program {
+            functions: state.functions,
+            modules: state.modules,
+            ast_modules: IndexMap::new(),
+            root_module_id,
+            sources,
+            spans: state.spans,
+        })
+    } else {
+        Err(AssemblyError {
+            error: AssemblyErrorKind::EmptyProgram,
+            span: Span::new(source_id, 0, 0),
+            sources,
+        })
+    }
 }
 
 /// Error parsing PetitScript assembly code
@@ -120,12 +130,15 @@ pub enum AssemblyErrorKind {
     /// Field specified twice in the same field set
     #[error("field `{field}` specified twice")]
     DuplicateField { field: String },
+    /// Program has no chunks
+    #[error("empty program")]
+    EmptyProgram,
     /// Chunk header didn't start with `#m` or `#f`
     #[error("invalid chunk header `{header}`; must start with #m or #f")]
     InvalidChunkHeader { header: String },
     /// Field wasn't in `key=value` form
-    #[error("invalid field `{token}`; must be in form key=value")]
-    InvalidField { token: String },
+    #[error("invalid field `{name}`; must be in form key=value")]
+    InvalidField { name: String },
     /// Error parsing an field value to its type
     #[error(transparent)]
     InvalidFieldValue(Box<dyn StdError + Send + Sync + 'static>),
@@ -138,6 +151,9 @@ pub enum AssemblyErrorKind {
     /// Instruction `NAME` didn't match any known ones
     #[error("unknown instruction `{name}`")]
     UnknownInstruction { name: String },
+    /// Instruction/chunk header given unexpected field(s)
+    #[error("unknown fields {}", DisplaySlice(names))]
+    UnknownFields { names: Vec<String> },
 }
 
 impl From<IdentifierError> for AssemblyErrorKind {
@@ -519,7 +535,7 @@ fn parse_fields<'a, const N: usize>(
     for token in tokens {
         let (key, value) = token.split_once('=').ok_or_else(|| {
             AssemblyErrorKind::InvalidField {
-                token: (*token).into(),
+                name: (*token).into(),
             }
         })?;
         if map.insert(key, value).is_some() {
@@ -537,9 +553,17 @@ fn parse_fields<'a, const N: usize>(
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // Map above ensures the length of values is N
-    // unstable: array::try_map https://github.com/rust-lang/rust/issues/79711
-    Ok(values.try_into().unwrap())
+
+    // Any dangling fields are bad!
+    if map.is_empty() {
+        // Map above ensures the length of values is N
+        // unstable: array::try_map https://github.com/rust-lang/rust/issues/79711
+        Ok(values.try_into().unwrap())
+    } else {
+        Err(AssemblyErrorKind::UnknownFields {
+            names: map.into_keys().map(String::from).collect(),
+        })
+    }
 }
 
 impl FromStr for BinaryOperator {
@@ -736,6 +760,34 @@ POP
         )]);
         assert_eq!(parsed.modules, expected_modules);
         assert_eq!(parsed.functions, IndexMap::new());
+    }
+
+    /// Parse invalid programs
+    #[test_case("", "empty program"; "empty")]
+    #[test_case(
+        "
+#mcnstr
+PUSH_WITERAL literal=0
+        ",
+        "unknown instruction `PUSH_WITERAL`"; "unknown instruction"
+    )]
+    #[test_case(
+        "
+#mcnstr
+PUSH_LITERAL
+        ",
+        "missing field `literal`"; "missing argument"
+    )]
+    #[test_case(
+        "
+#mcnstr
+PUSH_LITERAL literal=0 witeral=0
+        ",
+        "unknown fields [witeral]"; "unknown argument"
+    )]
+    fn parse_program_error(source: &str, expected_error: &str) {
+        let error = Program::parse_asm(source).unwrap_err();
+        assert_eq!(error.to_string(), expected_error);
     }
 
     /// Test the tokenizer

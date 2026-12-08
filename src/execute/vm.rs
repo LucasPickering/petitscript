@@ -126,14 +126,13 @@ struct VirtualMachineState {
 impl VirtualMachineState {
     fn new(root_module_id: ModuleId) -> Self {
         let chunk_id = ChunkId::Module(root_module_id);
-        Self {
-            // Start with an initial frame for the root module
-            call_stack: vec![StackFrame {
-                instruction_pointer: InstructionPointer::new(chunk_id),
-                values: vec![],
-            }],
-            exports: HashMap::from_iter([(root_module_id, Exports::default())]),
-        }
+        let mut state = Self {
+            call_stack: vec![],
+            exports: HashMap::new(),
+        };
+        // Start with an initial frame for the root module
+        state.push_stack_frame(chunk_id);
+        state
     }
 
     /// Execute the program until termination
@@ -179,7 +178,13 @@ impl VirtualMachineState {
         if frame.instruction_pointer.get(&world.program).is_none() {
             // Close out the current chunk
             self.push(Value::Undefined); // Push return value
-            self.return_();
+            self.call_stack.pop();
+
+            // We left the IP pointing to the IMPORT; increment past that. We
+            // may have just popped the last chunk though.
+            if let Some(frame) = &mut self.call_stack.last_mut() {
+                frame.instruction_pointer += 1;
+            }
         }
 
         Ok(())
@@ -303,7 +308,7 @@ impl VirtualMachineState {
 
     /// Get a mutable reference to the [`Exports`] for the current module
     fn active_exports_mut(&mut self) -> &mut Exports {
-        // Find the topmost module on the stack
+        // Find the topmost MODULE on the stack
         let module_id = self
             .call_stack
             .iter()
@@ -620,11 +625,14 @@ impl VirtualMachineState {
     ///
     /// Could be a module *or* function chunk.
     fn push_stack_frame(&mut self, chunk_id: ChunkId) {
-        // TODO push into exports here if it's a module
         self.call_stack.push(StackFrame {
             instruction_pointer: InstructionPointer::new(chunk_id),
             values: vec![],
         });
+        // For new modules, initialize an export map
+        if let ChunkId::Module(module_id) = chunk_id {
+            self.exports.insert(module_id, Exports::default());
+        }
     }
 
     /// Return from the current function
@@ -638,7 +646,7 @@ impl VirtualMachineState {
     fn return_(&mut self) {
         let return_value = self.pop();
         // Pop the call frame, then put the rv back in the parent frame
-        self.call_stack.pop().expect("Call stack empty");
+        self.call_stack.pop();
         self.push(return_value);
         // We left the IP pointing to the CALL/IMPORT; increment past that
         self.active_frame_mut().instruction_pointer += 1;

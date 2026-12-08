@@ -19,6 +19,7 @@ impl Display for Program {
         // some information that's helpful for humans but tossed by the parser
         //
         // Get an iterator of (header, chunk)
+        // TODO enforce the first chunk is the root one
         let iter = self
             .modules
             .iter()

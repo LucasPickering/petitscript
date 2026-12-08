@@ -291,7 +291,6 @@ pub struct Span {
 
 impl Span {
     /// Construct a new span
-    #[cfg(test)]
     pub fn new(
         source_id: SourceId,
         start_offset: u32,

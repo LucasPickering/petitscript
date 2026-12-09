@@ -29,6 +29,7 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
 #[test_case("importLocal.js"; "import_local")]
 #[test_case("importNative.js"; "import_native")]
 #[test_case("json.js"; "json")]
+#[test_case("literals.js"; "literals")]
 #[test_case("operators.js"; "operators")]
 #[test_case("parameterScope.js"; "parameter_scope")]
 #[test_case("propertyAccess.js"; "property_access")]
@@ -36,6 +37,7 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
 // TODO enable recursion test case
 // #[test_case("recursion.js", [("direct", 0), ("mutual", 0)]; "recursion")]
 #[test_case("varargs.js"; "varargs")]
+// TODO add a test for templates
 fn execution(file_name: &'static str) {
     let exports = execute(format!("tests/ps/{file_name}"))
         .unwrap_or_else(|error| panic!("{error:#}"));

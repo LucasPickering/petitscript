@@ -987,8 +987,11 @@ pub enum LogicalOperator {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TernaryConditional {
     pub id: NodeId,
+    /// Condition expression
     pub condition: Box<Expression>,
+    /// Expression to evaluate if `condition` is truthy
     pub true_expression: Box<Expression>,
+    /// Expression to evaluate if `condition` is falsy
     pub false_expression: Box<Expression>,
 }
 

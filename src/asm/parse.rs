@@ -435,24 +435,6 @@ fn parse_instruction(
             let [] = parse_fields(args, [])?;
             InstructionKind::Call
         }
-        "COLLECT_ARRAY" => {
-            let [len, spreads] = parse_fields(args, ["len", "spreads"])?;
-            InstructionKind::CollectArray {
-                len: len.parse()?,
-                spreads: parse_list(spreads)?,
-            }
-        }
-        "COLLECT_OBJECT" => {
-            let [len_properties, len_values, spreads] = parse_fields(
-                args,
-                ["len_properties", "len_values", "spreads"],
-            )?;
-            InstructionKind::CollectObject {
-                len_properties: len_properties.parse()?,
-                len_values: len_values.parse()?,
-                spreads: parse_list(spreads)?,
-            }
-        }
         "EXPORT_DEFAULT" => {
             let [] = parse_fields(args, [])?;
             InstructionKind::ExportDefault
@@ -463,6 +445,18 @@ fn parse_instruction(
             InstructionKind::ExportNamed {
                 identifier: identifier.parse()?,
                 slot: parse_slot(slot)?,
+            }
+        }
+        "INSERT_ARRAY" => {
+            let [spread] = parse_fields(args, ["spread"])?;
+            InstructionKind::InsertArray {
+                spread: spread.parse()?,
+            }
+        }
+        "INSERT_OBJECT" => {
+            let [spread] = parse_fields(args, ["spread"])?;
+            InstructionKind::InsertObject {
+                spread: spread.parse()?,
             }
         }
         "IMPORT_LOCAL" => {
@@ -498,6 +492,10 @@ fn parse_instruction(
                 optional: optional.parse()?,
             }
         }
+        "PUSH_ARRAY" => {
+            let [] = parse_fields(args, [])?;
+            InstructionKind::PushArray
+        }
         "PUSH_FUNCTION" => {
             let [id] = parse_fields(args, ["id"])?;
             InstructionKind::PushFunction(parse_function_id(id)?)
@@ -505,6 +503,10 @@ fn parse_instruction(
         "PUSH_LITERAL" => {
             let [literal] = parse_fields(args, ["literal"])?;
             InstructionKind::PushLiteral(parse_literal(literal)?)
+        }
+        "PUSH_OBJECT" => {
+            let [] = parse_fields(args, [])?;
+            InstructionKind::PushObject
         }
         "PUSH_REFERENCE" => {
             let [reference] = parse_fields(args, ["reference"])?;

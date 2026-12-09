@@ -19,7 +19,6 @@ use std::{
     collections::{HashMap, VecDeque},
     iter,
     ops::AddAssign,
-    vec::Drain,
 };
 
 /// A stack-based virtual machine for executing a compiled PetitScript module
@@ -206,58 +205,24 @@ impl VirtualMachineState {
             InstructionKind::Call => {
                 self.call(world)?;
             }
-            InstructionKind::CollectArray { len, spreads } => {
-                // Elements are sliced off in the order they were pushed, so we
-                // don't need to reverse
-                let mut values = self.pop_n(*len);
-                let mut array = Array::default();
-                for i in 0..*len {
-                    let value = values.next();
-                    // These are optimized to avoid allocations where possible
-                    if spreads.contains(&i) {
-                        let new = value.try_into_array()?;
-                        array = array.concat(new);
-                    } else {
-                        array = array.push(value);
-                    }
-                }
-                drop(values);
-                self.push(array.into());
-            }
-            InstructionKind::CollectObject {
-                len_properties,
-                len_values,
-                spreads,
-            } => {
-                let mut values = self.pop_n(*len_values);
-                let mut object = Object::default();
-                for i in 0..*len_properties {
-                    if spreads.contains(&i) {
-                        let value = values.next();
-                        let new_object = value.try_into_object()?;
-                        object = object.insert_all(new_object);
-                    } else {
-                        let property = values.next();
-                        let value = values.next();
-                        // Make sure *not* to use the Display impl
-                        object = object.insert(property.to_string(), value);
-                    }
-                }
-                drop(values);
-                self.push(object.into());
-            }
-            InstructionKind::ExportDefault => self.export_default()?,
+            InstructionKind::ExportDefault => self.export_default(),
             InstructionKind::ExportNamed {
                 identifier: name,
                 slot,
             } => {
-                self.export_named(name.clone(), *slot)?;
+                self.export_named(name.clone(), *slot);
             }
             InstructionKind::ImportLocal {
                 default,
                 module,
                 names,
             } => self.import(*module, *default, names)?,
+            InstructionKind::InsertArray { spread } => {
+                self.insert_array(*spread)?;
+            }
+            InstructionKind::InsertObject { spread } => {
+                self.insert_object(*spread)?;
+            }
             InstructionKind::Jump { condition, offset } => {
                 self.jump(*condition, *offset);
             }
@@ -268,6 +233,7 @@ impl VirtualMachineState {
             InstructionKind::Property { optional } => {
                 self.property(world, *optional)?;
             }
+            InstructionKind::PushArray => self.push(Array::new().into()),
             InstructionKind::PushFunction(function_id) => {
                 // Look up the function's name so we can attach it to the value
                 let name = world
@@ -289,6 +255,7 @@ impl VirtualMachineState {
                 };
                 self.push(value);
             }
+            InstructionKind::PushObject => self.push(Object::new().into()),
             InstructionKind::PushReference(reference) => {
                 let value = match reference {
                     // This identifier isn't bound to a local, so hopefully it's
@@ -426,19 +393,19 @@ impl VirtualMachineState {
     }
 
     /// Pop the top value and export it as the default
-    fn export_default(&mut self) -> Result<(), RuntimeErrorKind> {
+    fn export_default(&mut self) {
+        // Compiler disallows duplicate default exports, so no need to check
         let value = self.pop();
-        self.active_exports_mut().export_default(value)
+        self.active_exports_mut().default = Some(value);
     }
 
     /// Export a named value
-    fn export_named(
-        &mut self,
-        identifier: Identifier,
-        slot: Slot,
-    ) -> Result<(), RuntimeErrorKind> {
+    fn export_named(&mut self, identifier: Identifier, slot: Slot) {
+        // Compiler disallows duplicate exports, so no need to check
         let value = self.local(slot).clone();
-        self.active_exports_mut().export(identifier.into(), value)
+        self.active_exports_mut()
+            .named
+            .insert(identifier.into(), value);
     }
 
     /// Has the VM stopped running?
@@ -505,6 +472,50 @@ impl VirtualMachineState {
         Ok(())
     }
 
+    /// Pop the active value and push it onto the array underneath
+    ///
+    /// If `spread` is `true`, the popped value must be an array. It will be
+    /// concatenated instead of pushed.
+    fn insert_array(&mut self, spread: bool) -> Result<(), RuntimeErrorKind> {
+        let element = self.pop();
+        let target = self.pop().try_into_array()?;
+        // These will generally use optimistic mutation
+        let target = if spread {
+            let element = element.try_into_array()?;
+            target.concat(element)
+        } else {
+            target.push(element)
+        };
+        self.push(target.into());
+        Ok(())
+    }
+
+    /// Pop the property name and value, and insert them into the object
+    /// underneath
+    ///
+    /// If `spread` is `true`, this pops just a single value and spreads it
+    /// into the object.
+    fn insert_object(&mut self, spread: bool) -> Result<(), RuntimeErrorKind> {
+        // These will generally use optimistic mutation
+        let target = if spread {
+            let Ok(other) = self.pop().try_into_object() else {
+                // For some reason, spreading a non-object value does nothing
+                // instead of erroring. In array literals, a non-array value
+                // errors. ¯\_(ツ)_/¯
+                return Ok(());
+            };
+            let target = self.pop().try_into_object()?;
+            target.insert_all(other)
+        } else {
+            let value = self.pop();
+            let property = self.pop().try_into_string()?;
+            let target = self.pop().try_into_object()?;
+            target.insert(property, value)
+        };
+        self.push(target.into());
+        Ok(())
+    }
+
     /// Jump a fixed number of instructions backward/forward
     fn jump(&mut self, condition: JumpCondition, offset: i16) {
         let value = self.peek();
@@ -535,7 +546,7 @@ impl VirtualMachineState {
         &self.active_frame().values[slot.0]
     }
 
-    /// Get the active value on the stack without moving it
+    /// Get the active stack value without moving it
     fn peek(&self) -> &Value {
         self.active_frame().values.last().expect("TODO")
     }
@@ -544,24 +555,6 @@ impl VirtualMachineState {
     fn pop(&mut self) -> Value {
         // Compiler ensures we never pop more than we push
         self.active_frame_mut().values.pop().expect("Frame empty")
-    }
-
-    /// Pop multiple items off the stack
-    ///
-    /// Values are returned in an iterator with the top element of the stack at
-    /// the *end* of the iterator.
-    ///
-    /// ## Panics
-    ///
-    /// Panics if there's `< n` values in the current frame
-    fn pop_n(&mut self, n: usize) -> StackSlice<'_> {
-        let values = &mut self.active_frame_mut().values;
-        let len = values.len();
-        assert!(
-            n <= len,
-            "Cannot pop {n} values; only {len} in current frame"
-        );
-        StackSlice(values.drain((len - n)..))
     }
 
     /// Get a property from a value
@@ -761,36 +754,6 @@ impl AddAssign<i16> for InstructionPointer {
             .index
             .checked_add_signed(rhs.into())
             .expect("Out-of-bounds jump");
-    }
-}
-
-/// A slice of values drained off the end of the stack
-///
-/// Use this for operations that consume a fixed amount of values. Panics if
-/// too many or too few values are consumed.
-#[derive(Debug)]
-struct StackSlice<'a>(Drain<'a, Value>);
-
-impl StackSlice<'_> {
-    /// Get the next value off the front of the slice
-    ///
-    /// This returns values **in the order in which they were pushed**.
-    ///
-    /// ## Panics
-    ///
-    /// Panics if the slice is empty
-    fn next(&mut self) -> Value {
-        self.0.next().expect("TODO")
-    }
-}
-
-impl Drop for StackSlice<'_> {
-    fn drop(&mut self) {
-        assert!(
-            self.0.len() == 0,
-            "Stack slice has uncollected elements: {:?}",
-            self.0,
-        );
     }
 }
 

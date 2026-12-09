@@ -12,9 +12,9 @@ use crate::{
         ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
         FunctionParameters, Identifier, IdentifierNode, If, ImportDeclaration,
         ImportModuleKind, Literal, LogicalOperation, LogicalOperator, Module,
-        Node, NodeId, ObjectLiteral, ObjectPropertyKind, PropertyAccess,
-        PropertyNameKind, Statement, StatementKind, TernaryConditional,
-        UnaryOperation, Variable,
+        Node, NodeId, ObjectLiteral, ObjectProperty, ObjectPropertyKind,
+        PropertyAccess, PropertyName, PropertyNameKind, Statement,
+        StatementKind, TernaryConditional, UnaryOperation, Variable,
     },
     error::{ParseError, ParseErrorKind, ParseErrors},
     util::Id,
@@ -404,8 +404,10 @@ struct JumpPatch {
 ///
 /// Implementors of `Compile` must be AST [`Node`]s so compile errors and
 /// generated instructions can be traced back to their source spans. However,
-/// Not all `Node` implementors must implement `Compile`. Sometimes it's easiest
+/// not all `Node` implementors must implement `Compile`. Sometimes it's easiest
 /// for a single implementation to handle multiple levels of the AST together.
+/// But in general implementations should be as granular as possible to provide
+/// the best AST-asm mapping.
 trait Compile: Node + Sized {
     /// Compile this node into instructions, returning any errors
     ///
@@ -634,19 +636,43 @@ impl Compile for ArrayLiteral {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        // Evaluate each element
-        let mut spreads = vec![];
-        for (i, element) in self.elements.iter().enumerate() {
-            compiler.compile(&element.expression);
-            if element.spread {
-                spreads.push(i);
-            }
-        }
-        compiler.push(InstructionKind::CollectArray {
-            len: self.elements.len(),
-            spreads: spreads.into(),
-        });
+        compile_array(
+            self.elements
+                .iter()
+                .map(|element| (&element.expression, element.spread)),
+            compiler,
+        );
         Ok(())
+    }
+}
+
+/// TODO
+fn compile_array<'ast>(
+    elements: impl IntoIterator<Item = (&'ast Expression, bool)>,
+    compiler: &mut Compiler<'ast>,
+) {
+    // Generated code will start with an empty array, then incrementally
+    // build it one element at a time.
+    // For [1, ...[2, 3]], generate something like:
+    //
+    // PUSH_ARRAY
+    // PUSH_LITERAL literal=1
+    // INSERT_ARRAY spread=false
+    // PUSH_ARRAY
+    // PUSH_LITERAL literal=2
+    // INSERT_ARRAY spread=false
+    // PUSH_LITERAL literal=3
+    // INSERT_ARRAY spread=false
+    // ; [2,3] <- active
+    // ; [1]
+    // INSERT_ARRAY spread=true
+    // ; [1,2,3] <- active
+
+    compiler.push(InstructionKind::PushArray);
+    // Evaluate each element
+    for (expression, spread) in elements {
+        compiler.compile(expression);
+        compiler.push(InstructionKind::InsertArray { spread });
     }
 }
 
@@ -655,41 +681,74 @@ impl Compile for ObjectLiteral {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        // TODO explain spread stuff
-        let mut len_values = 0;
-        let mut spreads = vec![];
-        // TODO move this into a subnode so the source attribution is better
-        for (i, property) in self.properties.iter().enumerate() {
-            match &property.kind {
-                ObjectPropertyKind::Property {
-                    property,
-                    expression,
-                } => {
-                    // Each of these should push one value
-                    match &property.kind {
-                        PropertyNameKind::Identifier(identifier) => {
-                            compiler.push_literal(identifier.to_literal());
-                        }
-                        PropertyNameKind::Expression(expression) => {
-                            compiler.compile(expression);
-                        }
-                    }
+        // Generated code will start with an empty object, then incrementally
+        // build it one property at a time.
+        // For {a: 1, ...{b: 2}}, generate something like:
+        //
+        // PUSH_OBJECT
+        // PUSH_LITERAL literal="a"
+        // PUSH_LITERAL literal=1
+        // INSERT_OBJECT spread=false
+        // PUSH_OBJECT
+        // PUSH_LITERAL literal="b"
+        // PUSH_LITERAL literal=2
+        // INSERT_OBJECT spread=false
+        // ; {b: 2} <- active
+        // ; {a: 1}
+        // INSERT_OBJECT spread=true
+        // ; {a: 1, b: 2} <- active
 
-                    compiler.compile(expression);
-                    len_values += 2;
-                }
-                ObjectPropertyKind::Spread(expression) => {
-                    compiler.compile(expression);
-                    spreads.push(i);
-                    len_values += 1;
-                }
+        compiler.push(InstructionKind::PushObject);
+
+        // Evaluate each property
+        for property in &self.properties {
+            compiler.compile(property);
+        }
+
+        Ok(())
+    }
+}
+
+impl Compile for ObjectProperty {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
+        let spread = match &self.kind {
+            ObjectPropertyKind::Property {
+                property,
+                expression,
+            } => {
+                compiler.compile(property);
+                compiler.compile(expression);
+                false
+            }
+            ObjectPropertyKind::Spread(expression) => {
+                compiler.compile(expression);
+                true
+            }
+        };
+        compiler.push(InstructionKind::InsertObject { spread });
+        Ok(())
+    }
+}
+
+impl Compile for PropertyName {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
+        // Static properties are pushed as a string literal. We *could* compile
+        // the name directly into the program and save stack space, but it adds
+        // a lot of code for minimal value.
+        match &self.kind {
+            PropertyNameKind::Identifier(identifier) => {
+                compiler.push_literal(identifier.identifier.to_string().into());
+            }
+            PropertyNameKind::Expression(expression) => {
+                compiler.compile(expression);
             }
         }
-        compiler.push(InstructionKind::CollectObject {
-            len_properties: self.properties.len(),
-            len_values,
-            spreads: spreads.into(),
-        });
         Ok(())
     }
 }
@@ -768,18 +827,13 @@ impl Compile for FunctionCall {
         // values will be chucked.
         //
         // Arguments are pushed as a single array value, so we can reuse the
-        // array literal instruction
-        let mut spreads = vec![];
-        for (i, argument) in self.arguments.iter().enumerate() {
-            compiler.compile(&argument.expression);
-            if argument.spread {
-                spreads.push(i);
-            }
-        }
-        compiler.push(InstructionKind::CollectArray {
-            len: self.arguments.len(),
-            spreads: spreads.into(),
-        });
+        // array literal compilation.
+        compile_array(
+            self.arguments
+                .iter()
+                .map(|argument| (&*argument.expression, argument.spread)),
+            compiler,
+        );
         compiler.push(InstructionKind::Call);
 
         // Backpatch the jump offset

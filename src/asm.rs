@@ -299,12 +299,25 @@ pub struct Instruction {
 }
 
 /// Variants of [`Instruction`]
+///
+/// Each instruction defines its expected stack layout before and after
+/// execution. In these diagrams, the top value is the active value.
 #[derive(Debug, PartialEq)]
 pub enum InstructionKind {
     /// Pop the top two values and apply an operation to them
     ///
-    /// Top value is the **right-hand** side, second value is left-hand side.
     /// Result is pushed back onto the stack.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Right-hand operand (any)
+    /// - Left-hand operand (any)
+    ///
+    /// ## After
+    ///
+    /// - Outcome (any)
     BinaryOperation(BinaryOperator),
     /// Push a new call frame and invoke a function
     ///
@@ -314,44 +327,44 @@ pub enum InstructionKind {
     ///
     /// Upon return to the call site, the active slot will hold the return value
     /// of the function.
-    Call,
-    /// Pop `len` values off the stack, put them in an array, and push it back
-    CollectArray {
-        /// Number of elements in the array literal
-        len: usize,
-        /// Indexes of elements that should be spread
-        ///
-        /// The corresponding values must be arrays, or there will be a runtime
-        /// error.
-        spreads: Box<[usize]>,
-    },
-    /// Pop `len` values off the stack, put them in an object, and push it back
     ///
-    /// TODO explain values
-    CollectObject {
-        /// Number of property elements in the input array
-        len_properties: usize,
-        /// Number of *values* pushed onto the stack for this object
-        ///
-        /// Key:value properties push two values (key+value), while spreads
-        /// push just one value. This will be in the range `[len_properties,
-        /// 2*len_properties]`.
-        len_values: usize,
-        /// Indexes of properties that should be spread
-        ///
-        /// The corresponding values must be objects, or there will be a
-        /// runtime error.
-        spreads: Box<[usize]>,
-    },
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Function (function)
+    /// - Arguments (array)
+    ///
+    /// ## After
+    ///
+    /// - Return value (any)
+    Call,
     /// Move the active value to the default export
     ///
-    /// Error if there is already a default export. Because `export default`
-    /// applies to an expression rather than a bound name, this consumes a
-    /// temporary from the stack.
+    /// Because `export default` applies to an expression rather than a bound
+    /// name, this consumes a temporary from the stack.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Value (any)
+    ///
+    /// ## After
+    ///
+    /// None
     ExportDefault,
     /// Copy a local to a named export
     ///
-    /// Error if the name is already exported.
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// None
+    ///
+    /// ## After
+    ///
+    /// None
     ExportNamed {
         /// Name to export: `None` for default, `Some` for named exports
         identifier: Identifier,
@@ -366,6 +379,20 @@ pub enum InstructionKind {
     /// The values are **early-bound**, meaning the compiler statically maps
     /// each imported name to a stack slot. This instruction tells the VM what
     /// order to push the corresponding values onto the stack.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// None
+    ///
+    /// ## After
+    ///
+    /// - Named `n` (any)
+    /// - Named `n - 1` (any)
+    /// - ...
+    /// - Named `0` (any)
+    /// - Default (any)
     ImportLocal {
         /// Import the default export?
         ///
@@ -382,7 +409,60 @@ pub enum InstructionKind {
         /// that same order.
         names: Box<[Identifier]>,
     },
+    /// Insert the active value into an array
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Element (any, array if `spread=true`)
+    /// - Target (array)
+    ///
+    /// ## After
+    ///
+    /// - Target (array)
+    InsertArray {
+        /// Spread the active value into the array?
+        ///
+        /// If `true`, the active value must be an array and it will be
+        /// concatenated to the end of the target array. If
+        spread: bool,
+    },
+    /// Insert a property into an object
+    ///
+    /// The spread value *should* be a an object. Any other value type will
+    /// do nothing.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// If `spread` is `true`:
+    ///
+    /// - Object value (object, any other value type does nothing)
+    /// - Target (object)
+    ///
+    /// If `spread` is `false`:
+    ///
+    /// - Property value (any)
+    /// - Property name (string)
+    /// - Target (object)
+    ///
+    /// ## After
+    ///
+    /// - Target (object)
+    InsertObject { spread: bool },
     /// Jump a fixed number of instructions backward or forward
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Condition value (any, only if `condition!=None`)
+    ///
+    /// ## After
+    ///
+    /// - Condition value (any)
     Jump {
         /// Jump if the condition passes
         ///
@@ -401,43 +481,148 @@ pub enum InstructionKind {
     /// If the module has already been loaded, do nothing. This should be
     /// run before any local import to ensure the module is loaded. It has to
     /// be a separate instruction because loading pushes a new chunk.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// None
+    ///
+    /// ## After
+    ///
+    /// None
     LoadLocal {
         /// ID of the module to import
         module: ModuleId,
     },
     /// Pop the active value
     ///
-    /// The popped value is thrown away.
+    /// The popped value is discarded.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Target value (any)
+    ///
+    /// ## After
+    ///
+    /// None
     Pop,
     /// Get a property from a value
     ///
     /// Active slot holds the property value, the slot under that holds the
     /// target value (e.g. the object).
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Property (string)
+    /// - Target value (any)
+    ///
+    /// ## After
+    ///
+    /// - `target.property` (any)
     Property {
         /// If `true` and the target is nullish, return the target
         ///
         /// If `false` and the target is nullish, return an error.
         optional: bool,
     },
+    /// Push an empty array onto the stack
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// None
+    ///
+    /// ## After
+    ///
+    /// - `[]` (array)
+    PushArray,
     /// Push a function pointer onto the stack
     ///
     /// This will look up the function from the function table and build a
     /// function value from its definition.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// None
+    ///
+    /// ## After
+    ///
+    /// - Function (function)
     PushFunction(FunctionId),
     /// Push a scalar literal value onto the stack
     ///
     /// This only allows scalars for simplicity. Arrays/objects have different
     /// instructions.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// None
+    ///
+    /// ## After
+    ///
+    /// - Value (any)
     PushLiteral(Literal),
+    /// Push an empty object onto the stack
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// None
+    ///
+    /// ## After
+    ///
+    /// - `{}` (object)
+    PushObject,
     /// Copy the value pointed to by a reference into the active slot
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// None
+    ///
+    /// ## After
+    ///
+    /// - Referenced value (any)
     PushReference(Reference),
     /// Return from the current function
     ///
     /// The return value must be in the active slot when this is called.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Return value (any)
+    ///
+    /// ## After
+    ///
+    /// - Return value (any, in previous frame)
     Return,
     /// Pop the top value and apply an operation to it
     ///
     /// Result is pushed back onto the stack.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Operand (any)
+    ///
+    /// ## After
+    ///
+    /// - Outcome (any)
     UnaryOperation(UnaryOperator),
 }
 

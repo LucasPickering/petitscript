@@ -321,43 +321,6 @@ impl Exports {
         self.named
             .insert(name.clone(), Function::native(name, function).into());
     }
-
-    /// Set a named exported value
-    ///
-    /// Return an error if the name is already exported.
-    pub(crate) fn export(
-        &mut self,
-        name: String,
-        value: Value,
-    ) -> Result<(), RuntimeErrorKind> {
-        use indexmap::map::Entry;
-
-        match self.named.entry(name) {
-            Entry::Vacant(entry) => {
-                entry.insert(value);
-                Ok(())
-            }
-            Entry::Occupied(entry) => Err(RuntimeErrorKind::AlreadyExported {
-                name: entry.key().clone(),
-            }),
-        }
-    }
-
-    /// Set the default exported value
-    ///
-    /// Return an error if there is already a default export.
-    pub(crate) fn export_default(
-        &mut self,
-        value: Value,
-    ) -> Result<(), RuntimeErrorKind> {
-        if self.default.is_some() {
-            return Err(RuntimeErrorKind::AlreadyExported {
-                name: "(default)".into(),
-            });
-        }
-        self.default = Some(value);
-        Ok(())
-    }
 }
 
 impl Display for Exports {

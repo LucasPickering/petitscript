@@ -113,25 +113,6 @@ impl Display for InstructionKind {
                 ("BINARY", &[("op", op.to_string())])
             }
             InstructionKind::Call => ("CALL", &[]),
-            InstructionKind::CollectArray { len, spreads } => (
-                "COLLECT_ARRAY",
-                &[
-                    ("len", len.to_string()),
-                    ("spreads", DisplaySlice(spreads).to_string()),
-                ],
-            ),
-            InstructionKind::CollectObject {
-                len_properties,
-                len_values,
-                spreads,
-            } => (
-                "COLLECT_OBJECT",
-                &[
-                    ("len_properties", len_properties.to_string()),
-                    ("len_values", len_values.to_string()),
-                    ("spreads", DisplaySlice(spreads).to_string()),
-                ],
-            ),
             InstructionKind::ExportDefault => ("EXPORT_DEFAULT", &[]),
             InstructionKind::ExportNamed { identifier, slot } => (
                 "EXPORT_NAMED",
@@ -152,6 +133,12 @@ impl Display for InstructionKind {
                     ("names", DisplaySlice(names).to_string()),
                 ],
             ),
+            InstructionKind::InsertArray { spread } => {
+                ("INSERT_ARRAY", &[("spread", spread.to_string())])
+            }
+            InstructionKind::InsertObject { spread } => {
+                ("INSERT_OBJECT", &[("spread", spread.to_string())])
+            }
             InstructionKind::Jump { condition, offset } => (
                 "JUMP",
                 &[
@@ -166,12 +153,14 @@ impl Display for InstructionKind {
             InstructionKind::Property { optional } => {
                 ("PROPERTY", &[("optional", optional.to_string())])
             }
+            InstructionKind::PushArray => ("PUSH_ARRAY", &[]),
             InstructionKind::PushFunction(function_id) => {
                 ("PUSH_FUNCTION", &[("id", function_id.to_string())])
             }
             InstructionKind::PushLiteral(value) => {
                 ("PUSH_LITERAL", &[("literal", value.to_string())])
             }
+            InstructionKind::PushObject => ("PUSH_OBJECT", &[]),
             InstructionKind::PushReference(reference) => {
                 ("PUSH_REFERENCE", &[("reference", reference.to_string())])
             }

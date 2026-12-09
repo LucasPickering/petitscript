@@ -513,12 +513,9 @@ impl DebuggeeState {
                             ..Default::default()
                         };
                         // Map to lines/columns
-                        let span = sources.qualify(span);
-                        (
-                            Some(dap_source),
-                            span.start_line.into(),
-                            span.end_line.into(),
-                        )
+                        let (line, column) =
+                            source.to_position(span.start_offset).unwrap();
+                        (Some(dap_source), line.into(), column.into())
                     })
                     .unwrap_or((None, 0, 0));
                 dap::types::StackFrame {

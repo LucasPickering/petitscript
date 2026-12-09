@@ -21,34 +21,35 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &["js", "ts"];
 
 /// Source code provider
 ///
-/// This provides PetitScript source code. All variants store the loaded code,
-/// so any fallible processes (e.g. loading from a file) happen during
-/// *construction*. Storing the full code could use a lot of memory, but PS
-/// programs should generally be small. Storing it makes error reporting later
-/// much easier.
+/// This provides PetitScript source code. Source creation loads and stores the
+/// full source code, so any fallible processes (e.g. loading from a file)
+/// happen during *construction*. Storing the full code could use a lot of
+/// memory, but PS programs should generally be small. Storing it makes error
+/// reporting later much easier.
 ///
 /// # Cloning
 ///
 /// Cloning is cheap because source code is stored via `Arc<str>`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Source {
-    /// Source code from a string
-    String {
-        text: Arc<str>,
-        /// Root directory for imports
-        ///
-        /// Defaults to the current working directory for [`Self::raw`].
-        root: PathBuf,
-    },
-    /// Source code loaded from a file
-    File {
-        /// Descriptive name derived from the path
-        name: String,
-        /// Path to the file that this was loaded from
-        path: PathBuf,
-        /// Full text of the file
-        text: Arc<str>,
-    },
+pub struct Source {
+    /// Additional variant-specific fields
+    kind: SourceKind,
+    /// Full source text
+    text: Arc<str>,
+    /// Byte offset for the first character of each line
+    ///
+    /// This maps it easy to map between line/column positions and byte
+    /// offsets.
+    ///
+    /// First element (index 0) is the start of the first line (always 0),
+    /// second (index 1) is the index *after* the first `\n`, and so on. If
+    /// the final character is a `\n`, then **the last index will be
+    /// out-of-bounds.**
+    ///
+    /// # Invariants
+    ///
+    /// - Values are sorted ascending
+    line_starts: Arc<[u32]>,
 }
 
 impl Source {
@@ -60,19 +61,41 @@ impl Source {
             error,
         })?;
         let name = path.normalize().display().to_string();
-        Ok(Self::File {
-            name,
-            path: path.to_owned(),
+        let line_starts = Self::build_line_starts(&text);
+        Ok(Self {
+            kind: SourceKind::File {
+                name,
+                path: path.to_owned(),
+            },
             text: text.into(),
+            line_starts,
         })
     }
 
     /// Read source code from a string
     pub fn raw(text: impl Into<Arc<str>>) -> Self {
-        Self::String {
-            text: text.into(),
-            root: env::current_dir().unwrap(), // TODO handle this error?
+        let text = text.into();
+        let line_starts = Self::build_line_starts(&text);
+        Self {
+            kind: SourceKind::String,
+            text,
+            line_starts,
         }
+    }
+
+    /// Find the start of each line in the text
+    fn build_line_starts(text: &str) -> Arc<[u32]> {
+        text.char_indices()
+            .filter_map(|(i, c)| {
+                if i == 0 {
+                    Some(0)
+                } else if c == '\n' {
+                    Some(i as u32 + 1)
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     /// Descriptive name for this source
@@ -80,9 +103,9 @@ impl Source {
     /// The name is used in user-facing output (such as errors), so it's
     /// readable rather than specific.
     pub fn name(&self) -> &str {
-        match self {
-            Self::String { .. } => "<source>",
-            Self::File { name, .. } => name,
+        match &self.kind {
+            SourceKind::String => "<source>",
+            SourceKind::File { name, .. } => name,
         }
     }
 
@@ -90,9 +113,24 @@ impl Source {
     ///
     /// Return `None` if the source isn't a file.
     pub fn path(&self) -> Option<&Path> {
-        match self {
-            Self::String { .. } => None,
-            Self::File { path, .. } => Some(path),
+        match &self.kind {
+            SourceKind::String => None,
+            SourceKind::File { path, .. } => Some(path),
+        }
+    }
+
+    /// Get the path to which local imports are relative
+    ///
+    /// For file sources, this is the source's parent directory. For raw
+    /// sources, it's the current working directory.
+    pub fn import_root(&self) -> PathBuf {
+        match &self.kind {
+            SourceKind::String => {
+                env::current_dir().expect("TODO handle error")
+            }
+            SourceKind::File { path, .. } => {
+                path.parent().expect("TODO handle error").to_owned()
+            }
         }
     }
 
@@ -101,10 +139,7 @@ impl Source {
     /// Source code is preloaded during source creation, so this is cheap and
     /// infallible.
     pub fn text(&self) -> &str {
-        match self {
-            Self::String { text, .. } => text,
-            Self::File { text, .. } => text,
-        }
+        &self.text
     }
 
     /// Parse and compile this source code into a [`Program`]
@@ -118,6 +153,39 @@ impl Source {
     /// Return an error if the program is syntactically invalid.
     pub fn parse(self) -> Result<Program, ParseErrors> {
         Program::parse(self)
+    }
+
+    /// Convert a line/column position in the source text to a byte offset
+    ///
+    /// `line` and `column` are 1-indexed. Return `None` if the position isn't
+    /// in the text.
+    pub fn to_offset(&self, line: u32, column: u32) -> Option<u32> {
+        // Position is 1-indexed, so a 0 doesn't exist anywhere
+        if line == 0 || column == 0 {
+            return None;
+        }
+        let line_start = self.line_starts.get(line as usize - 1)?;
+        Some(line_start + column - 1)
+    }
+
+    /// Convert a byte offset in the source text to `(line, column)`
+    ///
+    /// `line` and `column` are 1-indexed. Return `None` if `offset` is greater
+    /// than the text length.
+    pub fn to_position(&self, offset: u32) -> Option<(u32, u32)> {
+        if offset as usize >= self.text.len() {
+            return None;
+        }
+
+        // The found index will be 0-BASED!!
+        let position = match self.line_starts.binary_search(&offset) {
+            // The offset is a line start
+            Ok(line) => (line as u32 + 1, 1),
+            // The index is for the line *after* the target one, so we don't
+            // need a +1
+            Err(line) => (line as u32, offset - self.line_starts[line - 1] + 1),
+        };
+        Some(position)
     }
 }
 
@@ -133,6 +201,20 @@ impl From<String> for Source {
     fn from(text: String) -> Self {
         Self::raw(text)
     }
+}
+
+/// Descriptor of how a [`Source`] was loaded
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum SourceKind {
+    /// Source code from a string
+    String,
+    /// Source code loaded from a file
+    File {
+        /// Descriptive name derived from the path
+        name: String,
+        /// Path to the file that this was loaded from
+        path: PathBuf,
+    },
 }
 
 /// Cheap ID for a specific [`Source`] in a [`SourceTable`]
@@ -212,42 +294,16 @@ impl SourceTable {
     ///
     /// # Panics
     ///
-    /// Panic if the span's source isn't in the table, or if the start/end
-    /// offset is out of bounds of that source's text.
-    #[cfg(feature = "unstable-debug")]
-    pub fn qualify(&self, span: Span) -> QualifiedSpan {
-        let text = self.get(span.source_id).text();
-        // Lines/columns are 1-indexed, because reasons
-        let mut line = 1;
-        let mut column = 1;
-        let mut start_line = 0;
-        let mut start_column = 0;
-        let mut end_line = 0;
-        let mut end_column = 0;
-        for (index, c) in text.char_indices() {
-            let index = index as u32;
-            if index == span.start_offset {
-                start_line = line;
-                start_column = column;
-            }
-            if index == span.end_offset {
-                end_line = line;
-                end_column = column;
-            }
-            if index > span.end_offset {
-                break;
-            }
-
-            // Reset at the end of the line
-            if c == '\n' {
-                line += 1;
-                column = 1;
-            } else {
-                column += 1;
-            }
-        }
-
-        QualifiedSpan {
+    /// Panic if the start/end offset is out of bounds of the source's text.
+    pub fn qualify(&self, span: Span) -> PositionSpan {
+        let source = self.get(span.source_id);
+        let (start_line, start_column) = source
+            .to_position(span.start_offset)
+            .expect("Span start out of bounds");
+        let (end_line, end_column) = source
+            .to_position(span.end_offset)
+            .expect("Span end out of bounds");
+        PositionSpan {
             start_line,
             start_column,
             end_line,
@@ -311,12 +367,11 @@ impl Span {
     }
 }
 
-/// A range of source code, mapped to lines/columns
+/// A range of source code specifies as **1-indexed** line/column
 ///
 /// This format is suitable for error printing.
-#[cfg(feature = "unstable-debug")]
 #[derive(Debug)]
-pub struct QualifiedSpan {
+pub struct PositionSpan {
     /// 1-indexed line where the span starts (inclusive)
     pub start_line: u32,
     /// 1-indexed column where the span starts (inclusive)
@@ -350,5 +405,37 @@ impl SpanTable {
             inserted.is_none(),
             "AST node {id:?} already has an entry in the span table"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::property_test;
+
+    /// Property test for `LineMap`
+    ///
+    /// - Never panics
+    /// - `to_offset()` and `to_position()` are inverses. For any given offset,
+    ///   converting to position and back gives the original offset.
+    /// - `line` and `column` returned by `to_position()` are always `>0`
+    /// - If the generated `offset` is out of bounds for the text,
+    ///   `to_position()` returns `None`
+    #[property_test]
+    fn line_map_prop(
+        // Offset can be greater than the string length to make sure we cover
+        // the out-of-bounds case
+        #[strategy = r"[\w\s\p{Cyrillic}]{0,50}"] text: String,
+        #[strategy = 0..700u32] offset: u32,
+    ) {
+        let source = Source::raw(text);
+        if offset as usize >= source.text().len() {
+            assert_eq!(source.to_position(offset), None);
+        } else {
+            let (line, column) = source.to_position(offset).unwrap();
+            assert!(line > 0, "line should be 1-indexed");
+            assert!(column > 0, "column should be 1-indexed");
+            assert_eq!(source.to_offset(line, column), Some(offset));
+        }
     }
 }

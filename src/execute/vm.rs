@@ -666,7 +666,11 @@ impl VirtualMachineState {
                 let instruction = ip.get(program);
                 let location = instruction
                     .and_then(|instruction| spans.get(instruction.source_node));
-                StackTraceFrame { location, name }
+                StackTraceFrame {
+                    location,
+                    name,
+                    values: frame.values.clone(),
+                }
             })
             .collect();
         StackTrace::new(frames)

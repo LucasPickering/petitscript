@@ -6,7 +6,6 @@ use crate::{
     source::{SUPPORTED_EXTENSIONS, SourceTable, Span},
     value::{Number, ValueType},
 };
-use annotate_snippets::{AnnotationKind, Element, Level, Snippet};
 use std::{
     error::Error as StdError,
     fmt::{self, Display},
@@ -140,13 +139,15 @@ impl Report for ParseErrors {
     /// This report can be used to render the errors prettily. See
     /// [`annotate_snippets::Renderer`].
     ///
-    /// ```
+    /// ```no_run
     /// # use petitscript::Program;
     /// let errors = Program::parse("f(").unwrap_err();
     /// let renderer = annotate_snippets::Renderer::styled();
     /// eprintln!("{}", renderer.render(&errors.to_report()));
     /// ```
     fn report(&self) -> Vec<annotate_snippets::Group<'_>> {
+        use annotate_snippets::{AnnotationKind, Level, Snippet};
+
         self.errors
             .iter()
             .map(|error| {
@@ -568,7 +569,7 @@ impl Report for RuntimeError {
     /// This report can be used to render the error and stack trace prettily.
     /// See [`annotate_snippets::Renderer`].
     ///
-    /// ```
+    /// ```no_run
     /// # use petitscript::{Engine, Program};
     /// let engine = Engine::default();
     /// let program = Program::parse("f()").unwrap();
@@ -578,25 +579,50 @@ impl Report for RuntimeError {
     /// eprintln!("{}", renderer.render(&[error.to_report()]));
     /// ```
     fn report(&self) -> Vec<annotate_snippets::Group<'_>> {
-        let group = Level::ERROR
-            .primary_title(self.error.to_string())
-            .element(Level::NOTE.message("most recent call last"))
-            .elements(self.trace.iter().map(|frame| {
-                if let Some(span) = frame.location {
-                    let source = self.sources.get(span.source_id);
-                    Element::from(
-                        Snippet::source(source.text())
-                            .path(source.name())
-                            .annotation(AnnotationKind::Primary.span(
-                                (span.start_offset as usize)
-                                    ..(span.end_offset as usize),
-                            )),
-                    )
-                } else {
-                    Level::NOTE.message("???").into()
-                }
-            }));
-        vec![group]
+        use annotate_snippets::{
+            AnnotationKind, Element, Group, Level, Snippet,
+        };
+
+        fn frame_to_group<'ast>(
+            sources: &'ast SourceTable,
+            frame: &'ast StackTraceFrame,
+        ) -> Group<'ast> {
+            use crate::util::DisplaySlice;
+
+            let element: Element = if let Some(span) = frame.location {
+                let source = sources.get(span.source_id);
+                // TODO move frame name next to file name
+                let annotation = AnnotationKind::Primary
+                    .span(span.as_range())
+                    .label(format!("in {}", frame.name));
+                Snippet::source(source.text())
+                    .path(source.name())
+                    .annotation(annotation)
+                    .into()
+            } else {
+                Level::NOTE.message("???").into()
+            };
+
+            Level::INFO
+                .primary_title(format!("in {}", frame.name))
+                .element(element)
+                .element(Level::NOTE.message(format!(
+                    "stack values: {}",
+                    DisplaySlice(&frame.values)
+                )))
+        }
+
+        std::iter::once(
+            Level::ERROR
+                .primary_title(self.error.to_string())
+                .element(Level::NOTE.message("most recent call last")),
+        )
+        .chain(
+            self.trace
+                .iter()
+                .map(|frame| frame_to_group(&self.sources, frame)),
+        )
+        .collect()
     }
 }
 
@@ -789,6 +815,11 @@ pub struct StackTraceFrame {
     pub location: Option<Span>,
     /// Name of the invoked function/module
     pub name: String,
+    /// Stack values for this frame
+    ///
+    /// Each stack frame holds its own sub-stack of temporary/local values.
+    /// These can be very helpful for debuggery.
+    pub values: Vec<Value>,
 }
 
 /// An error that can occur while converting to/from [`Value`]

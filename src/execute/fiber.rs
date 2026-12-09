@@ -156,6 +156,7 @@ impl<'world> Fiber<'world> {
                 StackTraceFrame {
                     location: span,
                     name,
+                    values: vec![], // TODO
                 }
             })
             .collect();

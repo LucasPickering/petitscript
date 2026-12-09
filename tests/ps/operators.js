@@ -30,7 +30,7 @@ export default {
   or_left: true || null.x,
   or_right: false || 3,
   nullish_left: 3 ?? null.x,
-  nullishright: null ?? 3,
+  nullish_right: null ?? 3,
 
   // ternary
   ternary_false: false ? null.x : 3,
@@ -61,7 +61,7 @@ export const expected = {
   or_left: true,
   or_right: 3,
   nullish_left: 3,
-  nullishright: 3,
+  nullish_right: 3,
   ternary_false: 3,
   ternary_true: 3,
 };

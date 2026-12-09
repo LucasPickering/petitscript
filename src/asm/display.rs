@@ -6,8 +6,8 @@
 use crate::{
     Program,
     asm::{
-        ChunkId, FunctionId, ImportModule, Instruction, InstructionKind,
-        JumpCondition, ModuleId, Reference, Slot,
+        CaptureSlot, ChunkId, FunctionId, ImportModule, Instruction,
+        InstructionKind, JumpCondition, ModuleId, Reference, Slot,
     },
     util::DisplaySlice,
 };
@@ -35,12 +35,14 @@ impl Display for Program {
                 (format!("{id} ; {name}", id = ChunkId::Module(*id)), chunk)
             })
             .chain(self.functions.values().map(|function| {
+                // TODO print out captures
                 let header = format!(
-                    "{id} name={name} arity={arity} rest={rest}",
+                    "{id} name={name} arity={arity} rest={rest} captures={captures}",
                     id = ChunkId::Function(function.id),
                     name = function.name.as_deref().unwrap_or(""),
                     arity = function.arity,
-                    rest = function.rest
+                    rest = function.rest,
+                    captures = DisplaySlice(&function.captures),
                 );
                 (header, &function.chunk)
             }));
@@ -208,6 +210,7 @@ impl Display for JumpCondition {
 impl Display for Reference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Reference::Capture(index) => write!(f, "!{index}"),
             Reference::Global(identifier) => write!(f, "{identifier}"),
             Reference::Local(slot) => write!(f, "{slot}"),
         }
@@ -218,5 +221,11 @@ impl Display for Slot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The @ is critical to distinguish slots from identifiers
         write!(f, "@{}", self.0)
+    }
+}
+
+impl Display for CaptureSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "-{}{}", self.frame_offset, self.slot)
     }
 }

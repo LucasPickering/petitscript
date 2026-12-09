@@ -224,12 +224,24 @@ impl From<SourceId> for ModuleId {
 }
 
 /// Unique identifier for a chunk in a program
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ChunkId {
     /// Main chunk of a module
     Module(ModuleId),
     /// Function chunk
     Function(FunctionId),
+}
+
+impl From<ModuleId> for ChunkId {
+    fn from(module_id: ModuleId) -> Self {
+        Self::Module(module_id)
+    }
+}
+
+impl From<FunctionId> for ChunkId {
+    fn from(function_id: FunctionId) -> Self {
+        Self::Function(function_id)
+    }
 }
 
 /// Unique ID for a function
@@ -258,6 +270,13 @@ pub struct CompiledFunction {
     pub arity: usize,
     /// Is the final parameters a `...` arg?
     pub rest: bool,
+    /// Locals captured in this function body
+    ///
+    /// Each referenced local must be visible where the function is defined.
+    /// The compiler tells the VM which slots need to be captured. The VM will
+    /// find those values, clone them, and store them in the created function
+    /// object.
+    pub captures: Vec<CaptureSlot>,
     /// Body code
     pub chunk: Chunk,
 }
@@ -679,6 +698,8 @@ pub enum JumpCondition {
 #[derive(Debug, PartialEq)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub enum Reference {
+    /// TODO
+    Capture(usize),
     /// Reference a global value by identifier
     ///
     /// Globals are defined by the engine which is not available during parse,
@@ -700,3 +721,17 @@ pub enum Reference {
 #[derive(Copy, Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct Slot(pub usize);
+
+/// Pointer to a local in an ancestor stack frame
+///
+/// This is used to point to captures values when building a function object.
+#[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
+pub struct CaptureSlot {
+    /// Number of frames *back*
+    ///
+    /// `1` for parent, `2` for grandparent, etc.
+    pub frame_offset: usize,
+    /// Slot within the ancestor frame
+    pub slot: Slot,
+}

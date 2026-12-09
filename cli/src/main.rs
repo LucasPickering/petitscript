@@ -3,7 +3,9 @@ mod debug;
 
 use annotate_snippets::Renderer;
 use clap::Parser;
-use petitscript::{Engine, Program, Source, error::Error};
+use petitscript::{
+    Engine, Exports, Program, Source, error::Error, value::Number,
+};
 use std::{
     env,
     ffi::OsStr,
@@ -18,7 +20,14 @@ use tracing_subscriber::{
     util::SubscriberInitExt,
 };
 
-static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
+static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
+    let mut exports = Exports::default();
+    exports.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+    Engine::builder()
+        .with_stdlib()
+        .with_native_module("math", exports)
+        .build()
+});
 
 /// PetitScript compiler and executor
 #[derive(Parser)]

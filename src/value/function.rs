@@ -42,9 +42,15 @@ impl Function {
     /// Create a new function
     ///
     /// A "user" function is a function defined in PetitScript, as opposed to a
-    /// "native" function that's defined in Rust. TODO rename to `new`?
-    pub(crate) fn user_vm(id: FunctionId, name: Option<Arc<str>>) -> Self {
-        Self(Box::new(FunctionInner::UserVm { id, name }))
+    /// "native" function that's defined in Rust.
+    ///
+    /// TODO rename to `user`
+    pub(crate) fn user_vm(
+        id: FunctionId,
+        name: Option<Arc<str>>,
+        captures: Captures2,
+    ) -> Self {
+        Self(Box::new(FunctionInner::UserVm { id, name, captures }))
     }
 
     /// Create a new native function
@@ -160,6 +166,26 @@ pub(crate) enum FunctionInner {
         ///
         /// `None` for anonymous functions.
         name: Option<Arc<str>>,
+        /// Values closed over by this function
+        ///
+        /// This captures every value referenced by the function body but
+        /// defined outside it (except globals). The order matches the lexical
+        /// ordering of each value usage. Values referenced multiple times will
+        /// only be captured once each.
+        ///
+        /// In this example, `captures` will be `[1, 2]`. When this function is
+        /// called, the runtime will unpack the captures onto the stack
+        /// *before* the function parameters, allowing them to be referenced
+        /// within parameter's init expressions.
+        ///
+        /// ```notrust
+        /// const a = 1;
+        /// const b = 2;
+        /// const f = () => {
+        ///   return a + b + a;
+        /// };
+        /// ```
+        captures: Captures2,
     },
 
     /// A function defined in Rust
@@ -205,6 +231,14 @@ pub(crate) enum FunctionInner {
         receiver: Box<Value>,
     },
 }
+
+/// List of values captured in a closure
+///
+/// Like all values, this is list is immutable. The `Arc<[Value]>` makes it
+/// smaller and cheaper to clone than a `Vec`.
+///
+/// TODO rename
+pub type Captures2 = Arc<[Value]>;
 
 /// A set of captured values for a closure
 #[derive(Clone, Debug, Default, PartialEq)]

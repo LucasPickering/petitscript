@@ -3,8 +3,9 @@
 use crate::{
     Program,
     asm::{
-        Ast, Chunk, CompiledFunction, FunctionId, ImportModule, Instruction,
-        InstructionKind, JumpCondition, ModuleId, Reference, Slot,
+        Ast, CaptureSlot, Chunk, ChunkId, CompiledFunction, FunctionId,
+        ImportModule, Instruction, InstructionKind, JumpCondition, ModuleId,
+        Reference, Slot,
     },
     ast::{
         ArrayLiteral, BinaryOperation, Binding, BindingKind, Block,
@@ -21,7 +22,7 @@ use crate::{
     util::Id,
 };
 use indexmap::IndexMap;
-use std::{collections::VecDeque, mem};
+use std::collections::VecDeque;
 
 /// Compile a parsed program into a VM assembly program
 ///
@@ -32,9 +33,44 @@ pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
     let mut compiler = Compiler::new(&ast);
     compiler.compile_all();
     if compiler.errors.is_empty() {
+        // Split chunks into module vs function
+        let (modules, functions) = compiler.compiled.into_values().fold(
+            (IndexMap::new(), IndexMap::new()),
+            |(mut modules, mut functions), todo| {
+                match todo {
+                    CompilationUnit::Module {
+                        id, state: fred, ..
+                    } => {
+                        modules.insert(id, fred.chunk);
+                    }
+                    CompilationUnit::Function {
+                        id,
+                        captures,
+                        name,
+                        arity,
+                        rest,
+                        state: fred,
+                        ..
+                    } => {
+                        // Finalize the function
+                        let function = CompiledFunction {
+                            id,
+                            name,
+                            arity,
+                            rest,
+                            captures,
+                            chunk: fred.chunk,
+                        };
+                        functions.insert(id, function);
+                    }
+                }
+                (modules, functions)
+            },
+        );
+
         Ok(Program {
-            modules: compiler.modules,
-            functions: compiler.functions,
+            modules,
+            functions,
             // AST fields
             ast_modules: ast.modules,
             root_module_id: ast.root_module_id,
@@ -60,19 +96,18 @@ struct Compiler<'ast> {
     /// AST being compiled
     ast: &'ast Ast,
     /// Compilation state for the chunk currently being compiled
-    active: ChunkState,
+    ///
+    /// `None` only between chunks.
+    active_unit: Option<CompilationUnit>,
+    /// Chunks that we've *finished* compiling
+    ///
+    /// This will be split into functions+modules after everything is compiled.
+    compiled: IndexMap<ChunkId, CompilationUnit>,
     /// Error(s) that have occurred during compilation
     ///
     /// If this is non-empty at the end of compilation, the compilation will
     /// fail.
     errors: Vec<ParseError>,
-    /// Compiled functions
-    functions: IndexMap<FunctionId, CompiledFunction>,
-    /// Compiled modules
-    ///
-    /// Each module is just its main chunk. Functions are stored in the global
-    /// function table.
-    modules: IndexMap<ModuleId, Chunk>,
     /// ID of the next function to define
     ///
     /// Function IDs are global across the program, so this is shared.
@@ -91,16 +126,16 @@ struct Compiler<'ast> {
 
 impl<'ast> Compiler<'ast> {
     fn new(ast: &'ast Ast) -> Self {
+        let module_id = ast.root_module_id;
         let initial_chunk = QueuedChunk::Module {
-            id: ast.root_module_id,
+            id: module_id,
             module: ast.root(),
         };
         Compiler {
             ast,
-            active: ChunkState::new(false),
+            active_unit: None,
+            compiled: IndexMap::new(),
             errors: vec![],
-            functions: IndexMap::new(),
-            modules: IndexMap::new(),
             next_function_id: FunctionId::INITIAL,
             queue: VecDeque::from_iter([initial_chunk]),
         }
@@ -112,53 +147,39 @@ impl<'ast> Compiler<'ast> {
             match chunk {
                 QueuedChunk::Module { id, module } => {
                     // Reset state for the new chunk
-                    self.active = ChunkState::new(false);
-                    self.compile(module);
-                    self.modules.insert(id, mem::take(&mut self.active.chunk));
-                }
-                QueuedChunk::Function { id, definition } => {
-                    // Reset state for the new chunk
-                    self.active = ChunkState::new(true);
-
-                    self.compile(&definition.parameters);
-                    self.compile(&definition.body);
-
-                    // Finalize the function
-                    let function = CompiledFunction {
+                    self.active_unit = Some(CompilationUnit::Module {
                         id,
+                        state: CompilationUnitState::default(),
+                    });
+                    self.compile(module);
+                    self.compiled
+                        .insert(id.into(), self.active_unit.take().unwrap());
+                }
+                QueuedChunk::Function {
+                    id,
+                    parent,
+                    definition,
+                } => {
+                    // Reset state for the new chunk
+                    self.active_unit = Some(CompilationUnit::Function {
+                        id,
+                        captures: vec![],
                         name: definition
                             .name
                             .as_ref()
                             .map(|identifier| identifier.as_str().into()),
-                        arity: definition.parameters.parameters.len(), /* Do NOT include ...rest */
+                        // Do NOT include ...rest in the arity
+                        arity: definition.parameters.parameters.len(),
                         rest: definition.parameters.rest.is_some(),
-                        chunk: mem::take(&mut self.active.chunk),
-                    };
-                    self.functions.insert(id, function);
+                        parent,
+                        state: CompilationUnitState::default(),
+                    });
+                    self.compile(&definition.parameters);
+                    self.compile(&definition.body);
+                    self.compiled
+                        .insert(id.into(), self.active_unit.take().unwrap());
                 }
             }
-        }
-    }
-
-    /// Backpatch the offset of a jump instruction to jump to the end of the
-    /// instruction list
-    ///
-    /// Sometimes jumps have to be inserted before the code they intend to
-    /// jump over. They're initially inserted with an offset of 0, then
-    /// backpatched once the subsequent code has been generated. This should be
-    /// called immediately after generating the code to skip, so the jump offset
-    /// will point to the next generated instruction.
-    fn backpatch_jump(&mut self, patch: JumpPatch) {
-        let index = patch.index;
-        let chunk = &mut self.active.chunk;
-        let len = chunk.len();
-        match &mut chunk.instructions[index].kind {
-            InstructionKind::Jump { offset, .. } => {
-                *offset = (len - index) as i16;
-            }
-            instruction => panic!(
-                "Cannot backpatch instruction {instruction:?} at {index} (not a jump)"
-            ),
         }
     }
 
@@ -171,12 +192,34 @@ impl<'ast> Compiler<'ast> {
     /// fast if a child has an error. This registers the error instead of
     /// propagating it so parent and sibling nodes can keep compiling.
     fn compile(&mut self, node: &'ast impl Compile) {
-        self.active.node_stack.push(node.id());
+        self.unit_state_mut().node_stack.push(node.id());
         let result = node.compile(self);
         if let Err(error) = result {
             self.register_error(error);
         }
-        self.active.node_stack.pop();
+        self.unit_state_mut().node_stack.pop();
+    }
+
+    /// Backpatch the offset of a jump instruction to jump to the end of the
+    /// instruction list
+    ///
+    /// Sometimes jumps have to be inserted before the code they intend to
+    /// jump over. They're initially inserted with an offset of 0, then
+    /// backpatched once the subsequent code has been generated. This should be
+    /// called immediately after generating the code to skip, so the jump offset
+    /// will point to the next generated instruction.
+    fn backpatch_jump(&mut self, patch: JumpPatch) {
+        let index = patch.index;
+        let chunk = &mut self.unit_state_mut().chunk;
+        let len = chunk.len();
+        match &mut chunk.instructions[index].kind {
+            InstructionKind::Jump { offset, .. } => {
+                *offset = (len - index) as i16;
+            }
+            instruction => panic!(
+                "Cannot backpatch instruction {instruction:?} at {index} (not a jump)"
+            ),
+        }
     }
 
     /// Get the ID of the node currently being compiled
@@ -186,7 +229,7 @@ impl<'ast> Compiler<'ast> {
     /// Panic if no node is being compiled currently.
     fn current_node(&self) -> NodeId {
         *self
-            .active
+            .unit_state()
             .node_stack
             .last()
             .expect("No node being compiled")
@@ -201,18 +244,18 @@ impl<'ast> Compiler<'ast> {
         identifier: &IdentifierNode,
     ) -> Result<(), ParseErrorKind> {
         // If the identifier already exists *at the same scope*, that's illegal
-        let state = &mut self.active;
-        if state.locals.iter().any(|l| {
+        let todo = self.unit_state_mut();
+        if todo.locals.iter().any(|l| {
             l.identifier == identifier.identifier
-                && l.scope == state.current_scope
+                && l.scope == todo.current_scope
         }) {
             Err(ParseErrorKind::DuplicateBinding {
                 identifier: identifier.identifier.clone(),
             })
         } else {
-            state.locals.push(Local {
+            todo.locals.push(Local {
                 identifier: identifier.identifier.clone(),
-                scope: state.current_scope,
+                scope: todo.current_scope,
             });
             Ok(())
         }
@@ -220,7 +263,7 @@ impl<'ast> Compiler<'ast> {
 
     /// Declare a new nested lexical scope
     fn enter_scope(&mut self) {
-        self.active.current_scope += 1;
+        self.unit_state_mut().current_scope += 1;
     }
 
     /// Exit the current lexical scope, freeing its locals
@@ -229,40 +272,23 @@ impl<'ast> Compiler<'ast> {
     ///
     /// Panics if already in the global scope.
     fn exit_scope(&mut self) {
-        let state = &mut self.active;
-        state.current_scope = state
+        let todo = self.unit_state_mut();
+        todo.current_scope = todo
             .current_scope
             .checked_sub(1)
             .expect("Cannot exit global scope");
 
         // Free the locals from this scope.
         // Each scope is contiguous, so find where the current starts.
-        let index = state
+        let index = todo
             .locals
             .iter()
-            .position(|local| local.scope > state.current_scope)
-            .unwrap_or(state.locals.len());
-        let len = state.locals.drain(index..).count();
+            .position(|local| local.scope > todo.current_scope)
+            .unwrap_or(todo.locals.len());
+        let len = todo.locals.drain(index..).count();
         for _ in 0..len {
             self.push(InstructionKind::Pop);
         }
-    }
-
-    /// Get the slot index of a local variable by identifier
-    ///
-    /// This gets the *innermost* (highest) stack slot matching the identifier,
-    /// so that inner scopes shadow outer scopes. Return `None` if the
-    /// identifier is not bound. In that case, it is either invalid or
-    /// refers to a late-bound global.
-    fn local_slot(&self, identifier: &Identifier) -> Option<Slot> {
-        // The index of the local in the locals list is equal to its index in
-        // the value stack
-        // TODO slots must be relative to the stack frame
-        self.active
-            .locals
-            .iter()
-            .rposition(|local| &local.identifier == identifier)
-            .map(Slot)
     }
 
     /// Push an instruction into the current chunk
@@ -271,7 +297,7 @@ impl<'ast> Compiler<'ast> {
     /// node](Self::current_node).
     fn push(&mut self, instruction: InstructionKind) {
         let source_node = self.current_node();
-        self.active.chunk.instructions.push(Instruction {
+        self.unit_state_mut().chunk.instructions.push(Instruction {
             kind: instruction,
             source_node,
         });
@@ -285,7 +311,7 @@ impl<'ast> Compiler<'ast> {
     /// subsequent code has been generated. Finalize the jump by calling
     /// [`Compiler::backpatch_jump`] with the returned patch.
     fn push_jump(&mut self, condition: JumpCondition, pop: bool) -> JumpPatch {
-        let index = self.active.chunk.len();
+        let index = self.unit_state_mut().chunk.len();
         self.push(InstructionKind::Jump {
             condition,
             offset: 0,
@@ -302,9 +328,9 @@ impl<'ast> Compiler<'ast> {
     /// Queue a local module for compilation
     fn queue_module(&mut self, id: ModuleId) {
         let module = self.ast.module(id);
-        // Queue the module to be compiled later. If it's is already
-        // compiled OR queued, don't queue it.
-        let is_queued = self.modules.contains_key(&id)
+        // Queue the module to be compiled later. If it's is already compiled OR
+        // queued, don't queue it.
+        let is_queued = self.compiled.contains_key(&ChunkId::from(id))
             || self.queue.iter().any(|chunk| {
                 matches!(chunk, QueuedChunk::Module { id: o, .. } if o == &id)
             });
@@ -313,11 +339,99 @@ impl<'ast> Compiler<'ast> {
         }
     }
 
+    /// Compute a reference to the given identifier
+    ///
+    /// - If it's in our frame, it's a local.
+    /// - If it's in a parent frame, it's an upvalue.
+    /// - Otherwise, it's (hopefully) a global.
+    ///
+    /// Globals are defined at runtime, so we can't tell the different between
+    /// globals and unbound references here.
+    fn reference(&mut self, identifier: &Identifier) -> Reference {
+        let unit = self.unit();
+        if let Some(slot) = self.unit().local(identifier, None) {
+            Reference::Local(slot)
+        } else if let Some(capture_slot) = unit
+            .parent()
+            .and_then(|parent| self.resolve_capture(parent, identifier))
+        {
+            let CompilationUnit::Function { captures, .. } = self.unit_mut()
+            else {
+                // Modules don't have parents
+                panic!("Unit with a parent must be a function")
+            };
+            // Bind this capture to the function definition. At runtime, the
+            // captured value will be in the corresponding slot in the captures.
+            captures.push(capture_slot);
+            Reference::Capture(captures.len() - 1)
+        } else {
+            // This is the root chunk and we still didn't find it
+            Reference::Global(identifier.clone())
+        }
+    }
+
+    /// Find the source of a captured value for a closure
+    ///
+    /// Recursively walk down the call stack to find the nearest ancestor that
+    /// has bound the given identifier. Return `None` if `unit` is the module
+    /// root and the identifier is not bound.
+    fn resolve_capture(
+        &self,
+        parent: &Parent,
+        identifier: &Identifier,
+    ) -> Option<CaptureSlot> {
+        let unit = self
+            .compiled
+            .get(&parent.id)
+            // We compile top-to-bottom, so the parent must be done
+            .unwrap_or_else(|| panic!("Uncompiled parent {}", parent.id));
+
+        // First, check our local scope
+        unit.local(identifier, Some(parent.local_cutoff))
+            .map(|slot| CaptureSlot {
+                frame_offset: 1, // Start at 1 since this is already a parent
+                slot,
+            })
+            .or_else(|| {
+                // Not in the local - check the parent.
+                // If there's no parent, then it's not defined.
+                let parent = unit.parent()?;
+                self.resolve_capture(parent, identifier)
+                    .map(|capture_slot| CaptureSlot {
+                        frame_offset: capture_slot.frame_offset + 1,
+                        slot: capture_slot.slot,
+                    })
+            })
+    }
+
     /// Generate and register a compile error at the current node
     fn register_error(&mut self, error: ParseErrorKind) {
         // Span could be unknown if the AST was generated dynamically
         let span = self.ast.spans.get(self.current_node());
         self.errors.push(ParseError { error, span });
+    }
+
+    fn unit(&self) -> &CompilationUnit {
+        self.active_unit
+            .as_ref()
+            .expect("No active compilation unit")
+    }
+
+    fn unit_mut(&mut self) -> &mut CompilationUnit {
+        self.active_unit
+            .as_mut()
+            .expect("No active compilation unit")
+    }
+
+    fn unit_state(&self) -> &CompilationUnitState {
+        self.unit().state()
+    }
+
+    fn unit_state_mut(&mut self) -> &mut CompilationUnitState {
+        match self.unit_mut() {
+            CompilationUnit::Module { state, .. }
+            | CompilationUnit::Function { state, .. } => state,
+        }
     }
 }
 
@@ -329,16 +443,82 @@ enum QueuedChunk<'ast> {
     },
     Function {
         id: FunctionId,
+        // TODO combine these into a struct
+        /// Pointer to the unit containing the function's definition
+        parent: Parent,
         definition: &'ast FunctionDefinition,
     },
 }
 
-/// Compilation state for a single chunk
-///
-/// This encapsulates everything that is tracked per-chunk and reset at the
-/// end of each chunk's compilation.
+/// TODO
 #[derive(Debug)]
-struct ChunkState {
+enum CompilationUnit {
+    Function {
+        id: FunctionId,
+        /// TODO
+        captures: Vec<CaptureSlot>,
+        name: Option<Box<str>>,
+        arity: usize,
+        rest: bool,
+        /// Pointer to the unit containing the function's definition
+        parent: Parent,
+        state: CompilationUnitState,
+    },
+    Module {
+        id: ModuleId,
+        state: CompilationUnitState,
+    },
+}
+
+impl CompilationUnit {
+    fn chunk_id(&self) -> ChunkId {
+        match self {
+            CompilationUnit::Function { id, .. } => (*id).into(),
+            CompilationUnit::Module { id, .. } => (*id).into(),
+        }
+    }
+
+    /// Get the local slot bound to the given identifier
+    ///
+    /// Return `None` if the identifier is unbound. If `cutoff` is given, then
+    /// only locals *before* that index will be considered. Use this for
+    /// closure capture searches.
+    fn local(
+        &self,
+        identifier: &Identifier,
+        cutoff: Option<usize>,
+    ) -> Option<Slot> {
+        let state = self.state();
+        let locals = cutoff
+            .map(|cutoff| &state.locals[..cutoff])
+            .unwrap_or(&state.locals);
+        locals
+            .iter()
+            .rposition(|local| &local.identifier == identifier)
+            .map(Slot)
+    }
+
+    /// Get a pointer to this unit's parent unit
+    ///
+    /// `None` for modules, `Some` for functions.
+    fn parent(&self) -> Option<&Parent> {
+        match self {
+            CompilationUnit::Function { parent, .. } => Some(parent),
+            CompilationUnit::Module { .. } => None,
+        }
+    }
+
+    fn state(&self) -> &CompilationUnitState {
+        match self {
+            CompilationUnit::Function { state: fred, .. }
+            | CompilationUnit::Module { state: fred, .. } => fred,
+        }
+    }
+}
+
+/// Fields of [`CompilationUnit`] common to all variants
+#[derive(Debug, Default)]
+struct CompilationUnitState {
     /// Partially compiled chunk
     ///
     /// Instructions are pushed into this as the chunk is compiled.
@@ -352,8 +532,6 @@ struct ChunkState {
     /// However at runtime, that's achieved via captures rather than scoping.
     /// Therefore, each chunk's scope is independent.
     current_scope: u16,
-    /// Is this chunk a function?
-    is_function: bool,
     /// List of bindings declared in the chunk
     ///
     /// Each local corresponds to a slot on the value stack.
@@ -372,16 +550,29 @@ struct ChunkState {
     node_stack: Vec<NodeId>,
 }
 
-impl ChunkState {
-    fn new(is_function: bool) -> Self {
-        Self {
-            chunk: Chunk::default(),
-            current_scope: 0,
-            is_function,
-            locals: vec![],
-            node_stack: vec![],
-        }
-    }
+/// Pointer to a parent chunk
+///
+/// Used to calculate captures in a function body. This describes what names
+/// are available from the parent at the point of the child function's
+/// definition.
+#[derive(Debug)]
+struct Parent {
+    /// ID of the parent in the pool of compiled units
+    id: ChunkId,
+    /// Number of locals available from the parent to the child
+    ///
+    /// This is the index of the first local *not* available to the child.
+    ///
+    /// ```norust
+    /// const x = 3;
+    /// const y = 4;
+    /// const f = () => x + y;
+    /// const z = 3;
+    /// ```
+    ///
+    /// In this case, the cutoff will be `2`, meaning only `x` and `y` are
+    /// available to `f`.
+    local_cutoff: usize,
 }
 
 /// TODO
@@ -474,7 +665,8 @@ impl Compile for Statement {
             }
             StatementKind::Return(expression) => {
                 // If not in a function, return is illegal
-                if !compiler.active.is_function {
+                if !matches!(compiler.unit(), CompilationUnit::Function { .. })
+                {
                     return Err(ParseErrorKind::IllegalReturn);
                 }
 
@@ -548,7 +740,7 @@ impl Compile for ExportDeclaration {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        if compiler.active.current_scope > 0 {
+        if compiler.unit_state().current_scope > 0 {
             return Err(ParseErrorKind::IllegalExport);
         }
 
@@ -558,10 +750,11 @@ impl Compile for ExportDeclaration {
             ExportDeclarationKind::Declaration(declaration) => {
                 // Collect the set of names to export by checking what's added
                 // to the locals list
-                let start_len = compiler.active.locals.len();
+                let start_len = compiler.unit_state().locals.len();
                 compiler.compile(declaration);
-                for slot in start_len..compiler.active.locals.len() {
-                    let identifier = &compiler.active.locals[slot].identifier;
+                for slot in start_len..compiler.unit_state().locals.len() {
+                    let identifier =
+                        &compiler.unit_state().locals[slot].identifier;
                     compiler.push(InstructionKind::ExportNamed {
                         identifier: identifier.clone(),
                         slot: Slot(slot),
@@ -574,9 +767,11 @@ impl Compile for ExportDeclaration {
                 // Check if there's already a default export in this chunk.
                 // This is a little clumsy, but the perf impact should be low
                 // because `export default` is not common!
-                if compiler.active.chunk.instructions.iter().any(|instr| {
-                    matches!(instr.kind, InstructionKind::ExportDefault)
-                }) {
+                if compiler.unit_state().chunk.instructions.iter().any(
+                    |instr| {
+                        matches!(instr.kind, InstructionKind::ExportDefault)
+                    },
+                ) {
                     return Err(ParseErrorKind::DuplicateExportDefault);
                 }
 
@@ -611,17 +806,8 @@ impl Compile for Expression {
                 compiler.compile(template_literal);
             }
             ExpressionKind::Identifier(identifier) => {
-                if let Some(slot) = compiler.local_slot(identifier) {
-                    compiler.push(InstructionKind::PushReference(
-                        Reference::Local(slot),
-                    ));
-                } else {
-                    // Identifier isn't known, so hopefully it's a global. If
-                    // not we'll get a runtime error.
-                    compiler.push(InstructionKind::PushReference(
-                        Reference::Global(identifier.identifier.clone()),
-                    ));
-                }
+                let reference = compiler.reference(identifier);
+                compiler.push(InstructionKind::PushReference(reference));
             }
             ExpressionKind::Call(call) => compiler.compile(call),
             ExpressionKind::Property(access) => compiler.compile(access),
@@ -801,8 +987,13 @@ impl Compile for FunctionDefinition {
         let id = compiler.next_function_id.increment();
 
         // Compiler the function later, and just insert a pointer to it now
+        let unit = compiler.unit();
         compiler.queue.push_back(QueuedChunk::Function {
             id,
+            parent: Parent {
+                id: unit.chunk_id(),
+                local_cutoff: unit.state().locals.len(),
+            },
             definition: self,
         });
         compiler.push(InstructionKind::PushFunction(id));

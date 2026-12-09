@@ -8,12 +8,15 @@
 use crate::{
     Exports, Program, Value, World,
     asm::{
-        ChunkId, CompiledFunction, ImportModule, Instruction, InstructionKind,
-        JumpCondition, ModuleId, Reference, Slot,
+        ChunkId, CompiledFunction, FunctionId, ImportModule, Instruction,
+        InstructionKind, JumpCondition, ModuleId, Reference, Slot,
     },
     ast::{BinaryOperator, Identifier, Literal, UnaryOperator},
     error::{RuntimeError, RuntimeErrorKind, StackTrace, StackTraceFrame},
-    value::{Array, Function, Number, Object, function::FunctionInner},
+    value::{
+        Array, Function, Number, Object,
+        function::{Captures2, FunctionInner},
+    },
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -136,14 +139,13 @@ struct VirtualMachineState {
 
 impl VirtualMachineState {
     fn new(root_module_id: ModuleId) -> Self {
-        let chunk_id = ChunkId::Module(root_module_id);
         let mut state = Self {
             call_stack: vec![],
             exports: HashMap::new(),
             value_stack: vec![],
         };
         // Start with an initial frame for the root module
-        state.push_stack_frame(chunk_id);
+        state.push_stack_frame(root_module_id.into(), None);
         state
     }
 
@@ -256,14 +258,8 @@ impl VirtualMachineState {
             }
             InstructionKind::PushArray => self.push(Array::new().into()),
             InstructionKind::PushFunction(function_id) => {
-                // Look up the function's name so we can attach it to the value
-                let name = world
-                    .program
-                    .function(*function_id)
-                    .name
-                    .as_ref()
-                    .map(|name| name.clone().into());
-                self.push(Function::user_vm(*function_id, name).into());
+                let function = self.function(world, *function_id);
+                self.push(function.into());
             }
             InstructionKind::PushLiteral(literal) => {
                 let value = match literal {
@@ -278,16 +274,8 @@ impl VirtualMachineState {
             }
             InstructionKind::PushObject => self.push(Object::new().into()),
             InstructionKind::PushReference(reference) => {
-                let value = match reference {
-                    // This identifier isn't bound to a local, so hopefully it's
-                    // a global provided by the engine. If
-                    // not, that's an error.
-                    Reference::Global(identifier) => {
-                        self.global(world, identifier)?
-                    }
-                    Reference::Local(slot) => self.local(*slot),
-                };
-                self.push(value.clone());
+                let value = self.reference(world, reference)?.clone();
+                self.push(value);
             }
             InstructionKind::Return => self.return_(),
             InstructionKind::UnaryOperation(operator) => {
@@ -365,9 +353,9 @@ impl VirtualMachineState {
         let function = self.pop().try_into_function()?;
         match function.inner() {
             FunctionInner::User { .. } => todo!(),
-            FunctionInner::UserVm { id, .. } => {
+            FunctionInner::UserVm { id, captures, .. } => {
                 let function = world.program.function(*id);
-                self.call_user(function, arguments);
+                self.call_user(function, captures.clone(), arguments);
             }
             // TODO make sure these are traced
             FunctionInner::Native { function, .. } => {
@@ -393,10 +381,10 @@ impl VirtualMachineState {
     fn call_user(
         &mut self,
         function: &CompiledFunction,
+        captures: Captures2,
         arguments: Vec<Value>,
     ) {
-        // Init a new stack frame to put the args in
-        self.push_stack_frame(ChunkId::Function(function.id));
+        self.push_stack_frame(function.id.into(), Some(captures));
 
         // Allow front popping. This doesn't rellocate
         let mut arguments: VecDeque<Value> = arguments.into();
@@ -423,7 +411,7 @@ impl VirtualMachineState {
     /// Export a named value
     fn export_named(&mut self, identifier: Identifier, slot: Slot) {
         // Compiler disallows duplicate exports, so no need to check
-        let value = self.local(slot).clone();
+        let value = self.local(self.active_frame(), slot).clone();
         self.active_exports_mut()
             .named
             .insert(identifier.into(), value);
@@ -482,6 +470,27 @@ impl VirtualMachineState {
         let target = target.concat(source);
         self.push(target.into());
         Ok(())
+    }
+
+    /// Build a function object for a user function
+    fn function(&self, world: &World, function_id: FunctionId) -> Function {
+        let function = world.program.function(function_id);
+        let name = function.name.as_ref().map(|name| name.clone().into());
+
+        // Close over each captured name. Each captured name is in an ancestor
+        // frame. The compiler tells us how many frames to go back, and the slot
+        // within that frame.
+        let captures = function
+            .captures
+            .iter()
+            .map(|upvalue| {
+                let frame_index = self.call_stack.len() - upvalue.frame_offset;
+                let frame = &self.call_stack[frame_index];
+                self.local(frame, upvalue.slot).clone()
+            })
+            .collect();
+
+        Function::user_vm(function_id, name, captures)
     }
 
     /// Look up a global value by its identifier
@@ -573,23 +582,43 @@ impl VirtualMachineState {
     fn load(&mut self, module_id: ModuleId) {
         if !self.exports.contains_key(&module_id) {
             // Just push the chunk and it will execute
-            self.push_stack_frame(ChunkId::Module(module_id));
+            self.push_stack_frame(module_id.into(), None);
         }
     }
 
-    /// Get a local from the current stack frame by slot
-    fn local(&self, slot: Slot) -> &Value {
+    /// Get a local from a specific frame by slot
+    ///
+    /// # Panics
+    ///
+    /// Panic if the slot is out of bounds for the frame.
+    fn local(&self, frame: &StackFrame, slot: Slot) -> &Value {
         // Slots are relative to the current frame
-        let frame_start = self.active_frame().start_index;
-        &self.value_stack[frame_start + slot.0]
+        self.value_stack
+            .get(frame.start_index + slot.0)
+            .unwrap_or_else(|| {
+                let stack_len = self.value_stack.len();
+                panic!(
+                    "Local {slot} out of bounds; \
+                    frame_len={frame_len}, stack_len={stack_len}",
+                    frame_len = stack_len - frame.start_index,
+                )
+            })
     }
 
     /// Get the active stack value without moving it
+    ///
+    /// # Panics
+    ///
+    /// Panic if the stack is empty.
     fn peek(&self) -> &Value {
         self.value_stack.last().expect("Value stack empty")
     }
 
-    /// Remove the active value from the top of the stack
+    /// Remove the active value from the top of the stack and return it
+    ///
+    /// # Panics
+    ///
+    /// Panic if the stack is empty.
     fn pop(&mut self) -> Value {
         // Compiler ensures we never pop more than we push
         self.value_stack.pop().expect("Value stack empty")
@@ -656,9 +685,15 @@ impl VirtualMachineState {
 
     /// Push a new stack frame to execute the specified chunk
     ///
-    /// Could be a module *or* function chunk.
-    fn push_stack_frame(&mut self, chunk_id: ChunkId) {
+    /// Could be a module *or* function chunk. `captures` should be `None` for
+    /// modules. For functions, it comes from the [`Function`] object.
+    fn push_stack_frame(
+        &mut self,
+        chunk_id: ChunkId,
+        captures: Option<Captures2>,
+    ) {
         self.call_stack.push(StackFrame {
+            captures: captures.unwrap_or_default(),
             instruction_pointer: InstructionPointer::new(chunk_id),
             start_index: self.value_stack.len(),
         });
@@ -676,6 +711,24 @@ impl VirtualMachineState {
         let frame = self.call_stack.pop().expect("Call stack empty");
         self.value_stack.drain(frame.start_index..);
         frame
+    }
+
+    /// Resolve a reference to a value
+    fn reference<'a>(
+        &'a mut self,
+        world: &'a World,
+        reference: &Reference,
+    ) -> Result<&'a Value, RuntimeErrorKind> {
+        match reference {
+            Reference::Capture(index) => {
+                // Captures are stored in the function object, not the stack
+                Ok(&self.active_frame().captures[*index])
+            }
+            Reference::Global(identifier) => self.global(world, identifier),
+            Reference::Local(slot) => {
+                Ok(self.local(self.active_frame(), *slot))
+            }
+        }
     }
 
     /// Return from the current function
@@ -735,11 +788,20 @@ impl VirtualMachineState {
     }
 }
 
-/// TODO
+/// One element in the call stack
 ///
-/// The top frame on the stack is called the "active" frame.
+/// Each frame corresponds to a single chunk, which could be a module or a
+/// function. Each frame is an isolated segment of execution. All instructions
+/// operate only on the current frame. A new frame is pushed by `CALL` and
+/// `IMPORT`. A frame is popped when the VM reaches the end of its chunk, or by
+/// a `RETURN` instruction. The top frame on the stack is called the "active"
+/// frame.
 #[derive(Debug)]
 struct StackFrame {
+    /// Captured values in a closure
+    ///
+    /// Capture values are stored separately from locals. Empty for modules.
+    captures: Captures2,
     /// Execution location within this chunk
     ///
     /// This serves as the instruction pointer for the VM. **There is no global

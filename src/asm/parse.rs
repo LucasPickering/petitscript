@@ -25,8 +25,8 @@
 use crate::{
     Program, Source,
     asm::{
-        Chunk, CompiledFunction, FunctionId, ImportModule, Instruction,
-        InstructionKind, JumpCondition, ModuleId, Reference, Slot,
+        CaptureSlot, Chunk, CompiledFunction, FunctionId, ImportModule,
+        Instruction, InstructionKind, JumpCondition, ModuleId, Reference, Slot,
     },
     ast::{BinaryOperator, Identifier, Literal, NodeId, UnaryOperator},
     error::{IdentifierError, Report},
@@ -187,6 +187,7 @@ enum Line {
         name: Option<Box<str>>,
         arity: usize,
         rest: bool,
+        captures: Vec<CaptureSlot>,
     },
     Instruction(InstructionKind),
 }
@@ -287,12 +288,14 @@ fn parse_lines(
                 name,
                 arity,
                 rest,
+                captures,
             } => {
                 state.start_chunk(ChunkWrap::Function(CompiledFunction {
                     id,
                     name,
                     arity,
                     rest,
+                    captures,
                     chunk: Chunk::default(),
                 }));
             }
@@ -393,8 +396,10 @@ fn parse_line(tokens: &[&str]) -> Result<Line, AssemblyErrorKind> {
                 }
                 "f" => {
                     let id = parse_function_id(id)?;
-                    let [name, arity, rest] =
-                        parse_fields(args, ["name", "arity", "rest"])?;
+                    let [name, arity, rest, captures] = parse_fields(
+                        args,
+                        ["name", "arity", "rest", "captures"],
+                    )?;
                     Line::FunctionHeader {
                         id,
                         name: if name.is_empty() {
@@ -404,6 +409,8 @@ fn parse_line(tokens: &[&str]) -> Result<Line, AssemblyErrorKind> {
                         },
                         arity: arity.parse()?,
                         rest: rest.parse()?,
+                        captures: parse_list(captures, parse_capture_slot)?
+                            .into(),
                     }
                 }
                 _ => {
@@ -468,7 +475,7 @@ fn parse_instruction(
             InstructionKind::Import {
                 default: default.parse()?,
                 module: parse_import_module(module)?,
-                names: parse_list(names)?,
+                names: parse_list(names, Identifier::from_str)?,
             }
         }
         "JUMP" => {
@@ -692,13 +699,21 @@ fn parse_module_id(s: &str) -> Result<ModuleId, String> {
 }
 
 fn parse_reference(s: &str) -> Result<Reference, String> {
-    if let Ok(identifier) = s.parse::<Identifier>() {
-        Ok(Reference::Global(identifier))
-    } else if let Ok(slot) = parse_slot(s) {
-        Ok(Reference::Local(slot))
+    let result = if s.starts_with('@') {
+        parse_slot(s).map(Reference::Local)
+    } else if s.starts_with('!') {
+        s.trim_prefix('!')
+            .parse::<usize>()
+            .map(Reference::Capture)
+            .map_err(|e| e.to_string())
     } else {
-        Err(format!("invalid reference `{s}`"))
-    }
+        // It's an identifier
+        s.parse::<Identifier>()
+            .map(Reference::Global)
+            .map_err(|e| e.to_string())
+    };
+
+    result.map_err(|error| format!("invalid reference `{s}`: {error}"))
 }
 
 fn parse_slot(s: &str) -> Result<Slot, String> {
@@ -710,23 +725,46 @@ fn parse_slot(s: &str) -> Result<Slot, String> {
         .ok_or_else(|| format!("invalid slot `{s}`"))
 }
 
+fn parse_capture_slot(s: &str) -> Result<CaptureSlot, String> {
+    s.split_once('@')
+        .and_then(|(frame_offset, slot)| {
+            // Frame offset must be negative, because captures go backward
+            let frame_offset = frame_offset.parse::<isize>().ok()?;
+            if frame_offset >= 0 {
+                return None;
+            }
+            let frame_offset = -frame_offset as usize;
+
+            let slot = slot.parse::<usize>().ok()?;
+            Some(CaptureSlot {
+                frame_offset,
+                slot: Slot(slot),
+            })
+        })
+        .ok_or_else(|| format!("invalid capture slot `{s}`"))
+}
+
 /// Parse a list in the format `[a,b,c]`
 ///
 /// Requires that the elements do not contain commas!
-fn parse_list<T: FromStr>(s: &str) -> Result<Box<[T]>, String> {
+fn parse_list<T, E: ToString>(
+    s: &str,
+    parser: impl Fn(&str) -> Result<T, E>,
+) -> Result<Box<[T]>, String> {
     s.strip_circumfix('[', ']')
+        .ok_or_else(|| "missing []".to_owned())
         .and_then(|s| {
             // "".split(",") is [""], which SUCKS
             if s.is_empty() {
-                Some(Box::new([]) as Box<[T]>)
+                Ok(Box::new([]) as Box<[T]>)
             } else {
                 s.split(',')
-                    .map(T::from_str)
-                    .collect::<Result<Box<[_]>, _>>()
-                    .ok()
+                    .map(parser)
+                    .collect::<Result<Box<[_]>, E>>()
+                    .map_err(|error| error.to_string())
             }
         })
-        .ok_or_else(|| format!("invalid list `{s}`"))
+        .map_err(|error| format!("invalid list `{s}`: {error}"))
 }
 
 #[cfg(test)]

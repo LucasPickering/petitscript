@@ -176,6 +176,9 @@ impl Display for InstructionKind {
                 ("PUSH_REFERENCE", &[("reference", reference.to_string())])
             }
             InstructionKind::Return => ("RETURN", &[]),
+            InstructionKind::UnaryOperation(op) => {
+                ("UNARY", &[("op", op.to_string())])
+            }
         };
         write!(f, "{name}")?;
         for (key, value) in args {
@@ -189,8 +192,10 @@ impl Display for JumpCondition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
             JumpCondition::None => "",
+            JumpCondition::Definedish => "definedish",
             JumpCondition::Falsy => "falsy",
             JumpCondition::Nullish => "nullish",
+            JumpCondition::Truthy => "truthy",
         };
         write!(f, "{name}")
     }

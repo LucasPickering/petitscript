@@ -11,9 +11,10 @@ use crate::{
         Declaration, ExportDeclaration, ExportDeclarationKind, Expression,
         ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
         FunctionParameters, Identifier, IdentifierNode, If, ImportDeclaration,
-        ImportModuleKind, Literal, Module, Node, NodeId, ObjectLiteral,
-        ObjectPropertyKind, PropertyAccess, PropertyNameKind, Statement,
-        StatementKind, Variable,
+        ImportModuleKind, Literal, LogicalOperation, LogicalOperator, Module,
+        Node, NodeId, ObjectLiteral, ObjectPropertyKind, PropertyAccess,
+        PropertyNameKind, Statement, StatementKind, TernaryConditional,
+        UnaryOperation, Variable,
     },
     error::{ParseError, ParseErrorKind, ParseErrors},
     util::Id,
@@ -619,10 +620,10 @@ impl Compile for Expression {
             ExpressionKind::Call(call) => compiler.compile(call),
             ExpressionKind::Property(access) => compiler.compile(access),
             ExpressionKind::Function(function) => compiler.compile(function),
-            ExpressionKind::Unary(_) => todo!(),
+            ExpressionKind::Unary(unary) => compiler.compile(unary),
             ExpressionKind::Binary(binary) => compiler.compile(binary),
-            ExpressionKind::Logical(_) => todo!(),
-            ExpressionKind::Ternary(_) => todo!(),
+            ExpressionKind::Logical(logical) => compiler.compile(logical),
+            ExpressionKind::Ternary(ternary) => compiler.compile(ternary),
         }
         Ok(())
     }
@@ -654,9 +655,10 @@ impl Compile for ObjectLiteral {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        // TODO explain
+        // TODO explain spread stuff
         let mut len_values = 0;
         let mut spreads = vec![];
+        // TODO move this into a subnode so the source attribution is better
         for (i, property) in self.properties.iter().enumerate() {
             match &property.kind {
                 ObjectPropertyKind::Property {
@@ -811,16 +813,91 @@ impl Compile for PropertyAccess {
     }
 }
 
+impl Compile for UnaryOperation {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
+        // Push the operand on the stack
+        compiler.compile(&self.expression);
+        compiler.push(InstructionKind::UnaryOperation(self.operator));
+        Ok(())
+    }
+}
+
 impl Compile for BinaryOperation {
     fn compile<'ast>(
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
         // Push the two operands on the stack
-        // TODO some binary operators must short-circuit
         compiler.compile(&self.lhs);
         compiler.compile(&self.rhs);
         compiler.push(InstructionKind::BinaryOperation(self.operator));
+        Ok(())
+    }
+}
+
+impl Compile for LogicalOperation {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
+        // Logical operators short-circuit, so they're basically ternary
+        // conditionals
+        //
+        // PUSH <lhs>
+        // JUMP IF_* --+
+        // POP ; lhs   |
+        // PUSH <rhs>  |
+        // ...rest...<-+
+        //
+        compiler.compile(&self.lhs);
+        // If the condition passes, leave LHS in the active slot. If it fails,
+        // replace it with RHS. So the conditions is OPPOSITE what the operator
+        // intuitively does.
+        let condition = match self.operator {
+            LogicalOperator::LogicalAnd => JumpCondition::Falsy,
+            LogicalOperator::LogicalOr => JumpCondition::Truthy,
+            LogicalOperator::NullishCoalesce => JumpCondition::Definedish,
+        };
+        let patch = compiler.push_jump(condition);
+        compiler.push(InstructionKind::Pop); // Dump the LHS
+        compiler.compile(&self.rhs);
+        compiler.backpatch_jump(patch);
+
+        Ok(())
+    }
+}
+
+impl Compile for TernaryConditional {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
+        // PUSH <condition>
+        // JUMP IF_FALSY -------+
+        // ...true expr...      |
+        // JUMP ------------+   |
+        // ...false expr... | <-+
+        // ...rest... <-----+
+        compiler.compile(&self.condition);
+
+        // We'll need to backpatch this offset
+        let condition_patch = compiler.push_jump(JumpCondition::Falsy);
+        compiler.push(InstructionKind::Pop); // Toss the condition value
+
+        compiler.compile(&self.true_expression);
+
+        // Add a jump from the end of the `true` to skip the `false`
+        let false_patch = compiler.push_jump(JumpCondition::None);
+
+        // Initial jump must point to *after* the second jump
+        compiler.backpatch_jump(condition_patch);
+
+        compiler.compile(&self.false_expression);
+        compiler.backpatch_jump(false_patch);
+
         Ok(())
     }
 }
@@ -833,7 +910,7 @@ impl Compile for If {
         // https://craftinginterpreters.com/jumping-back-and-forth.html
         //
         // PUSH <condition>
-        // JUMP_IF_NOT --------+
+        // JUMP IF_FALSY ------+
         // ...then body...     |
         // JUMP -----------+   |
         // ...else body... | <-+

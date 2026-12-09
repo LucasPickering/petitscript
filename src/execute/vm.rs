@@ -11,7 +11,7 @@ use crate::{
         ChunkId, CompiledFunction, Instruction, InstructionKind, JumpCondition,
         ModuleId, Reference, Slot,
     },
-    ast::{BinaryOperator, Identifier, Literal},
+    ast::{BinaryOperator, Identifier, Literal, UnaryOperator},
     error::{RuntimeError, RuntimeErrorKind, StackTrace, StackTraceFrame},
     value::{Array, Function, Number, Object, function::FunctionInner},
 };
@@ -302,6 +302,9 @@ impl VirtualMachineState {
                 self.push(value.clone());
             }
             InstructionKind::Return => self.return_(),
+            InstructionKind::UnaryOperation(operator) => {
+                self.unary_operator(*operator);
+            }
         }
         Ok(())
     }
@@ -344,7 +347,7 @@ impl VirtualMachineState {
         self.call_stack.last_mut().expect("Call stack empty")
     }
 
-    /// Apply a binary operator
+    /// Apply a binary operator to the top two values
     fn binary_operator(&mut self, operator: BinaryOperator) {
         // RHS is on top!!
         let rhs = self.pop();
@@ -355,12 +358,12 @@ impl VirtualMachineState {
             BinaryOperator::Mul => lhs * rhs,
             BinaryOperator::Div => lhs / rhs,
             BinaryOperator::Mod => lhs % rhs,
-            BinaryOperator::Equal => todo!(),
-            BinaryOperator::NotEqual => todo!(),
-            BinaryOperator::LessThan => todo!(),
-            BinaryOperator::GreaterThan => todo!(),
-            BinaryOperator::LessThanEqual => todo!(),
-            BinaryOperator::GreaterThanEqual => todo!(),
+            BinaryOperator::Equal => (lhs == rhs).into(),
+            BinaryOperator::NotEqual => (lhs != rhs).into(),
+            BinaryOperator::LessThan => (lhs < rhs).into(),
+            BinaryOperator::LessThanEqual => (lhs <= rhs).into(),
+            BinaryOperator::GreaterThan => (lhs > rhs).into(),
+            BinaryOperator::GreaterThanEqual => (lhs >= rhs).into(),
         };
         self.push(output);
     }
@@ -507,8 +510,10 @@ impl VirtualMachineState {
         let value = self.peek();
         let do_it = match condition {
             JumpCondition::None => true,
+            JumpCondition::Definedish => !value.is_nullish(),
             JumpCondition::Falsy => !value.to_bool(),
             JumpCondition::Nullish => value.is_nullish(),
+            JumpCondition::Truthy => value.to_bool(),
         };
         if do_it {
             self.active_frame_mut().instruction_pointer += offset;
@@ -672,6 +677,20 @@ impl VirtualMachineState {
             })
             .collect();
         StackTrace::new(frames)
+    }
+
+    /// Apply a binary operator to the top value
+    fn unary_operator(&mut self, operator: UnaryOperator) {
+        let operand = self.pop();
+        let output = match operator {
+            UnaryOperator::BooleanNot => !operand,
+            UnaryOperator::Plus => {
+                operand.to_number().unwrap_or(Number::NAN).into()
+            }
+            UnaryOperator::Minus => -operand,
+            UnaryOperator::Typeof => operand.type_().to_string().into(),
+        };
+        self.push(output);
     }
 }
 

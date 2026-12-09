@@ -18,7 +18,9 @@ pub use parse::{AssemblyError, AssemblyErrorKind};
 
 use crate::{
     Source,
-    ast::{Ast, BinaryOperator, Identifier, Literal, Module, NodeId},
+    ast::{
+        Ast, BinaryOperator, Identifier, Literal, Module, NodeId, UnaryOperator,
+    },
     error::ParseErrors,
     source::{SourceId, SourceTable, SpanTable},
     util::impl_id,
@@ -433,6 +435,10 @@ pub enum InstructionKind {
     ///
     /// The return value must be in the active slot when this is called.
     Return,
+    /// Pop the top value and apply an operation to it
+    ///
+    /// Result is pushed back onto the stack.
+    UnaryOperation(UnaryOperator),
 }
 
 /// Boolean condition to trigger a jump
@@ -443,10 +449,14 @@ pub enum InstructionKind {
 pub enum JumpCondition {
     /// Jump unconditionally
     None,
+    /// Value is *not* `null` or `undefined`
+    Definedish,
     /// Value is falsy
     Falsy,
     /// Value is `null` or `undefined`
     Nullish,
+    /// Value is truthy
+    Truthy,
 }
 
 /// Reference to a bound value

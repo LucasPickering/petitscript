@@ -28,7 +28,7 @@ use crate::{
         Chunk, CompiledFunction, FunctionId, Instruction, InstructionKind,
         JumpCondition, ModuleId, Reference, Slot,
     },
-    ast::{BinaryOperator, Identifier, Literal, NodeId},
+    ast::{BinaryOperator, Identifier, Literal, NodeId, UnaryOperator},
     error::{IdentifierError, Report},
     source::{SourceId, SourceTable, Span, SpanTable},
     util::{DisplaySlice, Id},
@@ -514,6 +514,10 @@ fn parse_instruction(
             let [] = parse_fields(args, [])?;
             InstructionKind::Return
         }
+        "UNARY" => {
+            let [op] = parse_fields(args, ["op"])?;
+            InstructionKind::UnaryOperation(parse_unary_operator(op)?)
+        }
         _ => {
             return Err(AssemblyErrorKind::UnknownInstruction {
                 name: name.into(),
@@ -569,6 +573,16 @@ fn parse_fields<'a, const N: usize>(
 // Use free functions instead of FromStr impls so this parsing doesn't leak
 // outside this module
 
+fn parse_unary_operator(s: &str) -> Result<UnaryOperator, String> {
+    match s {
+        "!" => Ok(UnaryOperator::BooleanNot),
+        "+" => Ok(UnaryOperator::Plus),
+        "-" => Ok(UnaryOperator::Minus),
+        "typeof" => Ok(UnaryOperator::Typeof),
+        _ => Err(format!("invalid unary operator `{s}`")),
+    }
+}
+
 fn parse_binary_operator(s: &str) -> Result<BinaryOperator, String> {
     match s {
         "+" => Ok(BinaryOperator::Add),
@@ -601,8 +615,10 @@ fn parse_function_id(s: &str) -> Result<FunctionId, String> {
 fn parse_jump_condition(s: &str) -> Result<JumpCondition, String> {
     match s {
         "" => Ok(JumpCondition::None),
-        "falsy" => Ok(JumpCondition::None),
-        "nullish" => Ok(JumpCondition::None),
+        "definedish" => Ok(JumpCondition::Definedish),
+        "falsy" => Ok(JumpCondition::Falsy),
+        "nullish" => Ok(JumpCondition::Nullish),
+        "truthy" => Ok(JumpCondition::Truthy),
         _ => Err(format!("invalid jump condition `{s}`")),
     }
 }

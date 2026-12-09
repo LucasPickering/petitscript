@@ -659,7 +659,7 @@ impl Transform for oxc::VariableDeclarator<'_> {
         let binding = BindingOnly(&self.id).transform(context)?;
 
         // = must be present. SHOULD be guaranteed by the parser
-        let init = if let Some(init) = &self.init {
+        let mut init = if let Some(init) = &self.init {
             Box::new(init.transform(context)?)
         } else {
             return Err(context.register_error(
@@ -669,6 +669,14 @@ impl Transform for oxc::VariableDeclarator<'_> {
                 },
             ));
         };
+
+        // For `const f = (...) => {...}`, use the binding as the function name
+        if let BindingKind::Identifier(identifier) = &binding.kind
+            && let ExpressionKind::Function(function) = &mut init.kind
+        {
+            function.name = Some(identifier.identifier.clone());
+        }
+
         Ok(Variable {
             id: context.id(self),
             binding,
@@ -964,6 +972,7 @@ impl Transform for oxc::Function<'_> {
         };
 
         let identifier = identifier.transform(context)?;
+        let name = identifier.identifier.clone();
         let binding = Binding {
             id: context.id_from(&identifier),
             kind: BindingKind::Identifier(identifier),
@@ -982,8 +991,8 @@ impl Transform for oxc::Function<'_> {
             id: context.id(self),
             parameters,
             body,
-            // Name and captures are populated downstream in the compiler
-            name: None,
+            name: Some(name),
+            // Captures are populated downstream in the compiler
             captures: [].into(),
         };
         let init = Expression {
@@ -1093,11 +1102,20 @@ impl Transform for oxc::FormalParameter<'_> {
         // = is stored in self.init
         let binding = BindingOnly(&self.pattern).transform(context)?;
 
-        let init = if let Some(initializer) = &self.initializer {
+        let mut init = if let Some(initializer) = &self.initializer {
             Some(Box::new(initializer.transform(context)?))
         } else {
             None
         };
+
+        // For `(f = () => {}) => {...}`, use the binding as the function name
+        if let BindingKind::Identifier(identifier) = &binding.kind
+            && let Some(init) = &mut init
+            && let ExpressionKind::Function(function) = &mut init.kind
+        {
+            function.name = Some(identifier.identifier.clone());
+        }
+
         Ok(FunctionParameter {
             id: context.id(self),
             binding,
@@ -1485,7 +1503,16 @@ impl Transform for oxc::ObjectProperty<'_> {
                 // Spread elements can't appear here, they're handled above in
                 // oxc::ObjectPropertyKind
                 let property = self.key.transform(context)?;
-                let expression = self.value.transform(context)?;
+                let mut expression = self.value.transform(context)?;
+
+                // For `{f: () => {}}`, use the property as the function name
+                if let PropertyNameKind::Identifier(identifier) = &property.kind
+                    && let ExpressionKind::Function(function) =
+                        &mut expression.kind
+                {
+                    function.name = Some(identifier.identifier.clone());
+                }
+
                 Ok(ObjectProperty {
                     id: context.id(self),
                     kind: ObjectPropertyKind::Property {

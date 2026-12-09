@@ -144,6 +144,7 @@ impl From<String> for Source {
 pub struct SourceId(u16);
 
 impl SourceId {
+    #[cfg(feature = "unstable-debug")]
     pub(crate) fn new(id: u16) -> Self {
         Self(id)
     }

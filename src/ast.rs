@@ -1197,7 +1197,7 @@ impl NodeId {
         static ALWAYS_EQUAL: Cell<bool> = const { Cell::new(false) };
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "unstable-debug"))]
     pub(crate) fn new(id: u32) -> Self {
         Self(id)
     }
@@ -1267,5 +1267,140 @@ pub trait Node {
 impl<T: Node> Node for Box<T> {
     fn id(&self) -> NodeId {
         (**self).id()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::{
+        Declaration, FunctionCall, FunctionParameter, ImportDeclaration,
+        IntoExpression, IntoStatement, Module, NodeId, ObjectLiteral, parse,
+    };
+    use pretty_assertions::assert_eq;
+
+    /// Parse a source into a single module
+    fn parse_module(source: &str) -> Module {
+        let mut ast = parse::parse(source.into()).unwrap();
+        ast.modules
+            .swap_remove(&ast.root_module_id)
+            .expect("Missing root module")
+    }
+
+    /// Test that functions declared with an obvious associated name get
+    /// labelled with that name.
+    #[test]
+    fn function_label() {
+        // Parsing applies annotation so we don't need to call it manually
+        // Testing 4 cases here:
+        // - function in `const`
+        // - function in object
+        // - `function` keyword
+        // - function as parameter default
+        // All 4 should be labelled
+        let module = parse_module(
+            "
+            const f = () => {};
+            const o = {g: () => {}};
+            function h(p = () => {}) {}
+            ",
+        );
+
+        // The important part of each statement is the .with_name(...)
+        let expected_statement_1 =
+            Declaration::new("f", FunctionDefinition::empty([]).with_name("f"));
+        let expected_statement_2 = Declaration::new(
+            "o",
+            ObjectLiteral::new([(
+                "g",
+                FunctionDefinition::empty([]).with_name("g"),
+            )]),
+        );
+        let expected_statement_3 = Declaration::new(
+            "h",
+            FunctionDefinition::empty([FunctionParameter::identifier("p")
+                // Init expression got labelled too!
+                .with_init(FunctionDefinition::empty([]).with_name("p"))])
+            .with_name("h"),
+        );
+        let expected = Module::new([
+            expected_statement_1,
+            expected_statement_2,
+            expected_statement_3,
+        ]);
+        NodeId::with_all_equal(|| assert_eq!(module, expected));
+    }
+
+    /// Test closure capturing
+    #[test]
+    fn function_capture() {
+        // Parsing applies annotation so we don't need to call it manually
+        let module = parse_module(
+            "
+            import { add } from 'math';
+
+            const log = (e) => {
+                console.log(e);
+            };
+
+            const x = 2;
+            const f = () => {
+                const y = 3;
+                return (z) => {
+                    log(add(x, y, z))
+                };
+            };
+            ",
+        );
+
+        let expected = Module::new([
+            ImportDeclaration::native(None::<Identifier>, ["add"], "math")
+                .into_stmt(),
+            Declaration::new(
+                "log",
+                FunctionDefinition::block(
+                    [FunctionParameter::identifier("e")],
+                    [FunctionCall::new(
+                        Expression::reference("console").property("log"),
+                        [Expression::reference("e")],
+                    )],
+                )
+                .with_name("log"),
+            )
+            .into_stmt(),
+            Declaration::new("x", 2).into_stmt(),
+            Declaration::new(
+                "f",
+                FunctionDefinition::block(
+                    [],
+                    [
+                        Declaration::new("y", 3).into_stmt(),
+                        FunctionDefinition::block(
+                            [FunctionParameter::identifier("z")],
+                            [FunctionCall::named(
+                                "log",
+                                [FunctionCall::named(
+                                    "add",
+                                    [
+                                        Expression::reference("x"),
+                                        Expression::reference("y"),
+                                        Expression::reference("z"),
+                                    ],
+                                )],
+                            )],
+                        )
+                        // `console` isn't captured because it isn't declared
+                        // in any parent scope
+                        .with_captures(["log", "add", "x", "y"])
+                        .into_expr()
+                        .return_(),
+                    ],
+                )
+                .with_name("f")
+                .with_captures(["log", "add", "x"]),
+            )
+            .into_stmt(),
+        ]);
+        NodeId::with_all_equal(|| assert_eq!(module, expected));
     }
 }

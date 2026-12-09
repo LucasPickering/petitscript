@@ -355,15 +355,12 @@ impl VirtualMachineState {
             BinaryOperator::Mul => lhs * rhs,
             BinaryOperator::Div => lhs / rhs,
             BinaryOperator::Mod => lhs % rhs,
-            BinaryOperator::LogicalAnd => todo!(),
-            BinaryOperator::LogicalOr => todo!(),
             BinaryOperator::Equal => todo!(),
             BinaryOperator::NotEqual => todo!(),
             BinaryOperator::LessThan => todo!(),
             BinaryOperator::GreaterThan => todo!(),
             BinaryOperator::LessThanEqual => todo!(),
             BinaryOperator::GreaterThanEqual => todo!(),
-            BinaryOperator::NullishCoalesce => todo!(),
         };
         self.push(output);
     }

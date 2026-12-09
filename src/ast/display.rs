@@ -7,11 +7,12 @@ use crate::ast::{
     Expression, ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
     FunctionParameter, FunctionParameterRest, FunctionParameters, Identifier,
     IdentifierNode, If, ImportDeclaration, ImportModule, ImportModuleKind,
-    ImportNamed, Literal, Module, NativeModuleName, ObjectLiteral,
-    ObjectPatternElement, ObjectProperty, ObjectPropertyKind, PropertyAccess,
-    PropertyName, PropertyNameKind, Statement, StatementKind, TemplateChunk,
-    TemplateChunkKind, TemplateLiteral, TernaryConditional, UnaryOperation,
-    UnaryOperator, Variable,
+    ImportNamed, Literal, LogicalOperation, LogicalOperator, Module,
+    NativeModuleName, ObjectLiteral, ObjectPatternElement, ObjectProperty,
+    ObjectPropertyKind, PropertyAccess, PropertyName, PropertyNameKind,
+    Statement, StatementKind, TemplateChunk, TemplateChunkKind,
+    TemplateLiteral, TernaryConditional, UnaryOperation, UnaryOperator,
+    Variable,
 };
 use std::{borrow::Cow, fmt};
 
@@ -246,6 +247,7 @@ impl DisplayIndent for &Expression {
             ExpressionKind::Function(function) => function.fmt(ind),
             ExpressionKind::Unary(operation) => operation.fmt(ind),
             ExpressionKind::Binary(operation) => operation.fmt(ind),
+            ExpressionKind::Logical(operation) => operation.fmt(ind),
             ExpressionKind::Ternary(operation) => operation.fmt(ind),
         }
     }
@@ -396,15 +398,28 @@ impl DisplayIndent for &BinaryOperator {
             BinaryOperator::Mul => "*".fmt(ind),
             BinaryOperator::Div => "/".fmt(ind),
             BinaryOperator::Mod => "%".fmt(ind),
-            BinaryOperator::LogicalAnd => "&&".fmt(ind),
-            BinaryOperator::LogicalOr => "||".fmt(ind),
             BinaryOperator::Equal => "===".fmt(ind),
             BinaryOperator::NotEqual => "!==".fmt(ind),
             BinaryOperator::LessThan => "<".fmt(ind),
             BinaryOperator::GreaterThan => ">".fmt(ind),
             BinaryOperator::LessThanEqual => "<=".fmt(ind),
             BinaryOperator::GreaterThanEqual => ">=".fmt(ind),
-            BinaryOperator::NullishCoalesce => "??".fmt(ind),
+        }
+    }
+}
+
+impl DisplayIndent for &LogicalOperation {
+    fn fmt(self, ind: &mut Indenter) -> fmt::Result {
+        (&self.lhs, " ", &self.operator, " ", &self.rhs).fmt(ind)
+    }
+}
+
+impl DisplayIndent for &LogicalOperator {
+    fn fmt(self, ind: &mut Indenter) -> fmt::Result {
+        match self {
+            LogicalOperator::LogicalAnd => "&&".fmt(ind),
+            LogicalOperator::LogicalOr => "||".fmt(ind),
+            LogicalOperator::NullishCoalesce => "??".fmt(ind),
         }
     }
 }

@@ -4,9 +4,9 @@ use crate::{
     ast::{
         ArrayLiteral, BinaryOperation, BinaryOperator, Expression,
         ExpressionKind, FunctionCall, FunctionDefinition, FunctionParameters,
-        Literal, Node, ObjectLiteral, ObjectPropertyKind, PropertyAccess,
-        PropertyName, PropertyNameKind, TemplateChunkKind, TemplateLiteral,
-        UnaryOperation, UnaryOperator,
+        Literal, LogicalOperation, LogicalOperator, Node, ObjectLiteral,
+        ObjectPropertyKind, PropertyAccess, PropertyName, PropertyNameKind,
+        TemplateChunkKind, TemplateLiteral, UnaryOperation, UnaryOperator,
     },
     error::{RuntimeError, RuntimeErrorKind, ValueError},
     execute::{Fiber, exec::Execute, fiber::Location},
@@ -54,6 +54,7 @@ impl Evaluate for Expression {
             ExpressionKind::Property(access) => access.eval(fiber),
             ExpressionKind::Unary(unary) => unary.eval(fiber),
             ExpressionKind::Binary(binary) => binary.eval(fiber),
+            ExpressionKind::Logical(logical) => logical.eval(fiber),
             ExpressionKind::Ternary(conditional) => {
                 if conditional.condition.eval(fiber)?.to_bool() {
                     conditional.true_expression.eval(fiber)
@@ -275,10 +276,19 @@ impl Evaluate for BinaryOperation {
             BinaryOperator::GreaterThanEqual => Ok((lhs >= rhs).into()),
             BinaryOperator::LessThan => Ok((lhs < rhs).into()),
             BinaryOperator::LessThanEqual => Ok((lhs <= rhs).into()),
+        }
+    }
+}
 
-            BinaryOperator::LogicalAnd => Ok(lhs.and(rhs)),
-            BinaryOperator::LogicalOr => Ok(lhs.or(rhs)),
-            BinaryOperator::NullishCoalesce => Ok(lhs.coalesce(rhs)),
+impl Evaluate for LogicalOperation {
+    fn eval(&self, fiber: &mut Fiber<'_>) -> Result<Value, RuntimeError> {
+        // TODO short-circuiting
+        let lhs = self.lhs.eval(fiber)?;
+        let rhs = self.rhs.eval(fiber)?;
+        match self.operator {
+            LogicalOperator::LogicalAnd => Ok(lhs.and(rhs)),
+            LogicalOperator::LogicalOr => Ok(lhs.or(rhs)),
+            LogicalOperator::NullishCoalesce => Ok(lhs.coalesce(rhs)),
         }
     }
 }

@@ -623,6 +623,8 @@ pub enum ExpressionKind {
     Unary(UnaryOperation),
     /// Operation with two operands
     Binary(BinaryOperation),
+    /// Short-circuiting operation with two operands
+    Logical(LogicalOperation),
     /// Operation with three operands
     ///
     /// This is just the `?:` operator
@@ -932,13 +934,6 @@ pub enum BinaryOperator {
     /// `%`
     Mod,
 
-    /// `&&`
-    LogicalAnd,
-    /// `||`
-    LogicalOr,
-    /// `??`
-    NullishCoalesce,
-
     /// **Strict** equality: `===`
     Equal,
     /// **Strict** inequality: `!==`
@@ -951,6 +946,41 @@ pub enum BinaryOperator {
     LessThanEqual,
     /// `>=`
     GreaterThanEqual,
+}
+
+/// Short-circuiting operation with two operands
+///
+/// The left-hand side expression is always evaluated. The right-hand side
+/// expression may or may not be evaluated, depending on the operator and
+/// left-hand value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogicalOperation {
+    pub id: NodeId,
+    /// Operation to perform
+    pub operator: LogicalOperator,
+    /// Left-hand side of the operation
+    pub lhs: Box<Expression>,
+    /// Right-hand side of the operation
+    pub rhs: Box<Expression>,
+}
+
+impl Node for LogicalOperation {
+    fn id(&self) -> NodeId {
+        self.id
+    }
+}
+
+/// Operator for [`LogicalOperation`]
+///
+/// These are the short-circuiting operators.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum LogicalOperator {
+    /// `&&`
+    LogicalAnd,
+    /// `||`
+    LogicalOr,
+    /// `??`
+    NullishCoalesce,
 }
 
 /// Conditional expression: `condition ? then : else`

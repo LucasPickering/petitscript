@@ -621,6 +621,7 @@ impl Compile for Expression {
             ExpressionKind::Function(function) => compiler.compile(function),
             ExpressionKind::Unary(_) => todo!(),
             ExpressionKind::Binary(binary) => compiler.compile(binary),
+            ExpressionKind::Logical(_) => todo!(),
             ExpressionKind::Ternary(_) => todo!(),
         }
         Ok(())

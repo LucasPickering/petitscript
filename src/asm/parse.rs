@@ -429,7 +429,7 @@ fn parse_instruction(
     let instruction = match name {
         "BINARY" => {
             let [op] = parse_fields(args, ["op"])?;
-            InstructionKind::BinaryOperation(op.parse()?)
+            InstructionKind::BinaryOperation(parse_binary_operator(op)?)
         }
         "CALL" => {
             let [] = parse_fields(args, [])?;
@@ -566,31 +566,26 @@ fn parse_fields<'a, const N: usize>(
     }
 }
 
-impl FromStr for BinaryOperator {
-    type Err = String;
+// Use free functions instead of FromStr impls so this parsing doesn't leak
+// outside this module
 
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "+" => Ok(BinaryOperator::Add),
-            "-" => Ok(BinaryOperator::Sub),
-            "*" => Ok(BinaryOperator::Mul),
-            "/" => Ok(BinaryOperator::Div),
-            "%" => Ok(BinaryOperator::Mod),
-            //
-            "&&" => Ok(BinaryOperator::LogicalAnd),
-            "||" => Ok(BinaryOperator::LogicalOr),
-            "??" => Ok(BinaryOperator::NullishCoalesce),
-            //
-            "===" => Ok(BinaryOperator::Equal),
-            "!==" => Ok(BinaryOperator::NotEqual),
-            //
-            "<" => Ok(BinaryOperator::LessThan),
-            ">" => Ok(BinaryOperator::GreaterThan),
-            "<=" => Ok(BinaryOperator::LessThanEqual),
-            ">=" => Ok(BinaryOperator::GreaterThanEqual),
-            //
-            _ => Err(format!("invalid binary operator `{s}`")),
-        }
+fn parse_binary_operator(s: &str) -> Result<BinaryOperator, String> {
+    match s {
+        "+" => Ok(BinaryOperator::Add),
+        "-" => Ok(BinaryOperator::Sub),
+        "*" => Ok(BinaryOperator::Mul),
+        "/" => Ok(BinaryOperator::Div),
+        "%" => Ok(BinaryOperator::Mod),
+        //
+        "===" => Ok(BinaryOperator::Equal),
+        "!==" => Ok(BinaryOperator::NotEqual),
+        //
+        "<" => Ok(BinaryOperator::LessThan),
+        ">" => Ok(BinaryOperator::GreaterThan),
+        "<=" => Ok(BinaryOperator::LessThanEqual),
+        ">=" => Ok(BinaryOperator::GreaterThanEqual),
+        //
+        _ => Err(format!("invalid binary operator `{s}`")),
     }
 }
 

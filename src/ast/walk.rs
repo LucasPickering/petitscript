@@ -4,11 +4,12 @@ use crate::ast::{
     Declaration, ExportDeclaration, ExportDeclarationKind, Expression,
     ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
     FunctionParameter, FunctionParameterRest, FunctionParameters, Identifier,
-    If, ImportDeclaration, ImportModule, ImportNamed, Literal, Module,
-    ObjectLiteral, ObjectPatternElement, ObjectProperty, ObjectPropertyKind,
-    PropertyAccess, PropertyName, PropertyNameKind, Statement, StatementKind,
-    TemplateChunk, TemplateChunkKind, TemplateLiteral, TernaryConditional,
-    UnaryOperation, Variable,
+    If, ImportDeclaration, ImportModule, ImportNamed, Literal,
+    LogicalOperation, Module, ObjectLiteral, ObjectPatternElement,
+    ObjectProperty, ObjectPropertyKind, PropertyAccess, PropertyName,
+    PropertyNameKind, Statement, StatementKind, TemplateChunk,
+    TemplateChunkKind, TemplateLiteral, TernaryConditional, UnaryOperation,
+    Variable,
 };
 use std::ops::DerefMut;
 
@@ -134,6 +135,11 @@ pub trait AstVisitor {
     fn enter_literal(&mut self, _: &mut Literal) {}
     /// Called after walking down a [`Literal`]
     fn exit_literal(&mut self, _: &mut Literal) {}
+
+    /// Called before walking down a [`LogicalOperation`]
+    fn enter_logical(&mut self, _: &mut LogicalOperation) {}
+    /// Called after walking down a [`LogicalOperation`]
+    fn exit_logical(&mut self, _: &mut LogicalOperation) {}
 
     /// Called before walking down a [`Module`]
     fn enter_module(&mut self, _: &mut Module) {}
@@ -284,6 +290,7 @@ impl Walk for Expression {
             ExpressionKind::Function(function) => function.walk(visitor),
             ExpressionKind::Unary(unary) => unary.walk(visitor),
             ExpressionKind::Binary(binary) => binary.walk(visitor),
+            ExpressionKind::Logical(logical) => logical.walk(visitor),
             ExpressionKind::Ternary(ternary) => ternary.walk(visitor),
         }
         visitor.exit_expression(self);
@@ -578,6 +585,15 @@ impl Walk for BinaryOperation {
         self.lhs.walk(visitor);
         self.rhs.walk(visitor);
         visitor.exit_binary(self);
+    }
+}
+
+impl Walk for LogicalOperation {
+    fn walk(&mut self, visitor: &mut dyn AstVisitor) {
+        visitor.enter_logical(self);
+        self.lhs.walk(visitor);
+        self.rhs.walk(visitor);
+        visitor.exit_logical(self);
     }
 }
 

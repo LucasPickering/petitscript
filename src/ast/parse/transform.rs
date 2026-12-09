@@ -13,11 +13,12 @@ use crate::{
         FunctionCall, FunctionDefinition, FunctionParameter,
         FunctionParameterRest, FunctionParameters, Identifier, IdentifierNode,
         If, ImportDeclaration, ImportModule, ImportModuleKind, ImportNamed,
-        Literal, Module, Node, NodeId, ObjectLiteral, ObjectPatternElement,
-        ObjectProperty, ObjectPropertyKind, PropertyAccess, PropertyName,
-        PropertyNameKind, Statement, StatementKind, TemplateChunk,
-        TemplateChunkKind, TemplateLiteral, TernaryConditional, UnaryOperation,
-        UnaryOperator, Variable, parse::ParseContext,
+        Literal, LogicalOperation, LogicalOperator, Module, Node, NodeId,
+        ObjectLiteral, ObjectPatternElement, ObjectProperty,
+        ObjectPropertyKind, PropertyAccess, PropertyName, PropertyNameKind,
+        Statement, StatementKind, TemplateChunk, TemplateChunkKind,
+        TemplateLiteral, TernaryConditional, UnaryOperation, UnaryOperator,
+        Variable, parse::ParseContext,
     },
     error::{ParseError, ParseErrorKind, Unsupported},
     source::{SUPPORTED_EXTENSIONS, Span},
@@ -1191,7 +1192,7 @@ impl Transform for oxc::Expression<'_> {
             }
             // Logical binary operators are in a separate type
             Self::LogicalExpression(logical_expression) => {
-                ExpressionKind::Binary(logical_expression.transform(context)?)
+                ExpressionKind::Logical(logical_expression.transform(context)?)
             }
             Self::ConditionalExpression(conditional_expression) => {
                 ExpressionKind::Ternary(
@@ -1717,20 +1718,20 @@ impl Transform for oxc::BinaryExpression<'_> {
 }
 
 impl Transform for oxc::LogicalExpression<'_> {
-    type Output = BinaryOperation;
+    type Output = LogicalOperation;
 
     fn transform(
         &self,
         context: &mut ParseContext,
     ) -> Result<Self::Output, Reg> {
         let operator = match self.operator {
-            oxc::LogicalOperator::Or => BinaryOperator::LogicalOr,
-            oxc::LogicalOperator::And => BinaryOperator::LogicalAnd,
-            oxc::LogicalOperator::Coalesce => BinaryOperator::NullishCoalesce,
+            oxc::LogicalOperator::Or => LogicalOperator::LogicalOr,
+            oxc::LogicalOperator::And => LogicalOperator::LogicalAnd,
+            oxc::LogicalOperator::Coalesce => LogicalOperator::NullishCoalesce,
         };
         let lhs = self.left.transform(context)?;
         let rhs = self.right.transform(context)?;
-        Ok(BinaryOperation {
+        Ok(LogicalOperation {
             id: context.id(self),
             operator,
             lhs: lhs.into(),

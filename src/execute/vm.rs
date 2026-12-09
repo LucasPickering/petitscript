@@ -120,6 +120,18 @@ struct VirtualMachineState {
     /// - Contains every *module* that is in, or has been in,
     ///   `self.call_stack`. This includes the root module.
     exports: HashMap<ModuleId, Exports>,
+    /// Working stack of values
+    ///
+    /// The top value of the active frame is called the "active" value. This
+    /// stores temporaries (for expression evaluation), locals, and function
+    /// arguments.
+    ///
+    /// This is akin to The Stack (of Stack & Heap fame) for native programs.
+    /// It is conceptually divided into frames, with start indexes defined in
+    /// each [`StackFrame`]. However, unlike the native stack that stores frame
+    /// delineation information inline, this VM stores it separately in the
+    /// `call_stack`.
+    value_stack: Vec<Value>,
 }
 
 impl VirtualMachineState {
@@ -128,6 +140,7 @@ impl VirtualMachineState {
         let mut state = Self {
             call_stack: vec![],
             exports: HashMap::new(),
+            value_stack: vec![],
         };
         // Start with an initial frame for the root module
         state.push_stack_frame(chunk_id);
@@ -176,8 +189,11 @@ impl VirtualMachineState {
         // If we hit the end of the chunk, return
         if frame.instruction_pointer.get(&world.program).is_none() {
             // Close out the current chunk
-            self.push(Value::Undefined); // Push return value
-            self.call_stack.pop();
+            let frame = self.pop_stack_frame();
+            // If this was a function, the caller expects a return value
+            if frame.is_function() {
+                self.push(Value::Undefined);
+            }
 
             // We left the IP pointing to the IMPORT; increment past that. We
             // may have just popped the last chunk though.
@@ -389,7 +405,7 @@ impl VirtualMachineState {
             .chain(iter::repeat(Value::Undefined)) // Pad with undefined
             .take(function.arity);
         // Unpack the arguments into the stack slots the function expects
-        self.active_frame_mut().values.extend(fixed_args);
+        self.value_stack.extend(fixed_args);
         // If there's a ... arg, pass the rest to it. Otherwise, toss em
         if function.rest {
             self.push(Array::from_iter(arguments).into());
@@ -471,7 +487,7 @@ impl VirtualMachineState {
             values.push(value.clone());
         }
 
-        self.active_frame_mut().values.extend(values);
+        self.value_stack.extend(values);
 
         Ok(())
     }
@@ -547,18 +563,20 @@ impl VirtualMachineState {
 
     /// Get a local from the current stack frame by slot
     fn local(&self, slot: Slot) -> &Value {
-        &self.active_frame().values[slot.0]
+        // Slots are relative to the current frame
+        let frame_start = self.active_frame().start_index;
+        &self.value_stack[frame_start + slot.0]
     }
 
     /// Get the active stack value without moving it
     fn peek(&self) -> &Value {
-        self.active_frame().values.last().expect("TODO")
+        self.value_stack.last().expect("TODO")
     }
 
     /// Remove the active value from the top of the stack
     fn pop(&mut self) -> Value {
         // Compiler ensures we never pop more than we push
-        self.active_frame_mut().values.pop().expect("Frame empty")
+        self.value_stack.pop().expect("Frame empty")
     }
 
     /// Get a property from a value
@@ -617,7 +635,7 @@ impl VirtualMachineState {
 
     /// Push a value onto the top of the stack
     fn push(&mut self, value: Value) {
-        self.active_frame_mut().values.push(value);
+        self.value_stack.push(value);
     }
 
     /// Push a new stack frame to execute the specified chunk
@@ -626,12 +644,22 @@ impl VirtualMachineState {
     fn push_stack_frame(&mut self, chunk_id: ChunkId) {
         self.call_stack.push(StackFrame {
             instruction_pointer: InstructionPointer::new(chunk_id),
-            values: vec![],
+            start_index: self.value_stack.len(),
         });
         // For new modules, initialize an export map
         if let ChunkId::Module(module_id) = chunk_id {
             self.exports.insert(module_id, Exports::default());
         }
+    }
+
+    /// Pop the active stack frame, returning execution to the previous frame
+    ///
+    /// Return the popped frame.
+    fn pop_stack_frame(&mut self) -> StackFrame {
+        // Drop the locals left from the frame
+        let frame = self.call_stack.pop().expect("Call stack empty");
+        self.value_stack.drain(frame.start_index..);
+        frame
     }
 
     /// Return from the current function
@@ -645,7 +673,7 @@ impl VirtualMachineState {
     fn return_(&mut self) {
         let return_value = self.pop();
         // Pop the call frame, then put the rv back in the parent frame
-        self.call_stack.pop();
+        self.pop_stack_frame();
         self.push(return_value);
         // We left the IP pointing to the CALL/IMPORT; increment past that
         self.active_frame_mut().instruction_pointer += 1;
@@ -670,11 +698,7 @@ impl VirtualMachineState {
                 let instruction = ip.get(program);
                 let location = instruction
                     .and_then(|instruction| spans.get(instruction.source_node));
-                StackTraceFrame {
-                    location,
-                    name,
-                    values: frame.values.clone(),
-                }
+                StackTraceFrame { location, name }
             })
             .collect();
         StackTrace::new(frames)
@@ -710,20 +734,23 @@ struct StackFrame {
     /// chunk was exited (the import/call). The pointer will need to be
     /// incremented upon return to the chunk.
     instruction_pointer: InstructionPointer,
-    /// Working stack of values
+    /// Index of the first stack value that's part of this frame
     ///
-    /// The top value of the active frame is called the "active" value. This
-    /// stores both temporaries (for expression evaluation), locals, and
-    /// function arguments.
+    /// This divides the value stack into contiguous blocks corresponding to
+    /// each stack frame.
+    start_index: usize,
+}
+
+impl StackFrame {
+    /// Is this frame for a function?
     ///
-    /// This is akin to The Stack (of Stack & Heap fame) for native programs.
-    /// However, it's broken apart each stack frame to make it easy to pop them
-    /// when exiting a frame.
-    ///
-    /// Lexically, each frame is subsequently divided into scopes. Scopes don't
-    /// exist at runtime though. The compiler enforces visibility, then throws
-    /// away the scope context.
-    values: Vec<Value>,
+    /// `false` for module frames.
+    fn is_function(&self) -> bool {
+        match self.instruction_pointer.chunk {
+            ChunkId::Module(_) => false,
+            ChunkId::Function(_) => true,
+        }
+    }
 }
 
 /// Pointer to an instruction in a specific chunk

@@ -587,8 +587,6 @@ impl Report for RuntimeError {
             sources: &'ast SourceTable,
             frame: &'ast StackTraceFrame,
         ) -> Group<'ast> {
-            use crate::util::DisplaySlice;
-
             let element: Element = if let Some(span) = frame.location {
                 let source = sources.get(span.source_id);
                 // TODO move frame name next to file name
@@ -606,10 +604,6 @@ impl Report for RuntimeError {
             Level::INFO
                 .primary_title(format!("in {}", frame.name))
                 .element(element)
-                .element(Level::NOTE.message(format!(
-                    "stack values: {}",
-                    DisplaySlice(&frame.values)
-                )))
         }
 
         std::iter::once(
@@ -815,11 +809,6 @@ pub struct StackTraceFrame {
     pub location: Option<Span>,
     /// Name of the invoked function/module
     pub name: String,
-    /// Stack values for this frame
-    ///
-    /// Each stack frame holds its own sub-stack of temporary/local values.
-    /// These can be very helpful for debuggery.
-    pub values: Vec<Value>,
 }
 
 /// An error that can occur while converting to/from [`Value`]

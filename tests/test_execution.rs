@@ -29,6 +29,7 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
 #[test_case("importLocal.js"; "import_local")]
 #[test_case("importNative.js"; "import_native")]
 #[test_case("json.js"; "json")]
+#[test_case("operators.js"; "operators")]
 #[test_case("parameterScope.js"; "parameter_scope")]
 #[test_case("propertyAccess.js"; "property_access")]
 #[test_case("prototype.js"; "prototype")]

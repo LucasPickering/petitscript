@@ -655,10 +655,6 @@ pub enum RuntimeErrorKind {
     )]
     Internal(Box<dyn StdError + Send + Sync>),
 
-    /// Second assignment to a `const` variable
-    #[error("Assignment to immutable variable `{name}`")]
-    ImmutableAssign { name: String },
-
     /// Error in `JSON.parse`
     #[error("{error}")]
     JsonParse { error: ContextError },

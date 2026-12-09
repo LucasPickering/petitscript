@@ -943,7 +943,6 @@ pub enum BinaryOperator {
     Equal,
     /// **Strict** inequality: `!==`
     NotEqual,
-
     /// `<`
     LessThan,
     /// `>`

@@ -719,6 +719,7 @@ mod tests {
     use super::*;
     use crate::Program;
     use pretty_assertions::assert_eq;
+    use proptest::property_test;
     use test_case::test_case;
 
     fn instruction(kind: InstructionKind, node_id: u32) -> Instruction {
@@ -811,13 +812,34 @@ PUSH_LITERAL literal=0 witeral=0
         r#"PUSH_LITERAL literal=";\\\"\n"; comment "#,
         &["PUSH_LITERAL", r#"literal=";\\\"\n""#]; "string literal"
     )]
-    fn test_tokenize(line: &str, expected: &[&str]) {
+    fn tokenize_success(line: &str, expected: &[&str]) {
         let mut buffer = vec![];
         tokenize(line, &mut buffer);
         assert_eq!(buffer, expected);
     }
 
-    // TODO write a display/parse round trip proptest. Requires an AST
-    // generator. Compiling from an AST to asm is easier than generating
-    // valid asm
+    /// Property test for instruction parsing
+    ///
+    /// Starting with an instruction, display > parse and compare to the
+    /// original.
+    ///
+    /// This test is simple because any given instruction is guaranteed to be
+    /// valid. Testing full programs is harder because invalid programs can be
+    /// built from valid parts.
+    #[property_test]
+    fn parse_instruction_prop(instruction: InstructionKind) {
+        let string = instruction.to_string();
+
+        // There isn't a procedure specifically for parsing instructions because
+        // there's no need for it outside this test (yet)
+        let mut tokens = Vec::new();
+        tokenize(&string, &mut tokens);
+        let parsed = parse_instruction(tokens[0], &tokens[1..]).unwrap();
+
+        assert_eq!(instruction, parsed);
+    }
+
+    // TODO write a PROGRAM display/parse round trip proptest. Requires an AST
+    // generator. Compiling from an AST to asm is easier than generating valid
+    // asm
 }

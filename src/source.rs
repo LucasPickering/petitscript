@@ -140,6 +140,7 @@ impl From<String> for Source {
 /// Sources get aliased by ID because each [`Span`] needs to point to its
 /// source, and each AST node needs a span.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct SourceId(u16);
 
 impl SourceId {

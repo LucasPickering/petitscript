@@ -10,15 +10,18 @@ use std::{borrow::Borrow, str::FromStr};
 /// The name of a variable, function, or property
 ///
 /// Identifiers must adhere to these rules:
-/// - Allowed characters are unicode letters, `0-9`, `$`, and `_`
+/// - Minimum length of 1
+/// - Allowed characters are `a-z`, `A-Z`, `0-9`, `$`, and `_`
 /// - Must not start with a digit
 ///
 /// <https://developer.mozilla.org/en-US/docs/Glossary/Identifier>
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct Identifier(
     /// `Box<str>` is 8 bytes smaller than `String`
+    #[cfg_attr(test, proptest(strategy = "identifier_strategy()"))]
     Box<str>,
 );
 
@@ -76,9 +79,21 @@ impl From<Identifier> for String {
     }
 }
 
+/// Proptest strategy to generate identifiers
+#[cfg(test)]
+fn identifier_strategy() -> impl proptest::strategy::Strategy<Value = Box<str>>
+{
+    use proptest::strategy::Strategy;
+
+    proptest::string::string_regex("[a-zA-Z$_][a-zA-Z$_0-9]*")
+        .unwrap()
+        .prop_map(String::into)
+}
+
 /// Name of a native module registered with the engine
 ///
 /// Native module names must adhere to these rules:
+/// - Minimum length of 1
 /// - Allowed characters are `a-z`, `A-Z`, `0-9`, `_` and `-`
 /// - Must be at least one character long
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

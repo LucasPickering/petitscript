@@ -203,6 +203,7 @@ impl Program {
 /// constructed modules. Sources specifically refer to source code, and not all
 /// modules derive from source code.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(crate) enum ModuleId {
     /// ID for a module parsed from source code.
     ///
@@ -235,6 +236,7 @@ pub(crate) enum ChunkId {
 ///
 /// This ID is unique among all functions, across all modules, in a program.
 #[derive(Copy, Clone, Debug, Default, Eq, Hash, PartialEq)]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct FunctionId(u16);
 
 impl_id!(FunctionId);
@@ -289,7 +291,7 @@ impl Chunk {
 ///
 /// A compiled module is composed of instructions.
 #[derive(Debug, PartialEq)]
-pub struct Instruction {
+pub(crate) struct Instruction {
     /// Instruction content
     pub kind: InstructionKind,
     /// ID of the AST node that generated this instruction
@@ -303,7 +305,8 @@ pub struct Instruction {
 /// Each instruction defines its expected stack layout before and after
 /// execution. In these diagrams, the top value is the active value.
 #[derive(Debug, PartialEq)]
-pub enum InstructionKind {
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
+pub(crate) enum InstructionKind {
     /// Pop the top two values and apply an operation to them
     ///
     /// Result is pushed back onto the stack.
@@ -637,6 +640,7 @@ pub enum InstructionKind {
 /// Conditions are evaluated on the value in the active slot, but it will *not*
 /// be popped.
 #[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub enum JumpCondition {
     /// Jump unconditionally
     None,
@@ -652,6 +656,7 @@ pub enum JumpCondition {
 
 /// Reference to a bound value
 #[derive(Debug, PartialEq)]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub enum Reference {
     /// Reference a global value by identifier
     ///
@@ -672,4 +677,5 @@ pub enum Reference {
 /// Slot 0 is the first (lowest) slot in the call frame, slot 1 is above that,
 /// etc.
 #[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct Slot(pub usize);

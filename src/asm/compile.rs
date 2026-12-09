@@ -283,11 +283,12 @@ impl<'ast> Compiler<'ast> {
     /// an offset of 0. That offset needs to be updated later once the
     /// subsequent code has been generated. Finalize the jump by calling
     /// [`Compiler::backpatch_jump`] with the returned patch.
-    fn push_jump(&mut self, condition: JumpCondition) -> JumpPatch {
+    fn push_jump(&mut self, condition: JumpCondition, pop: bool) -> JumpPatch {
         let index = self.active.chunk.len();
         self.push(InstructionKind::Jump {
             condition,
             offset: 0,
+            pop,
         });
         JumpPatch { index }
     }
@@ -815,7 +816,7 @@ impl Compile for FunctionCall {
 
         // If optional and fn is nullish, we'll skip the arg eval/call
         let jump_patch = if self.optional {
-            Some(compiler.push_jump(JumpCondition::Nullish))
+            Some(compiler.push_jump(JumpCondition::Nullish, false))
         } else {
             None
         };
@@ -915,7 +916,7 @@ impl Compile for LogicalOperation {
             LogicalOperator::LogicalOr => JumpCondition::Truthy,
             LogicalOperator::NullishCoalesce => JumpCondition::Definedish,
         };
-        let patch = compiler.push_jump(condition);
+        let patch = compiler.push_jump(condition, false);
         compiler.push(InstructionKind::Pop); // Dump the LHS
         compiler.compile(&self.rhs);
         compiler.backpatch_jump(patch);
@@ -938,13 +939,12 @@ impl Compile for TernaryConditional {
         compiler.compile(&self.condition);
 
         // We'll need to backpatch this offset
-        let condition_patch = compiler.push_jump(JumpCondition::Falsy);
-        compiler.push(InstructionKind::Pop); // Toss the condition value
+        let condition_patch = compiler.push_jump(JumpCondition::Falsy, true);
 
         compiler.compile(&self.true_expression);
 
         // Add a jump from the end of the `true` to skip the `false`
-        let false_patch = compiler.push_jump(JumpCondition::None);
+        let false_patch = compiler.push_jump(JumpCondition::None, false);
 
         // Initial jump must point to *after* the second jump
         compiler.backpatch_jump(condition_patch);
@@ -972,14 +972,13 @@ impl Compile for If {
         compiler.compile(&self.condition);
 
         // We'll need to backpatch this offset
-        let if_patch = compiler.push_jump(JumpCondition::Falsy);
-        compiler.push(InstructionKind::Pop); // Toss the condition value
+        let if_patch = compiler.push_jump(JumpCondition::Falsy, true);
 
         compiler.compile(&self.body);
 
         if let Some(else_body) = &self.else_body {
             // Add a jump from the end of the `then` to skip the `else`
-            let else_patch = compiler.push_jump(JumpCondition::None);
+            let else_patch = compiler.push_jump(JumpCondition::None, false);
 
             // Initial jump must point to *after* the second jump
             compiler.backpatch_jump(if_patch);

@@ -139,11 +139,16 @@ impl Display for InstructionKind {
             InstructionKind::InsertObject { spread } => {
                 ("INSERT_OBJECT", &[("spread", spread.to_string())])
             }
-            InstructionKind::Jump { condition, offset } => (
+            InstructionKind::Jump {
+                condition,
+                offset,
+                pop,
+            } => (
                 "JUMP",
                 &[
                     ("condition", condition.to_string()),
                     ("offset", offset.to_string()),
+                    ("pop", pop.to_string()),
                 ],
             ),
             InstructionKind::LoadLocal { module } => {

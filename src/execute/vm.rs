@@ -223,8 +223,12 @@ impl VirtualMachineState {
             InstructionKind::InsertObject { spread } => {
                 self.insert_object(*spread)?;
             }
-            InstructionKind::Jump { condition, offset } => {
-                self.jump(*condition, *offset);
+            InstructionKind::Jump {
+                condition,
+                offset,
+                pop,
+            } => {
+                self.jump(*condition, *offset, *pop);
             }
             InstructionKind::LoadLocal { module } => self.load(*module),
             InstructionKind::Pop => {
@@ -517,8 +521,8 @@ impl VirtualMachineState {
     }
 
     /// Jump a fixed number of instructions backward/forward
-    fn jump(&mut self, condition: JumpCondition, offset: i16) {
-        let value = self.peek();
+    fn jump(&mut self, condition: JumpCondition, offset: i16, pop: bool) {
+        let value = if pop { &self.pop() } else { self.peek() };
         let do_it = match condition {
             JumpCondition::None => true,
             JumpCondition::Definedish => !value.is_nullish(),

@@ -462,12 +462,12 @@ pub enum InstructionKind {
     ///
     /// ## After
     ///
-    /// - Condition value (any)
+    /// - Condition value (any, only if `pop=false`)
     Jump {
         /// Jump if the condition passes
         ///
-        /// The condition is evaluated on the active value. The value is *not*
-        /// popped off the stack.
+        /// The condition is evaluated on the active value. The value may be
+        /// popped, depending on `pop`.
         condition: JumpCondition,
         /// Number of instructions to jump
         ///
@@ -475,6 +475,12 @@ pub enum InstructionKind {
         /// will *not* be automatically incremented after a jump,
         /// unless the offset is 0.
         offset: i16,
+        /// Pop the condition value
+        ///
+        /// If `true`, the condition will not be left on the stack. If `false`,
+        /// it will be read without being popped. If `condition=None` but
+        /// `pop=true`, **a value will still be popped!**
+        pop: bool,
     },
     /// Execute a local module and store its exports
     ///

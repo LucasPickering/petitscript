@@ -469,11 +469,12 @@ fn parse_instruction(
             }
         }
         "JUMP" => {
-            let [condition, offset] =
-                parse_fields(args, ["condition", "offset"])?;
+            let [condition, offset, pop] =
+                parse_fields(args, ["condition", "offset", "pop"])?;
             InstructionKind::Jump {
                 condition: parse_jump_condition(condition)?,
                 offset: offset.parse()?,
+                pop: pop.parse()?,
             }
         }
         "LOAD_LOCAL" => {

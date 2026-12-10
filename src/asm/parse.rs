@@ -458,6 +458,10 @@ fn parse_instruction(
                 spread: spread.parse()?,
             }
         }
+        "EXTEND_STRING" => {
+            let [] = parse_fields(args, [])?;
+            InstructionKind::ExtendString
+        }
         "IMPORT_LOCAL" => {
             let [default, module, names] =
                 parse_fields(args, ["default", "module", "names"])?;

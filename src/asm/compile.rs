@@ -14,7 +14,8 @@ use crate::{
         ImportModuleKind, Literal, LogicalOperation, LogicalOperator, Module,
         Node, NodeId, ObjectLiteral, ObjectProperty, ObjectPropertyKind,
         PropertyAccess, PropertyName, PropertyNameKind, Statement,
-        StatementKind, TernaryConditional, UnaryOperation, Variable,
+        StatementKind, TemplateChunk, TemplateChunkKind, TemplateLiteral,
+        TernaryConditional, UnaryOperation, Variable,
     },
     error::{ParseError, ParseErrorKind, ParseErrors},
     util::Id,
@@ -606,7 +607,9 @@ impl Compile for Expression {
             ExpressionKind::Object(object_literal) => {
                 compiler.compile(object_literal);
             }
-            ExpressionKind::Template(_) => todo!(),
+            ExpressionKind::Template(template_literal) => {
+                compiler.compile(template_literal);
+            }
             ExpressionKind::Identifier(identifier) => {
                 if let Some(slot) = compiler.local_slot(identifier) {
                     compiler.push(InstructionKind::PushReference(
@@ -750,6 +753,41 @@ impl Compile for PropertyName {
                 compiler.compile(expression);
             }
         }
+        Ok(())
+    }
+}
+
+impl Compile for TemplateLiteral {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
+        // Templates work like arrays/objects: push an empty string, then
+        // repeatedly add to it. Praise up for optimistic mutation.
+        compiler.push_literal("".into());
+        for chunk in &self.chunks {
+            compiler.compile(chunk);
+        }
+        Ok(())
+    }
+}
+
+impl Compile for TemplateChunk {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
+        // Evaluate the chunk and push it
+        match &self.kind {
+            TemplateChunkKind::Literal(s) => {
+                compiler.push_literal(s.clone().into());
+            }
+            TemplateChunkKind::Expression(expression) => {
+                compiler.compile(expression);
+            }
+        }
+        // Add it to the accumulator string
+        compiler.push(InstructionKind::ExtendString);
         Ok(())
     }
 }

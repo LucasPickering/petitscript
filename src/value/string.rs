@@ -1,3 +1,4 @@
+use crate::util;
 use std::{
     borrow::Cow,
     fmt::{self, Display},
@@ -20,6 +21,17 @@ impl PetitString {
     /// Extract a string slice containing the entire string
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Concatenate another string onto the end of this one
+    #[must_use]
+    pub fn concat(self, source: PetitString) -> Self {
+        self.with_mut(|s| s.push_str(&source))
+    }
+
+    /// Perform an optimistic mutation (see [`util::with_mut`])
+    fn with_mut(self, f: impl FnOnce(&mut String)) -> Self {
+        Self(util::with_mut(self.0, f))
     }
 }
 

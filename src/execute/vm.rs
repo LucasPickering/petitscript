@@ -234,6 +234,7 @@ impl VirtualMachineState {
             InstructionKind::ExtendObject { spread } => {
                 self.extend_object(*spread)?;
             }
+            InstructionKind::ExtendString => self.extend_string()?,
             InstructionKind::ImportLocal {
                 default,
                 module,
@@ -468,6 +469,17 @@ impl VirtualMachineState {
             let target = self.pop().try_into_object()?;
             target.insert(property, value)
         };
+        self.push(target.into());
+        Ok(())
+    }
+
+    /// Pop the top value, stringify it, and concate it onto the string
+    /// underneath
+    fn extend_string(&mut self) -> Result<(), RuntimeErrorKind> {
+        // This will generally use optimistic mutation
+        let source = self.pop().to_string();
+        let target = self.pop().try_into_string()?;
+        let target = target.concat(source);
         self.push(target.into());
         Ok(())
     }

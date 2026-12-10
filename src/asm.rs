@@ -416,6 +416,19 @@ pub(crate) enum InstructionKind {
     ///
     /// - Target (object)
     ExtendObject { spread: bool },
+    /// Concate the active value onto the end of a string
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Source (any, will be stringified)
+    /// - Target (string)
+    ///
+    /// ## After
+    ///
+    /// - Target (string)
+    ExtendString,
     /// Execute import values from the load module
     ///
     /// The module **must be loaded** first. Every instance of this instruction

@@ -131,7 +131,7 @@ impl Object {
         Arc::unwrap_or_clone(self.0).into_values()
     }
 
-    /// Perform an optimistic mutation
+    /// Perform an optimistic mutation (see [`util::with_mut`])
     fn with_mut(self, f: impl FnOnce(&mut IndexMap<String, Value>)) -> Self {
         Self(util::with_mut(self.0, f))
     }

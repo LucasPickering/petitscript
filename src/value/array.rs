@@ -62,7 +62,7 @@ impl Array {
         }
     }
 
-    /// Perform an optimistic mutation
+    /// Perform an optimistic mutation (see [`util::with_mut`])
     fn with_mut(self, f: impl FnOnce(&mut Vec<Value>)) -> Self {
         Self(util::with_mut(self.0, f))
     }

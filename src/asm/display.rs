@@ -127,6 +127,7 @@ impl Display for InstructionKind {
             InstructionKind::ExtendObject { spread } => {
                 ("EXTEND_OBJECT", &[("spread", spread.to_string())])
             }
+            InstructionKind::ExtendString => ("EXTEND_STRING", &[]),
             InstructionKind::ImportLocal {
                 default,
                 module,

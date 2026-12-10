@@ -374,6 +374,48 @@ pub(crate) enum InstructionKind {
         /// Stack slot containing the value to export
         slot: Slot,
     },
+    /// Push the active value into an array
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - Element (any, array if `spread=true`)
+    /// - Target (array)
+    ///
+    /// ## After
+    ///
+    /// - Target (array)
+    ExtendArray {
+        /// Concatenate onto the array instead of pushing?
+        ///
+        /// If `true`, the active value must be an array.
+        spread: bool,
+    },
+    /// Insert a property into an object
+    ///
+    /// The spread value *should* be a an object. Any other value type will
+    /// do nothing.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// If `spread` is `true`:
+    ///
+    /// - Object value (object, any other value type does nothing)
+    /// - Target (object)
+    ///
+    /// If `spread` is `false`:
+    ///
+    /// - Property value (any)
+    /// - Property name (string)
+    /// - Target (object)
+    ///
+    /// ## After
+    ///
+    /// - Target (object)
+    ExtendObject { spread: bool },
     /// Execute import values from the load module
     ///
     /// The module **must be loaded** first. Every instance of this instruction
@@ -412,49 +454,6 @@ pub(crate) enum InstructionKind {
         /// that same order.
         names: Box<[Identifier]>,
     },
-    /// Insert the active value into an array
-    ///
-    /// # Stack
-    ///
-    /// ## Before
-    ///
-    /// - Element (any, array if `spread=true`)
-    /// - Target (array)
-    ///
-    /// ## After
-    ///
-    /// - Target (array)
-    InsertArray {
-        /// Spread the active value into the array?
-        ///
-        /// If `true`, the active value must be an array and it will be
-        /// concatenated to the end of the target array. If
-        spread: bool,
-    },
-    /// Insert a property into an object
-    ///
-    /// The spread value *should* be a an object. Any other value type will
-    /// do nothing.
-    ///
-    /// # Stack
-    ///
-    /// ## Before
-    ///
-    /// If `spread` is `true`:
-    ///
-    /// - Object value (object, any other value type does nothing)
-    /// - Target (object)
-    ///
-    /// If `spread` is `false`:
-    ///
-    /// - Property value (any)
-    /// - Property name (string)
-    /// - Target (object)
-    ///
-    /// ## After
-    ///
-    /// - Target (object)
-    InsertObject { spread: bool },
     /// Jump a fixed number of instructions backward or forward
     ///
     /// # Stack

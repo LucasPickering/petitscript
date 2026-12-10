@@ -121,6 +121,12 @@ impl Display for InstructionKind {
                     ("slot", slot.to_string()),
                 ],
             ),
+            InstructionKind::ExtendArray { spread } => {
+                ("EXTEND_ARRAY", &[("spread", spread.to_string())])
+            }
+            InstructionKind::ExtendObject { spread } => {
+                ("EXTEND_OBJECT", &[("spread", spread.to_string())])
+            }
             InstructionKind::ImportLocal {
                 default,
                 module,
@@ -133,12 +139,6 @@ impl Display for InstructionKind {
                     ("names", DisplaySlice(names).to_string()),
                 ],
             ),
-            InstructionKind::InsertArray { spread } => {
-                ("INSERT_ARRAY", &[("spread", spread.to_string())])
-            }
-            InstructionKind::InsertObject { spread } => {
-                ("INSERT_OBJECT", &[("spread", spread.to_string())])
-            }
             InstructionKind::Jump {
                 condition,
                 offset,

@@ -673,7 +673,7 @@ fn compile_array<'ast>(
     // Evaluate each element
     for (expression, spread) in elements {
         compiler.compile(expression);
-        compiler.push(InstructionKind::InsertArray { spread });
+        compiler.push(InstructionKind::ExtendArray { spread });
     }
 }
 
@@ -729,7 +729,7 @@ impl Compile for ObjectProperty {
                 true
             }
         };
-        compiler.push(InstructionKind::InsertObject { spread });
+        compiler.push(InstructionKind::ExtendObject { spread });
         Ok(())
     }
 }

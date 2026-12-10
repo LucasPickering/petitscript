@@ -228,17 +228,17 @@ impl VirtualMachineState {
             } => {
                 self.export_named(name.clone(), *slot);
             }
+            InstructionKind::ExtendArray { spread } => {
+                self.extend_array(*spread)?;
+            }
+            InstructionKind::ExtendObject { spread } => {
+                self.extend_object(*spread)?;
+            }
             InstructionKind::ImportLocal {
                 default,
                 module,
                 names,
             } => self.import(*module, *default, names)?,
-            InstructionKind::InsertArray { spread } => {
-                self.insert_array(*spread)?;
-            }
-            InstructionKind::InsertObject { spread } => {
-                self.insert_object(*spread)?;
-            }
             InstructionKind::Jump {
                 condition,
                 offset,
@@ -428,12 +428,48 @@ impl VirtualMachineState {
             .insert(identifier.into(), value);
     }
 
-    /// Has the VM stopped running?
+    /// Pop the active value and push it onto the array underneath
     ///
-    /// This could be caused by hitting the end of the program or hitting an
-    /// error.
-    fn is_terminated(&self) -> bool {
-        self.call_stack.is_empty()
+    /// If `spread` is `true`, the popped value must be an array. It will be
+    /// concatenated instead of pushed.
+    fn extend_array(&mut self, spread: bool) -> Result<(), RuntimeErrorKind> {
+        let element = self.pop();
+        let target = self.pop().try_into_array()?;
+        // These will generally use optimistic mutation
+        let target = if spread {
+            let element = element.try_into_array()?;
+            target.concat(element)
+        } else {
+            target.push(element)
+        };
+        self.push(target.into());
+        Ok(())
+    }
+
+    /// Pop the property name and value, and insert them into the object
+    /// underneath
+    ///
+    /// If `spread` is `true`, this pops just a single value and spreads it
+    /// into the object.
+    fn extend_object(&mut self, spread: bool) -> Result<(), RuntimeErrorKind> {
+        // These will generally use optimistic mutation
+        let target = if spread {
+            let Ok(other) = self.pop().try_into_object() else {
+                // For some reason, spreading a non-object value does nothing
+                // instead of erroring. In array literals, a non-array value
+                // errors. ¯\_(ツ)_/¯
+                return Ok(());
+            };
+            let target = self.pop().try_into_object()?;
+            target.insert_all(other)
+        } else {
+            let value = self.pop();
+            let property = self.pop().try_into_string()?;
+            let target = self.pop().try_into_object()?;
+            target.insert(property, value)
+        };
+        self.push(target.into());
+        Ok(())
     }
 
     /// Look up a global value by its identifier
@@ -492,48 +528,12 @@ impl VirtualMachineState {
         Ok(())
     }
 
-    /// Pop the active value and push it onto the array underneath
+    /// Has the VM stopped running?
     ///
-    /// If `spread` is `true`, the popped value must be an array. It will be
-    /// concatenated instead of pushed.
-    fn insert_array(&mut self, spread: bool) -> Result<(), RuntimeErrorKind> {
-        let element = self.pop();
-        let target = self.pop().try_into_array()?;
-        // These will generally use optimistic mutation
-        let target = if spread {
-            let element = element.try_into_array()?;
-            target.concat(element)
-        } else {
-            target.push(element)
-        };
-        self.push(target.into());
-        Ok(())
-    }
-
-    /// Pop the property name and value, and insert them into the object
-    /// underneath
-    ///
-    /// If `spread` is `true`, this pops just a single value and spreads it
-    /// into the object.
-    fn insert_object(&mut self, spread: bool) -> Result<(), RuntimeErrorKind> {
-        // These will generally use optimistic mutation
-        let target = if spread {
-            let Ok(other) = self.pop().try_into_object() else {
-                // For some reason, spreading a non-object value does nothing
-                // instead of erroring. In array literals, a non-array value
-                // errors. ¯\_(ツ)_/¯
-                return Ok(());
-            };
-            let target = self.pop().try_into_object()?;
-            target.insert_all(other)
-        } else {
-            let value = self.pop();
-            let property = self.pop().try_into_string()?;
-            let target = self.pop().try_into_object()?;
-            target.insert(property, value)
-        };
-        self.push(target.into());
-        Ok(())
+    /// This could be caused by hitting the end of the program or hitting an
+    /// error.
+    fn is_terminated(&self) -> bool {
+        self.call_stack.is_empty()
     }
 
     /// Jump a fixed number of instructions backward/forward

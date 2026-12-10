@@ -446,15 +446,15 @@ fn parse_instruction(
                 slot: parse_slot(slot)?,
             }
         }
-        "INSERT_ARRAY" => {
+        "EXTEND_ARRAY" => {
             let [spread] = parse_fields(args, ["spread"])?;
-            InstructionKind::InsertArray {
+            InstructionKind::ExtendArray {
                 spread: spread.parse()?,
             }
         }
-        "INSERT_OBJECT" => {
+        "EXTEND_OBJECT" => {
             let [spread] = parse_fields(args, ["spread"])?;
-            InstructionKind::InsertObject {
+            InstructionKind::ExtendObject {
                 spread: spread.parse()?,
             }
         }

@@ -390,7 +390,7 @@ impl VirtualMachineState {
         let mut arguments: VecDeque<Value> = arguments.into();
         // function.arity does NOT include the ... arg
         let fixed_args = arguments
-            .drain(..function.arity) // Take up to n args
+            .drain(..(function.arity.min(arguments.len()))) // Take up to n args
             .chain(iter::repeat(Value::Undefined)) // Pad with undefined
             .take(function.arity);
         // Unpack the arguments into the stack slots the function expects

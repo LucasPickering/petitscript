@@ -78,7 +78,7 @@ pub enum Value {
 static_assertions::assert_impl_all!(Value: Send, Sync);
 #[cfg(test)]
 // Value is used a LOT, so changes to its size should be intentional
-static_assertions::assert_eq_size!(Value, [u8; 24]);
+static_assertions::assert_eq_size!(Value, [u8; 16]);
 
 impl Value {
     /// Build a new array from an iterator of elements

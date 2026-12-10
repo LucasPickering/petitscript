@@ -269,7 +269,7 @@ impl VirtualMachineState {
                     Literal::Null => Value::Null,
                     Literal::Undefined => Value::Undefined,
                     Literal::Boolean(b) => Value::Boolean(*b),
-                    Literal::String(s) => Value::String(s.clone().into()),
+                    Literal::String(s) => Value::String((&**s).into()),
                     Literal::Float(f) => Value::Number(Number::Float(*f)),
                     Literal::Int(i) => Value::Number(Number::Int(*i)),
                 };

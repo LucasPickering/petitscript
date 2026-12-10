@@ -12,7 +12,7 @@ use std::{
 /// Because arrays are immutable, any operation "modifying" it actually
 /// consumes the array and returns a new one. However, the container uses
 /// optimistic mutation. If no other references to the consumed array exist,
-/// the object will be mutated in place and returned. This makes modifying
+/// the array will be mutated in place and returned. This makes modifying
 /// functions very fast for most use cases.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

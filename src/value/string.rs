@@ -6,9 +6,15 @@ use std::{
 };
 
 /// A reference-counted immutable string
+///
+/// Because strings are immutable, any operation "modifying" it actually
+/// consumes the string and returns a new one. However, the container uses
+/// optimistic mutation. If no other references to the consumed string exist,
+/// the string will be mutated in place and returned. This makes modifying
+/// functions very fast for most use cases.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct PetitString(Arc<str>);
+pub struct PetitString(Arc<String>);
 
 impl PetitString {
     /// Extract a string slice containing the entire string
@@ -46,25 +52,13 @@ impl From<char> for PetitString {
 
 impl From<&str> for PetitString {
     fn from(value: &str) -> Self {
-        Self(value.into())
-    }
-}
-
-impl From<Box<str>> for PetitString {
-    fn from(value: Box<str>) -> Self {
-        Self(value.into())
-    }
-}
-
-impl From<Arc<str>> for PetitString {
-    fn from(value: Arc<str>) -> Self {
-        Self(value)
+        Self(Arc::new(value.into()))
     }
 }
 
 impl From<Cow<'_, str>> for PetitString {
     fn from(value: Cow<'_, str>) -> Self {
-        Self(value.into())
+        Self(Arc::new(value.into_owned()))
     }
 }
 

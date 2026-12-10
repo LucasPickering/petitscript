@@ -139,7 +139,6 @@ use std::{
     fmt::{self, Debug, Display},
     hash::Hash,
     ops::{Deref, DerefMut},
-    sync::Arc,
 };
 
 /// Parsed abstract syntax tree
@@ -651,10 +650,7 @@ pub enum Literal {
     /// Integer literal: `-37`
     Int(i64),
     /// String literal: `"hello"` or `'world'`
-    String(
-        /// `Arc` allows string literals to be shared in runtime values
-        Arc<str>,
-    ),
+    String(Box<str>),
 }
 
 /// Literal defined with backticks (`` ` ``) that enables string interpolation

@@ -42,7 +42,6 @@ use std::{
     mem,
     num::ParseIntError,
     str::{FromStr, ParseBoolError},
-    sync::Arc,
 };
 
 /// Parse an executable program from assembly code
@@ -645,7 +644,7 @@ fn parse_literal(s: &str) -> Result<Literal, String> {
 }
 
 /// Parse a `"string literal"`
-fn parse_string_literal(s: &str) -> Result<Arc<str>, ()> {
+fn parse_string_literal(s: &str) -> Result<Box<str>, ()> {
     // The string has to be a standalone token at this point, so we don't have
     // to actually walk down it. Just check that it starts/ends with quotes
     let s = s.strip_circumfix('"', '"').ok_or(())?;

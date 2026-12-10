@@ -33,7 +33,7 @@ impl Identifier {
 
     /// Stringify this identifier, then wrap with [`Literal::String`]
     pub(crate) fn to_literal(&self) -> Literal {
-        Literal::String(self.0.clone().into())
+        Literal::String(self.0.clone())
     }
 }
 

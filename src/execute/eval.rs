@@ -36,7 +36,7 @@ impl Evaluate for Expression {
                 Literal::Null => Ok(Value::Null),
                 Literal::Undefined => Ok(Value::Undefined),
                 Literal::Boolean(b) => Ok(Value::Boolean(*b)),
-                Literal::String(s) => Ok(Value::String(s.clone().into())),
+                Literal::String(s) => Ok(Value::String((&**s).into())),
                 Literal::Float(f) => Ok(Value::Number(Number::Float(*f))),
                 Literal::Int(i) => Ok(Value::Number(Number::Int(*i))),
             },

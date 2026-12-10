@@ -9,7 +9,8 @@ use petitscript::{
 use std::{
     env,
     ffi::OsStr,
-    io,
+    fs::{self, File},
+    io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     sync::LazyLock,
@@ -20,6 +21,8 @@ use tracing_subscriber::{
     util::SubscriberInitExt,
 };
 
+/// File extension for PetitScript assembly
+const ASSEMBLY_EXTENSION: &str = "psm";
 static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
     let mut exports = Exports::default();
     exports.export_fn("add", |_, (a, b): (Number, Number)| a + b);
@@ -44,8 +47,14 @@ enum Subcommand {
     /// Print the compiled assembly.
     #[clap(visible_aliases = ["c"])]
     Compile {
-        /// Path to a PetitScript file
-        path: PathBuf,
+        /// Path to the input PetitScript file
+        input: PathBuf,
+        /// Path to write the output to
+        ///
+        /// If the path points to a directory, the file will be written to
+        /// `output/{input}.psm`. If omitted, write to stdout.
+        #[clap(long, short)]
+        output: Option<PathBuf>,
     },
     /// Start a Debug Adapter Protocol server
     ///
@@ -66,7 +75,7 @@ enum Subcommand {
         ///
         /// If the path is a `.psm` file, it will be treated as a PetitScript
         /// assembly file rather than PetitScript source code.
-        path: PathBuf,
+        input: PathBuf,
     },
 }
 
@@ -91,14 +100,15 @@ fn main() -> ExitCode {
 fn run(args: Args) -> Result<(), Error> {
     initialize_tracing();
     match args.command {
-        Subcommand::Compile { path } => {
-            let source = Source::file(&path)?;
+        Subcommand::Compile { input, output } => {
+            let source = Source::file(&input)?;
             let program = parse_program(source)?;
-            print!("{program:#}");
+            let mut output = get_psm_output(&input, output).expect("TODO");
+            write!(&mut output, "{program:#}").expect("TODO");
         }
         #[cfg(feature = "debug")]
         Subcommand::Debug { host, port } => debug::debug(host, port),
-        Subcommand::Run { path } => {
+        Subcommand::Run { input: path } => {
             let source = Source::file(&path)?;
             let program = parse_program(source)?;
             let world = ENGINE.instantiate(program);
@@ -138,7 +148,28 @@ fn parse_program(source: Source) -> Result<Program, Error> {
     Ok(program)
 }
 
+/// Resolve a compilation output path to a `Write`
+fn get_psm_output(
+    input: &Path,
+    output: Option<PathBuf>,
+) -> io::Result<Box<dyn Write>> {
+    if let Some(output) = output {
+        // If output is a directory, infer the file name
+        let output = if fs::metadata(&output)?.is_dir()
+            && let Some(stem) = input.file_stem().and_then(OsStr::to_str)
+        {
+            output.join(format!("{stem}.{ASSEMBLY_EXTENSION}"))
+        } else {
+            output
+        };
+        Ok(Box::new(File::create(output)?))
+    } else {
+        Ok(Box::new(io::stdout()))
+    }
+}
+
 /// Does the source point to a `.psm` file?
 fn is_asm(source: &Source) -> bool {
-    source.path().and_then(Path::extension) == Some(OsStr::new("psm"))
+    source.path().and_then(Path::extension)
+        == Some(OsStr::new(ASSEMBLY_EXTENSION))
 }

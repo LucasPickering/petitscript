@@ -3,7 +3,7 @@
 use crate::{
     NativeModuleName, Value,
     ast::Identifier,
-    source::{SUPPORTED_EXTENSIONS, SourceTable, Span},
+    source::{SOURCE_EXTENSIONS, SourceTable, Span},
     value::{Number, ValueType},
 };
 use std::{
@@ -253,7 +253,7 @@ pub enum ParseErrorKind {
     /// Attempted to import a module with an unrecognized file extension
     #[error(
         "unsupported extension for imported module at path {path}. \
-        Supported extensions are: {SUPPORTED_EXTENSIONS:?}",
+        Supported extensions are: {SOURCE_EXTENSIONS:?}",
         path = path.display()
     )]
     IllegalImportExtension { path: PathBuf },

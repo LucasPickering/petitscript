@@ -21,7 +21,7 @@ use crate::{
         Variable, parse::ParseContext,
     },
     error::{ParseError, ParseErrorKind, Unsupported},
-    source::{SUPPORTED_EXTENSIONS, Span},
+    source::{SOURCE_EXTENSIONS, Span},
     util::{Id, OptionExt},
 };
 use oxc_ast::ast::{self as oxc};
@@ -470,7 +470,7 @@ fn resolve_module(
     if path
         .extension()
         .and_then(OsStr::to_str)
-        .is_some_and(|extension| SUPPORTED_EXTENSIONS.contains(&extension))
+        .is_some_and(|extension| SOURCE_EXTENSIONS.contains(&extension))
     {
         Ok(path)
     } else {

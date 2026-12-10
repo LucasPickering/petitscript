@@ -17,7 +17,7 @@ use std::{
 };
 
 /// File extensions that can be imported as a local module
-pub const SUPPORTED_EXTENSIONS: &[&str] = &["js", "ts"];
+pub const SOURCE_EXTENSIONS: &[&str] = &["js", "ts"];
 
 /// Source code provider
 ///

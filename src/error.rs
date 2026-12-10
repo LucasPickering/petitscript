@@ -579,15 +579,13 @@ impl Report for RuntimeError {
     /// eprintln!("{}", renderer.render(&[error.to_report()]));
     /// ```
     fn report(&self) -> Vec<annotate_snippets::Group<'_>> {
-        use annotate_snippets::{
-            AnnotationKind, Element, Group, Level, Snippet,
-        };
+        use annotate_snippets::{AnnotationKind, Element, Level, Snippet};
 
-        fn frame_to_group<'ast>(
+        fn frame_to_element<'ast>(
             sources: &'ast SourceTable,
             frame: &'ast StackTraceFrame,
-        ) -> Group<'ast> {
-            let element: Element = if let Some(span) = frame.location {
+        ) -> Element<'ast> {
+            if let Some(span) = frame.location {
                 let source = sources.get(span.source_id);
                 // TODO move frame name next to file name
                 let annotation = AnnotationKind::Primary
@@ -599,24 +597,18 @@ impl Report for RuntimeError {
                     .into()
             } else {
                 Level::NOTE.message("???").into()
-            };
-
-            Level::INFO
-                .primary_title(format!("in {}", frame.name))
-                .element(element)
+            }
         }
 
-        std::iter::once(
-            Level::ERROR
-                .primary_title(self.error.to_string())
-                .element(Level::NOTE.message("most recent call last")),
-        )
-        .chain(
-            self.trace
-                .iter()
-                .map(|frame| frame_to_group(&self.sources, frame)),
-        )
-        .collect()
+        let group = Level::ERROR
+            .primary_title(self.error.to_string())
+            .element(Level::NOTE.message("most recent call last"))
+            .elements(
+                self.trace
+                    .iter()
+                    .map(|frame| frame_to_element(&self.sources, frame)),
+            );
+        vec![group]
     }
 }
 

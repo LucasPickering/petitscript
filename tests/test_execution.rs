@@ -84,22 +84,22 @@ error: `x` is not defined
   --> tests/ps/stackTrace.js:11:16
    |
 11 | export default g();
-   |                ^^^
+   |                ^^^ in <module>
    |
   ::: tests/ps/stackTrace.js:8:10
    |
  8 |   return f() + 1;
-   |          ^^^
+   |          ^^^ in g
    |
   ::: tests/ps/stackTrace.js:4:10
    |
  4 |   return error();
-   |          ^^^^^^^
+   |          ^^^^^^^ in f
    |
   ::: tests/ps/common.js:2:28
    |
  2 | export const error = () => x;
-   |                            ^
+   |                            ^ in error
 ",
     );
 }

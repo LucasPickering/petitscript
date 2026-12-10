@@ -144,9 +144,9 @@ impl<'ast> Compiler<'ast> {
     /// Compile until there's nothing left to compile
     fn compile_all(&mut self) {
         while let Some(chunk) = self.queue.pop_front() {
+            // Initialize the new unit and compile it
             match chunk {
                 QueuedChunk::Module { id, module } => {
-                    // Reset state for the new chunk
                     self.active_unit = Some(CompilationUnit::Module {
                         id,
                         state: CompilationUnitState::default(),
@@ -160,7 +160,6 @@ impl<'ast> Compiler<'ast> {
                     parent,
                     definition,
                 } => {
-                    // Reset state for the new chunk
                     self.active_unit = Some(CompilationUnit::Function {
                         id,
                         captures: vec![],
@@ -174,8 +173,7 @@ impl<'ast> Compiler<'ast> {
                         parent,
                         state: CompilationUnitState::default(),
                     });
-                    self.compile(&definition.parameters);
-                    self.compile(&definition.body);
+                    self.compile(definition);
                     self.compiled
                         .insert(id.into(), self.active_unit.take().unwrap());
                 }
@@ -185,7 +183,10 @@ impl<'ast> Compiler<'ast> {
 
     /// Compile a node, adding its instructions to the list
     ///
-    /// TODO explain node tracking
+    /// Because [`Compile`] requires [`Node`], anything passed to this has an
+    /// AST node ID. The compiler tracks which nodes are being compiled in a
+    /// stack. It uses this to attach the current node ID to each generated
+    /// instruction or error.
     ///
     /// If an error occurs during compilation, it will be registered in the
     /// compiler. Node types implement [`Compile::compile`], which fails
@@ -339,6 +340,25 @@ impl<'ast> Compiler<'ast> {
         }
     }
 
+    /// Queue a function for compilation, returning its new ID
+    fn queue_function(
+        &mut self,
+        definition: &'ast FunctionDefinition,
+    ) -> FunctionId {
+        let id = self.next_function_id.increment();
+
+        let unit = self.unit();
+        self.queue.push_back(QueuedChunk::Function {
+            id,
+            parent: Parent {
+                id: unit.chunk_id(),
+                local_cutoff: unit.state().locals.len(),
+            },
+            definition,
+        });
+        id
+    }
+
     /// Compute a reference to the given identifier
     ///
     /// - If it's in our frame, it's a local.
@@ -443,19 +463,22 @@ enum QueuedChunk<'ast> {
     },
     Function {
         id: FunctionId,
-        // TODO combine these into a struct
         /// Pointer to the unit containing the function's definition
         parent: Parent,
         definition: &'ast FunctionDefinition,
     },
 }
 
-/// TODO
+/// One module/function to be compiled
+///
+/// This is like a chunk, but also encompasses the metadata attached to each
+/// chunk that's needed during compilation.
 #[derive(Debug)]
 enum CompilationUnit {
     Function {
         id: FunctionId,
-        /// TODO
+        /// Pointers to the values that need to be cloned into the function
+        /// object at runtime
         captures: Vec<CaptureSlot>,
         name: Option<Box<str>>,
         arity: usize,
@@ -575,12 +598,18 @@ struct Parent {
     local_cutoff: usize,
 }
 
-/// TODO
+/// One locally declared variable
+///
+/// Each frame keeps a stack of locals, which reserves a corresponding slot on
+/// the runtime value stack for each bound local. This is a layer of indirection
+/// between bindings (named things in the source code) and runtime values.
 #[derive(Debug)]
 struct Local {
-    /// TODO
+    /// Name bound to the local
     identifier: Identifier,
-    /// TODO
+    /// Level of scope where this local is defined
+    ///
+    /// 0 for the root scope of the chunk, and +1 for each `{`.
     scope: u16,
 }
 
@@ -811,7 +840,12 @@ impl Compile for Expression {
             }
             ExpressionKind::Call(call) => compiler.compile(call),
             ExpressionKind::Property(access) => compiler.compile(access),
-            ExpressionKind::Function(function) => compiler.compile(function),
+            ExpressionKind::Function(function_definition) => {
+                // Compiler the function later, and just insert a pointer to it
+                // now
+                let id = compiler.queue_function(function_definition);
+                compiler.push(InstructionKind::PushFunction(id));
+            }
             ExpressionKind::Unary(unary) => compiler.compile(unary),
             ExpressionKind::Binary(binary) => compiler.compile(binary),
             ExpressionKind::Logical(logical) => compiler.compile(logical),
@@ -836,7 +870,9 @@ impl Compile for ArrayLiteral {
     }
 }
 
-/// TODO
+/// Generate code to collect a list of expressions into an array
+///
+/// Used for both array literals and function args.
 fn compile_array<'ast>(
     elements: impl IntoIterator<Item = (&'ast Expression, bool)>,
     compiler: &mut Compiler<'ast>,
@@ -983,21 +1019,8 @@ impl Compile for FunctionDefinition {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        // All this function's instructions go in a new chunk
-        let id = compiler.next_function_id.increment();
-
-        // Compiler the function later, and just insert a pointer to it now
-        let unit = compiler.unit();
-        compiler.queue.push_back(QueuedChunk::Function {
-            id,
-            parent: Parent {
-                id: unit.chunk_id(),
-                local_cutoff: unit.state().locals.len(),
-            },
-            definition: self,
-        });
-        compiler.push(InstructionKind::PushFunction(id));
-
+        compiler.compile(&self.parameters);
+        compiler.compile(&self.body);
         Ok(())
     }
 }

@@ -1,126 +1,14 @@
 //! Arrays and objects
 
 use crate::{
-    World,
+    World, util,
     value::{FromPetitArgs, Function, IntoPetitResult, Value},
 };
 use indexmap::IndexMap;
 use std::{
     fmt::{self, Display},
-    ops::Deref,
     sync::Arc,
 };
-
-/// A reference-counted immutable ordered collection of values.
-///
-/// Because arrays are immutable, any operation "modifying" it actually
-/// consumes the array and returns a new one. However, the container uses
-/// optimistic mutation. If no other references to the consumed array exist,
-/// the object will be mutated in place and returned. This makes modifying
-/// functions very fast for most use cases.
-#[derive(Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(transparent))]
-pub struct Array(Arc<Vec<Value>>);
-
-impl Array {
-    /// Create a new empty array
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Append a single value to the end of the array
-    ///
-    /// ```
-    /// # use petitscript::value::Array;
-    /// assert_eq!(Array::new().push(1), [1].into());
-    /// ```
-    #[must_use]
-    pub fn push(self, value: impl Into<Value>) -> Self {
-        self.with_mut(|vec| vec.push(value.into()))
-    }
-
-    /// Insert all elements from another array into this one
-    ///
-    /// ```
-    /// # use petitscript::value::Array;
-    /// assert_eq!(Array::new().push(1).concat([2, 3].into()), [1, 2, 3].into());
-    /// ```
-    #[must_use]
-    pub fn concat(self, other: Self) -> Self {
-        // If we're the sole owner of the other object, we can move the items
-        // out. Otherwise we have to clone them over
-        match Arc::try_unwrap(other.0) {
-            // If this object is empty, and we now own the other one, just point
-            // to its buffer and avoid all copies. This optimizes for a common
-            // pattern {...obj1, field: "value"}, to avoid repeated allocations
-            Ok(other) if self.0.is_empty() => self.with_mut(|vec| *vec = other),
-            // We own the other one, so we can move each inner item into our
-            // buffer without cloning
-            Ok(other) => self.with_mut(|vec| vec.extend(other)),
-            // Other object is shared (uncommon case) - we need to clone all its
-            // contents
-            Err(other) => {
-                self.with_mut(|vec| vec.extend(other.iter().cloned()))
-            }
-        }
-    }
-
-    /// Perform an optimistic mutation
-    fn with_mut(self, f: impl FnOnce(&mut Vec<Value>)) -> Self {
-        Self(with_mut(self.0, f))
-    }
-}
-
-impl Deref for Array {
-    type Target = [Value];
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<const N: usize, T: Into<Value>> From<[T; N]> for Array {
-    fn from(value: [T; N]) -> Self {
-        value.into_iter().map(T::into).collect()
-    }
-}
-
-impl<T: Into<Value>> From<Vec<T>> for Array {
-    fn from(value: Vec<T>) -> Self {
-        value.into_iter().map(T::into).collect()
-    }
-}
-
-impl Display for Array {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[")?;
-        for (i, element) in self.0.iter().enumerate() {
-            if i > 0 {
-                // TODO pretty printing
-                write!(f, ", ")?;
-            }
-            write!(f, "{element}")?;
-        }
-        write!(f, "]")?;
-        Ok(())
-    }
-}
-
-impl<V: Into<Value>> FromIterator<V> for Array {
-    fn from_iter<T: IntoIterator<Item = V>>(iter: T) -> Self {
-        Self(Arc::new(iter.into_iter().map(V::into).collect()))
-    }
-}
-
-impl IntoIterator for Array {
-    type Item = Value;
-    type IntoIter = <Vec<Value> as IntoIterator>::IntoIter;
-
-    fn into_iter(self) -> Self::IntoIter {
-        Arc::unwrap_or_clone(self.0).into_iter()
-    }
-}
 
 /// A reference-counted immutable key-value store
 ///
@@ -245,7 +133,7 @@ impl Object {
 
     /// Perform an optimistic mutation
     fn with_mut(self, f: impl FnOnce(&mut IndexMap<String, Value>)) -> Self {
-        Self(with_mut(self.0, f))
+        Self(util::with_mut(self.0, f))
     }
 }
 
@@ -321,23 +209,5 @@ impl IntoIterator for Object {
     /// the pairs only if this has multiple active references
     fn into_iter(self) -> Self::IntoIter {
         Arc::unwrap_or_clone(self.0).into_iter()
-    }
-}
-
-/// Perform an optimistic mutation on a value in an `Arc`
-///
-/// If this is the only reference to the Arc, it will be mutated in place and
-/// returned. Otherwise, the inner value will be cloned, mutated, and wrapped
-/// in a new `Arc`.
-fn with_mut<T: Clone>(mut arc: Arc<T>, f: impl FnOnce(&mut T)) -> Arc<T> {
-    if let Some(value) = Arc::get_mut(&mut arc) {
-        // If we're the only owner of the arc, we can mutate in place
-        f(value);
-        arc
-    } else {
-        // The arc is aliased; we have to clone the contents before mutating
-        let mut value = (*arc).clone();
-        f(&mut value);
-        Arc::new(value)
     }
 }

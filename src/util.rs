@@ -1,4 +1,7 @@
-use std::fmt::{self, Display};
+use std::{
+    fmt::{self, Display},
+    sync::Arc,
+};
 
 /// Extension trait for [`Option`]
 pub trait OptionExt<T> {
@@ -114,5 +117,23 @@ impl<T: Display> Display for DisplaySlice<'_, T> {
         }
         write!(f, "]")?;
         Ok(())
+    }
+}
+
+/// Perform an optimistic mutation on a value in an `Arc`
+///
+/// If this is the only reference to the Arc, it will be mutated in place and
+/// returned. Otherwise, the inner value will be cloned, mutated, and wrapped
+/// in a new `Arc`.
+pub fn with_mut<T: Clone>(mut arc: Arc<T>, f: impl FnOnce(&mut T)) -> Arc<T> {
+    if let Some(value) = Arc::get_mut(&mut arc) {
+        // If we're the only owner of the arc, we can mutate in place
+        f(value);
+        arc
+    } else {
+        // The arc is aliased; we have to clone the contents before mutating
+        let mut value = (*arc).clone();
+        f(&mut value);
+        Arc::new(value)
     }
 }

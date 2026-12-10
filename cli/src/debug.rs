@@ -5,7 +5,7 @@
 use crate::ENGINE;
 use dap::{
     errors::ServerError,
-    events::{ContinuedEventBody, Event, StoppedEventBody},
+    events::{ContinuedEventBody, Event, ExitedEventBody, StoppedEventBody},
     requests::{Command, Request},
     responses::{
         ContinueResponse, Response, ResponseBody, ResponseMessage,
@@ -22,8 +22,9 @@ use std::{
     io::{self, BufReader, BufWriter},
     net::{TcpListener, TcpStream},
     ops::ControlFlow,
+    panic,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::Duration,
 };
@@ -214,7 +215,7 @@ impl DapSession {
             self.debuggee.as_ref().ok_or(RequestError::Uninitialized)?;
         // Hold onto this lock the entire time we're handling the message
         // to prevent the VM executing midway through our changes
-        let mut state = debuggee.state.lock().unwrap();
+        let mut state = debuggee.state.lock();
 
         match &request.command {
             // Init commands
@@ -323,35 +324,39 @@ impl DapSession {
         let Some(debuggee) = self.debuggee.as_ref() else {
             return Ok(());
         };
-        let status = debuggee.state.lock().unwrap().status;
+        let status = debuggee.state.lock().status;
         if self.last_reported_status == status {
             return Ok(());
         }
 
-        match status {
+        let event = match status {
             Status::Execute | Status::ExecuteOne => {
-                self.server.send_event(Event::Continued(
-                    ContinuedEventBody {
-                        thread_id: THREAD_ID,
-                        all_threads_continued: None,
-                    },
-                ))?;
+                Event::Continued(ContinuedEventBody {
+                    thread_id: THREAD_ID,
+                    all_threads_continued: None,
+                })
             }
-            Status::Stopped(reason) => {
-                self.server.send_event(Event::Stopped(StoppedEventBody {
-                    reason: reason.into(),
-                    description: None,
-                    thread_id: Some(THREAD_ID),
-                    preserve_focus_hint: None,
-                    text: None,
-                    all_threads_stopped: Some(true),
-                    hit_breakpoint_ids: None,
-                }))?;
+            Status::Panicked => {
+                // TODO Exited doesn't seem right - Zed keeps showing
+                // continue/pause shit
+                // TODO can we report the panic message somehow?
+                Event::Exited(ExitedEventBody { exit_code: 1 })
             }
+            Status::Stopped(reason) => Event::Stopped(StoppedEventBody {
+                reason: reason.into(),
+                description: None,
+                thread_id: Some(THREAD_ID),
+                preserve_focus_hint: None,
+                text: None,
+                all_threads_stopped: Some(true),
+                hit_breakpoint_ids: None,
+            }),
             Status::Terminate => {
-                self.server.send_event(Event::Terminated(None))?;
+                Event::Exited(ExitedEventBody { exit_code: 0 })
             }
-        }
+        };
+        debug!(?event, "Sending event");
+        self.server.send_event(event)?;
         self.last_reported_status = status;
         Ok(())
     }
@@ -364,7 +369,7 @@ impl DapSession {
 #[derive(Clone)]
 struct Debuggee {
     /// TODO
-    state: Arc<Mutex<DebuggeeState>>,
+    state: StateLock,
 }
 
 impl Debuggee {
@@ -374,8 +379,12 @@ impl Debuggee {
     /// so the VM will be created without being advanced.
     fn launch(path: PathBuf) -> Result<Self, petitscript::Error> {
         let _span = info_span!("", path = %path.display()).entered();
-        let source = Source::file(path)?;
-        let program = Program::parse_asm(source)?;
+        let program = Source::file(path)
+            .map_err(petitscript::Error::from)
+            .and_then(|source| {
+                Program::parse_asm(source).map_err(petitscript::Error::from)
+            })
+            .inspect_err(|error| error!(%error, "Error parsing program"))?;
         info!("Parsed program");
         let world = ENGINE.instantiate(program);
         let vm = world.spawn();
@@ -385,7 +394,7 @@ impl Debuggee {
             vm,
         };
         let debuggee = Debuggee {
-            state: Arc::new(Mutex::new(state)),
+            state: StateLock::new(state),
         };
 
         // Spawn another thread to run the program
@@ -403,38 +412,71 @@ impl Debuggee {
     ///
     /// This should be called in a background thread.
     fn run(self) {
-        loop {
-            // We hold one guard the whole time, but it will be released
-            // whenever we're blocked on the condvar.
-            let mut state = self.state.lock().unwrap();
+        // Catch panics in the VM so we can report them
+        let result = panic::catch_unwind(|| {
+            loop {
+                // We hold one guard the whole time, but it will be released
+                // whenever we're blocked on the condvar.
+                let mut state = self.state.lock();
 
-            // If the VM has ended on its own, mark that in our state
-            if state.vm.is_terminated() {
-                state.status = Status::Terminate;
-            }
-
-            let result = match state.status {
-                Status::Execute => state.vm.execute_next(),
-                Status::ExecuteOne => {
-                    let result = state.vm.execute_next();
-                    state.status = Status::Stopped(StoppedReason::Step);
-                    result
+                // If the VM has ended on its own, mark that in our state
+                if state.vm.is_terminated() {
+                    state.status = Status::Terminate;
                 }
-                Status::Stopped(_) => {
-                    // Throttle the thread while paused
-                    drop(state); // Release the lock first!!
-                    thread::sleep(Duration::from_millis(100));
-                    Ok(())
-                }
-                Status::Terminate => break,
-            };
 
-            if let Err(error) = result {
-                error!("{error:#}");
+                let result = match state.status {
+                    Status::Execute => state.vm.execute_next(),
+                    Status::ExecuteOne => {
+                        let result = state.vm.execute_next();
+                        state.status = Status::Stopped(StoppedReason::Step);
+                        result
+                    }
+                    // If we're in this status, we've already panicked
+                    Status::Panicked => break,
+                    Status::Stopped(_) => {
+                        // Throttle the thread while paused
+                        drop(state); // Release the lock first!!
+                        thread::sleep(Duration::from_millis(100));
+                        Ok(())
+                    }
+                    Status::Terminate => break,
+                };
+
+                if let Err(error) = result {
+                    error!("{error:#}");
+                }
             }
+        });
+
+        if result.is_err() {
+            // TODO is the panic printed anywhere?
+            error!("VM panicked");
+            // Panic probably left the mutex poisoned, we can ignore that
+            let mut state = self.state.lock();
+            state.status = Status::Panicked;
         }
 
         info!("Terminated");
+    }
+}
+
+/// Mutex locking the debuggee state
+#[derive(Clone)]
+struct StateLock(Arc<Mutex<DebuggeeState>>);
+
+impl StateLock {
+    fn new(state: DebuggeeState) -> Self {
+        Self(Arc::new(Mutex::new(state)))
+    }
+
+    /// Lock the state, blocking until the lock is acquired
+    ///
+    /// If the lock is poisoned, this clears the poison. This most commonly
+    /// happens when the VM crashes while executing an instruction. This could
+    /// potentially leave an invalid VM. We won't allow any more execution, just
+    /// inspection.
+    fn lock(&self) -> MutexGuard<'_, DebuggeeState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -586,6 +628,10 @@ enum Status {
     Execute,
     /// Execute a single instruction, then pause
     ExecuteOne,
+    /// VM panicked
+    ///
+    /// We can't execute anymore, but can still inspect state.
+    Panicked,
     /// Do not do an execution
     ///
     /// Includes the reason why execution was paused.

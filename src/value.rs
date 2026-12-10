@@ -539,8 +539,14 @@ impl Display for ValueType {
     }
 }
 
-/// A trait for converting into [`Value`]
+/// Fallibly convert to [`Value`]
+///
+/// This is conceptually similar to `TryFrom<T> for Value`, but is its own trait
+/// so that PetitScript can provide blanket implementations on many types.
 pub trait IntoPetit {
+    /// Convert this value to [`Value`]
+    ///
+    /// Return `Err(ValueError)` for values that can't convert.
     fn into_petit(self) -> Result<Value, ValueError>;
 }
 
@@ -565,8 +571,13 @@ impl IntoPetit for PathBuf {
     }
 }
 
-/// A trait for converting from [`Value`]
+/// Fallibly convert from [`Value`]
+///
+/// See [`IntoPetit`] for why this is not just `TryFrom<Value>`.
 pub trait FromPetit: Sized {
+    /// Convert this value to `Self`
+    ///
+    /// Return `Err(ValueError)` for values that can't convert.
     fn from_petit(value: Value) -> Result<Self, ValueError>;
 }
 

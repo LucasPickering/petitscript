@@ -29,29 +29,36 @@ To that end, PetitScript **lacks** these features:
 
 ### What is PetitScript _not_?
 
-JavaScript is a labrador. It'll do anything for you. Sometimes it shits on the rug, but you've just gotta shrug. No one's perfect.
+JavaScript is a Labrador. It'll do anything for you. Sometimes it shits on the rug, but you've just gotta shrug. No one's perfect.
 
 C is a pitbull. If you can control it, it's unstoppable and your neighbors will be terrified of you. But if you mess up, it'll bite your hand off.
 
 PetitScript is a turtle. You feed it once a week and then forget about it. It _wants_ to be forgotten. It does one thing and it does it well. If you ask it to do something else, it won't. It's a turtle. Why are you talking to it?
 
-Seriously, PetitScript is not a general purpose programming language. Don't try to build your startup on it.
+Seriously, PetitScript is not a general purpose programming language. Don't try to build a full app on it. It's only for embedding within another language.
 
-### TODO benefits
+### Benefits & Motivation
 
-TODO Document why I wrote this. What specific features do other runtimes lack?
+I wrote PetitScript because I didn't find any existing embedded languages in Rust that solved my problems. There are the JS solutions (QuickJS, Boa, Rustyscript), the imperative solutions (Lua, Rune, Rhai, etc.), and the declarative configuration solutions (KDL, KCL, HCL, etc.). None of these satisfied all my needs:
 
-- Simple API
+- Familiar, declarative syntax for a broad base of technical users
+  - While JS is traditionally an imperative language, it has enough varied syntax that some selective surgery leaves you with a (mostly) declarative functional language.
+- Static schema definitions (PS uses TypeScript for this)
 - Serializable functions
-- Source mapping - get source content/location from an AST node
+- Source mapping - get the source location of a runtime value
+- Simple and intuitive Rust API for the host program to work with
+
+Specifically, I designed this language and library to be the configuration language for [Slumber](https://github.com/LucasPickering/slumber/), my terminal-based HTTP client.
 
 ## Compatibility Guarantee
 
 _Or your money back!!_
 
+_For supported syntax_, I made a reasonable effort to match the semantics of the ECMAScript spec. However, there are some small incompatibilities; some intentional, some accidental. PetitScript is **not** a general-purpose JavaScript runtime, so you shouldn't be running the same program in both PetitScript and the browser/Node/etc. Therefore, **compatibility is not a strict goal of this project.**
+
 ## A note on the name
 
-This is a programming language named PetitScript. The name of this language is PetitScript. This name can be abbreviated as PS. The name of this language is _not_ Petitscript. Nor is it PetitJS.
+This is a programming language named PetitScript. The name of this language is PetitScript. This name can be abbreviated as PS. This language is distributed as a Rust crate called `petitscript`. It's like PetitScript, but lower case because Rust crate names don't support capital letters. The name of this language is _not_ Petitscript. Nor is it PetitJS.
 
 I chose the name PetitScript in order to imply an association with JavaScript while indicating a level of distinction commensurate with the minimalness of the language. The name "PetitJS" may imply "It's like JS, but smaller!". While true, this statement may undersell just how much _smaller_ it is.
 

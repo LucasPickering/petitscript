@@ -586,13 +586,13 @@ impl VirtualMachineState {
 
     /// Get the active stack value without moving it
     fn peek(&self) -> &Value {
-        self.value_stack.last().expect("TODO")
+        self.value_stack.last().expect("Value stack empty")
     }
 
     /// Remove the active value from the top of the stack
     fn pop(&mut self) -> Value {
         // Compiler ensures we never pop more than we push
-        self.value_stack.pop().expect("Frame empty")
+        self.value_stack.pop().expect("Value stack empty")
     }
 
     /// Get a property from a value

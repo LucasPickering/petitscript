@@ -6,7 +6,7 @@
 //!
 //! - [Parse and compile from source](Program::parse)
 //! - [Compile from a constructed AST](Program::compile_ast)
-//! - [Parse directly from assembly](TODO)
+//! - [Parse directly from assembly](Program::parse_asm)
 
 mod compile;
 mod display;
@@ -275,7 +275,6 @@ impl CompiledFunction {
 /// main chunk (everything outside functions) or a function body.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Chunk {
-    // TODO include ID?
     /// Chunk instructions
     pub instructions: Vec<Instruction>,
 }

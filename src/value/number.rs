@@ -154,9 +154,11 @@ macro_rules! impl_try_from {
     };
 }
 
-/// Implement `TryFrom<Number> for T`. This is implemented for all numeric
-/// types, because converting from `Number` is always fallible. The `Number`
-/// could be an int and the output a float, or vice versa.
+/// Implement `TryFrom<Number> for T`
+///
+/// This is implemented for all numeric types, because converting from `Number`
+/// is always fallible. The `Number` could be an int and the output a float, or
+/// vice versa.
 macro_rules! impl_try_from_number {
     ($type:ty, int) => {
         impl TryFrom<Number> for $type {

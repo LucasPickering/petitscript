@@ -33,7 +33,7 @@ use std::{
 ///
 /// A `World` is how PetitScript programs are invoked. There are two ways to
 /// invoke:
-/// - [`run`](Self::run): Run from program entrypoint
+/// - [`run`](Self::run): Run the program from its entrypoint
 /// - [`call`](Self::call): Call a [`Function`] that was previously returned by
 ///   this world
 ///
@@ -64,7 +64,7 @@ pub struct World {
 static_assertions::assert_impl_all!(World: Send, Sync);
 
 impl World {
-    /// TODO
+    /// Initialize a new world that can execute the given program
     pub(crate) fn new(engine: Engine, program: Program) -> Self {
         Self {
             engine,

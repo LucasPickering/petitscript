@@ -47,7 +47,6 @@ const THREAD_ID: i64 = 0;
 ///
 /// Panic for server errors because stack traces are helpful.
 pub fn debug(host: String, port: u16) {
-    // TODO return results instead
     // Spawn a TCP socket to listen for connections
     let addr = format!("{host}:{port}");
     info!(%addr, "Listening for connections");

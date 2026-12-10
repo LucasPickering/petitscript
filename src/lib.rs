@@ -46,6 +46,8 @@
 //!
 //! ## Simplicity
 //!
+//! TODO
+//!
 //! ## Immutability
 //!
 //! TODO
@@ -262,7 +264,10 @@ impl Engine {
         World::new(self.clone(), program)
     }
 
-    /// TODO
+    /// Parse, compile, and execute some source code
+    ///
+    /// Return the entrypoint module's exports, or `Err` if any stage of the
+    /// pipeline failed.
     pub fn run(&self, source: impl Into<Source>) -> Result<Exports, Error> {
         let program = Program::parse(source.into())?;
         let world = self.instantiate(program);

@@ -236,7 +236,7 @@ impl FromIterator<(String, Value)> for Captures {
     }
 }
 
-/// TODO
+/// Function defined in Rust to be called from PetitScript
 #[derive(Clone)]
 pub(crate) struct NativeFunction(
     #[expect(clippy::type_complexity)]
@@ -248,7 +248,7 @@ pub(crate) struct NativeFunction(
 );
 
 impl NativeFunction {
-    /// TODO
+    /// Wrap a Rust function to make it callable from PetitScript
     fn new<F, Args, Out>(f: F) -> Self
     where
         F: 'static + Fn(&World, Args) -> Out + Send + Sync,
@@ -292,7 +292,11 @@ impl PartialEq for NativeFunction {
     }
 }
 
-/// TODO
+/// Function defined in Rust to be called from PetitScript, bound to a value
+///
+/// Bound functions are accessible via prototypes, such as `[].includes()`.
+/// They differ from native functions in that they receiver their bound value
+/// as an additional argument.
 #[derive(Clone)]
 pub(crate) struct BoundFunction(
     #[expect(clippy::type_complexity)]
@@ -304,7 +308,7 @@ pub(crate) struct BoundFunction(
 );
 
 impl BoundFunction {
-    /// TODO
+    /// Wrap a Rust function to make it callable from PetitScript
     pub(crate) fn new<F, This, Args, Out>(f: F) -> Self
     where
         F: 'static + Fn(&World, This, Args) -> Out + Send + Sync,
@@ -351,10 +355,7 @@ impl PartialEq for BoundFunction {
     }
 }
 
-/// TODO
-pub struct Varargs(pub Vec<Value>);
-
-/// TODO
+/// Convert a value to native function arguments
 pub trait FromPetitArgs: Sized {
     fn from_petit_args(args: Vec<Value>) -> Result<Self, RuntimeErrorKind>;
 }
@@ -413,13 +414,6 @@ impl FromPetitArgs for () {
     }
 }
 
-/// TODO
-impl FromPetitArgs for Varargs {
-    fn from_petit_args(values: Vec<Value>) -> Result<Self, RuntimeErrorKind> {
-        Ok(Self(values))
-    }
-}
-
 /// Special case implementation: a single argument doesn't need a tuple wrapper
 impl<T0: FromPetit> FromPetitArgs for T0 {
     fn from_petit_args(mut args: Vec<Value>) -> Result<Self, RuntimeErrorKind> {
@@ -459,9 +453,44 @@ fn get_arg<T: FromPetit>(
     Ok(converted)
 }
 
-/// TODO
+/// [`FromPetitArgs`] implementation for native functions that take a `...rest`
+/// argument
+///
+/// ```notest
+/// fn f(_: &World, Varargs(values): Varargs) {
+///     // ...
+/// }
+/// ```
+///
+/// is equivalent to the PetitScript function definition:
+///
+/// ```norust
+/// function f(...values) {
+///   // ...
+/// }
+/// ```
+pub struct Varargs(pub Vec<Value>);
+
+impl FromPetitArgs for Varargs {
+    /// Extract all remaining arguments
+    fn from_petit_args(values: Vec<Value>) -> Result<Self, RuntimeErrorKind> {
+        Ok(Self(values))
+    }
+}
+
+/// Convert native function output to a PetitScript runtime result
+///
+/// Native functions must return a value implementing `IntoPetitResult`. This
+/// trait will convert that output to a uniform result that can be handled by
+/// the runtime.
+///
+/// Blanket implementations are provided for `T where Value: From<T>` and
+/// `Result<T, E> where T: IntoPetit, E: Into<RuntimeErrorKind>`. That means
+/// you **probably don't need to implement this yourself.** Just implement
+/// [`IntoPetit`] for `T` and `From<E>` for [`RuntimeErrorKind`], using
+/// [`RuntimeErrorKind::other`].
 pub trait IntoPetitResult {
-    /// TODO
+    /// Convert to `Result<Value, RuntimeErrorKind>`
     fn into_petit_result(self) -> Result<Value, RuntimeErrorKind>;
 }
 
@@ -471,7 +500,11 @@ impl<T: IntoPetit> IntoPetitResult for T {
     }
 }
 
-impl<T: IntoPetit, E: Into<RuntimeErrorKind>> IntoPetitResult for Result<T, E> {
+impl<T, E> IntoPetitResult for Result<T, E>
+where
+    T: IntoPetit,
+    E: Into<RuntimeErrorKind>,
+{
     fn into_petit_result(self) -> Result<Value, RuntimeErrorKind> {
         match self {
             Ok(value) => Ok(value.into_petit()?),

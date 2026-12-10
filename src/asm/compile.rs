@@ -837,6 +837,7 @@ impl Compile for FunctionBody {
         match self {
             FunctionBody::Expression(expression) => {
                 compiler.compile(expression);
+                compiler.push(InstructionKind::Return);
             }
             FunctionBody::Block(block) => compiler.compile(block),
         }

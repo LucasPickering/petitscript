@@ -99,7 +99,10 @@ fn identifier_strategy() -> impl proptest::strategy::Strategy<Value = Box<str>>
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub struct NativeModuleName(String);
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
+pub struct NativeModuleName(
+    #[cfg_attr(test, proptest(strategy = "\"[a-zA_Z0-9_-]+\""))] String,
+);
 
 impl NativeModuleName {
     /// Get a reference to the module name's string value

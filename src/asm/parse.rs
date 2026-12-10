@@ -25,8 +25,8 @@
 use crate::{
     Program, Source,
     asm::{
-        Chunk, CompiledFunction, FunctionId, Instruction, InstructionKind,
-        JumpCondition, ModuleId, Reference, Slot,
+        Chunk, CompiledFunction, FunctionId, ImportModule, Instruction,
+        InstructionKind, JumpCondition, ModuleId, Reference, Slot,
     },
     ast::{BinaryOperator, Identifier, Literal, NodeId, UnaryOperator},
     error::{IdentifierError, Report},
@@ -462,12 +462,12 @@ fn parse_instruction(
             let [] = parse_fields(args, [])?;
             InstructionKind::ExtendString
         }
-        "IMPORT_LOCAL" => {
+        "IMPORT" => {
             let [default, module, names] =
                 parse_fields(args, ["default", "module", "names"])?;
-            InstructionKind::ImportLocal {
+            InstructionKind::Import {
                 default: default.parse()?,
-                module: parse_module_id(module)?,
+                module: parse_import_module(module)?,
                 names: parse_list(names)?,
             }
         }
@@ -658,6 +658,18 @@ fn parse_string_literal(s: &str) -> Result<Box<str>, ()> {
         .replace(r#"\""#, r#"""#)
         .replace(r"\n", "\n")
         .into())
+}
+
+fn parse_import_module(s: &str) -> Result<ImportModule, String> {
+    if s.starts_with('m') {
+        parse_module_id(s).map(ImportModule::Local)
+    } else if let Some(name) = s.strip_prefix("native_") {
+        name.parse()
+            .map(ImportModule::Native)
+            .map_err(|error| error.to_string())
+    } else {
+        Err(format!("invalid module specifier `{s}`"))
+    }
 }
 
 fn parse_module_id(s: &str) -> Result<ModuleId, String> {

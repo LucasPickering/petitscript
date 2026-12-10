@@ -17,7 +17,7 @@ mod parse;
 pub use parse::{AssemblyError, AssemblyErrorKind};
 
 use crate::{
-    Source,
+    NativeModuleName, Source,
     ast::{
         Ast, BinaryOperator, Identifier, Literal, Module, NodeId, UnaryOperator,
     },
@@ -429,10 +429,10 @@ pub(crate) enum InstructionKind {
     ///
     /// - Target (string)
     ExtendString,
-    /// Execute import values from the load module
+    /// Push imported values from a module
     ///
-    /// The module **must be loaded** first. Every instance of this instruction
-    /// should be preceded by a corresponding [`Self::LoadLocal`].
+    /// If the module is local, it **must be loaded** first with
+    /// [`Self::LoadLocal`].
     ///
     /// The values are **early-bound**, meaning the compiler statically maps
     /// each imported name to a stack slot. This instruction tells the VM what
@@ -451,14 +451,14 @@ pub(crate) enum InstructionKind {
     /// - ...
     /// - Named `0` (any)
     /// - Default (any)
-    ImportLocal {
+    Import {
         /// Import the default export?
         ///
         /// If `true`, the default export value will be pushed onto the stack
         /// *before* all named imports.
         default: bool,
         /// ID of the module to import
-        module: ModuleId,
+        module: ImportModule,
         /// Names to import, in the order of import
         ///
         /// Each corresponding value should be copied from the module's exports
@@ -645,6 +645,16 @@ pub(crate) enum InstructionKind {
     ///
     /// - Outcome (any)
     UnaryOperation(UnaryOperator),
+}
+
+/// Target module for an import statement
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(proptest_derive::Arbitrary))]
+pub(crate) enum ImportModule {
+    /// Import from another PetitScript module
+    Local(ModuleId),
+    /// Import from a native module provided by the engine at runtime
+    Native(NativeModuleName),
 }
 
 /// Boolean condition to trigger a jump

@@ -3,8 +3,8 @@
 use crate::{
     Program,
     asm::{
-        Ast, Chunk, CompiledFunction, FunctionId, Instruction, InstructionKind,
-        JumpCondition, ModuleId, Reference, Slot,
+        Ast, Chunk, CompiledFunction, FunctionId, ImportModule, Instruction,
+        InstructionKind, JumpCondition, ModuleId, Reference, Slot,
     },
     ast::{
         ArrayLiteral, BinaryOperation, Binding, BindingKind, Block,
@@ -1037,30 +1037,28 @@ impl Compile for ImportDeclaration {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        // Compile the module first
-        match &self.module.kind {
-            ImportModuleKind::Native(_) => {
-                // Native modules are defined in the engine, so the names have
-                // to be late-bound.
-                todo!()
-            }
+        let module = match &self.module.kind {
             ImportModuleKind::Local { source, .. } => {
+                // Queue the module for compilation and tell the VM to load it.
+                // Both will dedupe if the module has already been imported.
                 let module_id = (*source).into();
                 compiler.queue_module(module_id);
-
-                // Tell the VM to load that module and import from it
                 compiler.push(InstructionKind::LoadLocal { module: module_id });
-                compiler.push(InstructionKind::ImportLocal {
-                    module: module_id,
-                    default: self.default.is_some(),
-                    names: self
-                        .named
-                        .iter()
-                        .map(|named| named.imported.identifier.clone())
-                        .collect(),
-                });
+                ImportModule::Local(module_id)
             }
-        }
+            ImportModuleKind::Native(name) => {
+                ImportModule::Native(name.clone())
+            }
+        };
+        compiler.push(InstructionKind::Import {
+            module,
+            default: self.default.is_some(),
+            names: self
+                .named
+                .iter()
+                .map(|named| named.imported.identifier.clone())
+                .collect(),
+        });
 
         // Import instruction above pushed the imported values, now we can bind
         // them

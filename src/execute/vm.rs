@@ -8,8 +8,8 @@
 use crate::{
     Exports, Program, Value, World,
     asm::{
-        ChunkId, CompiledFunction, Instruction, InstructionKind, JumpCondition,
-        ModuleId, Reference, Slot,
+        ChunkId, CompiledFunction, ImportModule, Instruction, InstructionKind,
+        JumpCondition, ModuleId, Reference, Slot,
     },
     ast::{BinaryOperator, Identifier, Literal, UnaryOperator},
     error::{RuntimeError, RuntimeErrorKind, StackTrace, StackTraceFrame},
@@ -235,11 +235,11 @@ impl VirtualMachineState {
                 self.extend_object(*spread)?;
             }
             InstructionKind::ExtendString => self.extend_string()?,
-            InstructionKind::ImportLocal {
+            InstructionKind::Import {
                 default,
                 module,
                 names,
-            } => self.import(*module, *default, names)?,
+            } => self.import(world, module, *default, names)?,
             InstructionKind::Jump {
                 condition,
                 offset,
@@ -501,21 +501,25 @@ impl VirtualMachineState {
         })
     }
 
-    /// Import values from a local module's exports
+    /// Import values from a module's exports
     ///
     /// The values will be pushed onto the stack, starting with the default.
     /// The module **must** have been loaded already by a separate instruction.
-    /// See [`InstructionKind::ImportLocal`] to explain the params.
+    /// See [`InstructionKind::Import`] to explain the params.
     fn import(
         &mut self,
-        module_id: ModuleId,
+        world: &World,
+        module: &ImportModule,
         default: bool,
         names: &[Identifier],
     ) -> Result<(), RuntimeErrorKind> {
-        let exports = self
-            .exports
-            .get(&module_id)
-            .unwrap_or_else(|| panic!("Module {module_id} not loaded"));
+        let exports = match module {
+            ImportModule::Local(module_id) => self
+                .exports
+                .get(module_id)
+                .unwrap_or_else(|| panic!("Module {module_id} not loaded")),
+            ImportModule::Native(name) => world.native_module(name)?,
+        };
 
         // Copy out of exports so we can drop the ref to it
         let mut values = Vec::new();

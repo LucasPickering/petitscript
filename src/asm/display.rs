@@ -6,8 +6,8 @@
 use crate::{
     Program,
     asm::{
-        ChunkId, FunctionId, Instruction, InstructionKind, JumpCondition,
-        ModuleId, Reference, Slot,
+        ChunkId, FunctionId, ImportModule, Instruction, InstructionKind,
+        JumpCondition, ModuleId, Reference, Slot,
     },
     util::DisplaySlice,
 };
@@ -128,12 +128,12 @@ impl Display for InstructionKind {
                 ("EXTEND_OBJECT", &[("spread", spread.to_string())])
             }
             InstructionKind::ExtendString => ("EXTEND_STRING", &[]),
-            InstructionKind::ImportLocal {
+            InstructionKind::Import {
                 default,
                 module,
                 names,
             } => (
-                "IMPORT_LOCAL",
+                "IMPORT",
                 &[
                     ("default", default.to_string()),
                     ("module", module.to_string()),
@@ -180,6 +180,15 @@ impl Display for InstructionKind {
             write!(f, " {key}={value}")?;
         }
         Ok(())
+    }
+}
+
+impl Display for ImportModule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ImportModule::Local(module_id) => write!(f, "{module_id}"),
+            ImportModule::Native(name) => write!(f, "native_{name}"),
+        }
     }
 }
 

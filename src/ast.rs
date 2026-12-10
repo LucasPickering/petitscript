@@ -66,7 +66,7 @@
 //! - [`IntoStatement`]: Convert to [`Statement`] (e.g. [`Declaration`] ->
 //!   [`Statement`])
 //!
-//! ```rust
+//! ```
 //! use petitscript::{
 //!     Engine, Exports, Program,
 //!     ast::{
@@ -110,7 +110,7 @@
 //!
 //! // You can also run the code directly:
 //! let engine = Engine::new();
-//! let program = Program::compile(module);
+//! let program = Program::compile_ast(module).unwrap();
 //! let world = engine.instantiate(program);
 //! let exports = world.run().unwrap();
 //! assert_eq!(exports, Exports::new(Some(6), [("x", 3)]));
@@ -1191,8 +1191,11 @@ impl NodeId {
         static ALWAYS_EQUAL: Cell<bool> = const { Cell::new(false) };
     }
 
-    #[cfg(all(test, feature = "unstable-debug"))]
-    pub(crate) fn new(id: u32) -> Self {
+    /// Create a new node ID
+    ///
+    /// Generally node IDs are created automatically by the parser, but this
+    /// can be useful for constructing test data.
+    pub fn new(id: u32) -> Self {
         Self(id)
     }
 
@@ -1207,11 +1210,11 @@ impl NodeId {
     /// ```
     /// # use petitscript::ast::{Expression, NodeId};
     /// let e1 = Expression {
-    ///     id: NodeId(0),
+    ///     id: NodeId::new(0),
     ///     kind: 3.into(),
     /// };
     /// let e2 = Expression {
-    ///     id: NodeId(1),
+    ///     id: NodeId::new(1),
     ///     kind: 3.into(),
     /// };
     /// assert_ne!(e1, e2); // e1 != e2

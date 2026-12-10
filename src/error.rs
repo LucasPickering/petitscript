@@ -119,7 +119,7 @@ impl Error {
 /// ```
 ///
 /// If you want to customize the display further, you can use
-/// [`ParseErrors::to_report`]. Combine this with the [`annotate_snippets`]
+/// [`ParseErrors::report`]. Combine this with the [`annotate_snippets`]
 /// crate to customize the report renderer.
 #[derive(Debug, thiserror::Error)]
 pub struct ParseErrors {
@@ -140,10 +140,10 @@ impl Report for ParseErrors {
     /// [`annotate_snippets::Renderer`].
     ///
     /// ```no_run
-    /// # use petitscript::Program;
+    /// use petitscript::{Program, error::Report};
     /// let errors = Program::parse("f(").unwrap_err();
     /// let renderer = annotate_snippets::Renderer::styled();
-    /// eprintln!("{}", renderer.render(&errors.to_report()));
+    /// eprintln!("{}", renderer.render(&errors.report()));
     /// ```
     fn report(&self) -> Vec<annotate_snippets::Group<'_>> {
         use annotate_snippets::{AnnotationKind, Level, Snippet};
@@ -534,7 +534,7 @@ impl Display for Unsupported {
 
 /// A runtime error paired with its stack trace
 ///
-/// Use [`RuntimeError::to_report`] to get a pretty version of the error and
+/// Use [`RuntimeError::report`] to get a pretty version of the error and
 /// trace.
 ///
 /// # Display
@@ -548,7 +548,7 @@ impl Display for Unsupported {
 /// ```
 ///
 /// If you want to customize the display further, you can use
-/// [`RuntimeError::to_report`]. Combine this with the [`annotate_snippets`]
+/// [`RuntimeError::report`]. Combine this with the [`annotate_snippets`]
 /// crate to customize the report renderer.
 #[derive(Debug)]
 pub struct RuntimeError {
@@ -570,13 +570,13 @@ impl Report for RuntimeError {
     /// See [`annotate_snippets::Renderer`].
     ///
     /// ```no_run
-    /// # use petitscript::{Engine, Program};
+    /// use petitscript::{Engine, Program, error::Report};
     /// let engine = Engine::default();
     /// let program = Program::parse("f()").unwrap();
     /// let world = engine.instantiate(program);
     /// let error = world.run().unwrap_err();
     /// let renderer = annotate_snippets::Renderer::styled();
-    /// eprintln!("{}", renderer.render(&[error.to_report()]));
+    /// eprintln!("{}", renderer.render(&error.report()));
     /// ```
     fn report(&self) -> Vec<annotate_snippets::Group<'_>> {
         use annotate_snippets::{AnnotationKind, Element, Level, Snippet};

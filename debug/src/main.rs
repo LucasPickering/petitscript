@@ -217,43 +217,18 @@ impl DapSession {
                 });
                 self.server.respond(request.success(body))?;
                 self.server.send_event(Event::Initialized)?;
-                Ok(ControlFlow::Continue(()))
             }
             Command::Launch(launch) => {
-                // TODO no unwrap
                 let path = launch
                     .additional_data
                     .as_ref()
-                    .expect("missing launch data")["program"]
-                    .as_str()
-                    .unwrap();
+                    .and_then(|data| data.get("program")?.as_str())
+                    .ok_or(RequestError::MissingPath)?;
                 // Parse the program and start a VM
                 let debuggee = Debuggee::launch(path.into())?;
                 self.debuggee = Some(debuggee);
                 self.server.respond(request.success(ResponseBody::Launch))?;
-                Ok(ControlFlow::Continue(()))
             }
-            _ => self.handle_request_inner(request),
-        }
-    }
-
-    /// Handle a request while the debuggee is defined
-    ///
-    /// Separating this into its own method simplifies the logic a little. I
-    /// don't love it.
-    fn handle_request_inner(
-        &mut self,
-        request: Request,
-    ) -> Result<ControlFlow<()>, RequestError> {
-        let debuggee =
-            self.debuggee.as_ref().ok_or(RequestError::Uninitialized)?;
-        // Hold onto this lock the entire time we're handling the message
-        // to prevent the VM executing midway through our changes
-        let mut state = debuggee.state.lock();
-
-        match &request.command {
-            // Init commands
-            Command::Initialize(_) | Command::Launch(_) => unreachable!("TODO"),
             Command::ConfigurationDone {} => {
                 self.server.respond(
                     request.success(ResponseBody::ConfigurationDone),
@@ -268,7 +243,7 @@ impl DapSession {
 
             // Debug control commands
             Command::Continue(_) => {
-                state.continue_();
+                self.state()?.continue_();
                 self.server.respond(request.success(
                     ResponseBody::Continue(ContinueResponse {
                         all_threads_continued: None,
@@ -276,11 +251,11 @@ impl DapSession {
                 ))?;
             }
             Command::Next(_) => {
-                state.next();
+                self.state()?.next();
                 self.server.respond(request.success(ResponseBody::Next))?;
             }
             Command::Pause(_) => {
-                state.pause();
+                self.state()?.pause();
                 self.server.respond(request.success(ResponseBody::Pause))?;
             }
             Command::Scopes(_) => {
@@ -301,7 +276,7 @@ impl DapSession {
                     })
                     .collect();
                 // Reply with the created breakpoints
-                state.set_breakpoints(breakpoints.clone());
+                self.state()?.set_breakpoints(breakpoints.clone());
                 self.server.respond(request.success(
                     ResponseBody::SetBreakpoints(SetBreakpointsResponse {
                         breakpoints:
@@ -311,22 +286,23 @@ impl DapSession {
             }
             Command::StackTrace(_) => {
                 // We don't check the params, just always return all frames
-                let body = ResponseBody::StackTrace(state.stack_trace());
+                let body =
+                    ResponseBody::StackTrace(self.state()?.stack_trace());
                 self.server.respond(request.success(body))?;
             }
             Command::StepIn(_) => {
                 // Function calls are just instructions, so Step In is the same
                 // as executing the CALL under the cursor
-                state.next();
+                self.state()?.next();
                 self.server.respond(request.success(ResponseBody::StepIn))?;
             }
             Command::StepOut(_) => {
-                state.step_out();
+                self.state()?.step_out();
                 self.server
                     .respond(request.success(ResponseBody::StepOut))?;
             }
             Command::Terminate(_) => {
-                state.quit();
+                self.state()?.quit();
                 self.server
                     .respond(request.success(ResponseBody::Terminate))?;
             }
@@ -348,6 +324,15 @@ impl DapSession {
         }
 
         Ok(ControlFlow::Continue(()))
+    }
+
+    /// Unlock the debuggee state
+    ///
+    /// Return `Err` if the debuggee is not initialized.
+    fn state(&mut self) -> Result<MutexGuard<'_, DebuggeeState>, RequestError> {
+        let debuggee =
+            self.debuggee.as_ref().ok_or(RequestError::Uninitialized)?;
+        Ok(debuggee.state.lock())
     }
 
     /// Notify the development tool of the current execution status
@@ -619,6 +604,8 @@ impl DebuggeeState {
 enum RequestError {
     /// Error parsing/launch a program
     Launch(petitscript::Error),
+    /// Launch message did not include a program path
+    MissingPath,
     /// Error communicating with the client
     Server(ServerError),
     /// Tried to perform an action that requires a program, but the program has
@@ -632,6 +619,9 @@ impl Display for RequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Launch(error) => write!(f, "{error}"),
+            Self::MissingPath => {
+                write!(f, "Launch message must include additional_data.program")
+            }
             Self::Server(error) => write!(f, "{error}"),
             Self::Uninitialized => {
                 write!(f, "program has not been initialized")

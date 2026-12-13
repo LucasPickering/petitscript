@@ -1,24 +1,15 @@
-#[cfg(feature = "debug")]
-mod debug;
-
 use annotate_snippets::Renderer;
 use clap::Parser;
 use petitscript::{
     Engine, Exports, Program, Source, error::Error, value::Number,
 };
 use std::{
-    env,
     ffi::OsStr,
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
     sync::LazyLock,
-};
-use tracing::level_filters::LevelFilter;
-use tracing_subscriber::{
-    filter::Targets, fmt::format::FmtSpan, layer::SubscriberExt,
-    util::SubscriberInitExt,
 };
 
 /// File extension for PetitScript assembly
@@ -56,18 +47,6 @@ enum Subcommand {
         #[clap(long, short)]
         output: Option<PathBuf>,
     },
-    /// Start a Debug Adapter Protocol server
-    ///
-    /// TODO explain usage
-    #[cfg(feature = "debug")]
-    Debug {
-        /// TCP host to bind to
-        #[clap(long, default_value_t = "127.0.0.1".into())]
-        host: String,
-        /// TCP port to bind to
-        #[clap(long, default_value_t = 6543)]
-        port: u16,
-    },
     /// Parse, compile, and execute a program
     #[clap(visible_aliases = ["x"])]
     Run {
@@ -98,7 +77,6 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Args) -> Result<(), Error> {
-    initialize_tracing();
     match args.command {
         Subcommand::Compile { input, output } => {
             let source = Source::file(&input)?;
@@ -106,8 +84,6 @@ fn run(args: Args) -> Result<(), Error> {
             let mut output = get_psm_output(&input, output).expect("TODO");
             write!(&mut output, "{program:#}").expect("TODO");
         }
-        #[cfg(feature = "debug")]
-        Subcommand::Debug { host, port } => debug::debug(host, port),
         Subcommand::Run { input: path } => {
             let source = Source::file(&path)?;
             let program = parse_program(source)?;
@@ -119,28 +95,11 @@ fn run(args: Args) -> Result<(), Error> {
     Ok(())
 }
 
-/// Set up tracing to stdout
-fn initialize_tracing() {
-    let targets = match env::var("RUST_LOG") {
-        Ok(env_var) => env_var.parse::<Targets>().unwrap(),
-        Err(_) => Targets::new().with_default(LevelFilter::INFO),
-    };
-    let subscriber = tracing_subscriber::fmt::layer()
-        .with_writer(io::stderr)
-        .with_target(true)
-        .with_span_events(FmtSpan::NONE)
-        .without_time();
-    tracing_subscriber::registry()
-        .with(targets)
-        .with(subscriber)
-        .init();
-}
-
 /// Parse a program from a file
 ///
 /// Source could contain PS source or assembly code.
 fn parse_program(source: Source) -> Result<Program, Error> {
-    let program = if cfg!(feature = "debug") && is_asm(&source) {
+    let program = if is_asm(&source) {
         Program::parse_asm(source)?
     } else {
         Program::parse(source)?

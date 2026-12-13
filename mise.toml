@@ -17,9 +17,8 @@ flag "--log -l <level>" {
 """
 run = """
 RUST_LOG=$usage_log watchexec --on-busy-update=restart --shell=none --wrap-process=none \
-    --watch=Cargo.toml --watch=Cargo.lock --watch=src/ --watch=cli/ \
-    -- \
-    cargo run -p petitscript_cli debug
+    --watch=Cargo.toml --watch=Cargo.lock --watch=src/ --watch=debug/ \
+    -- cargo run -p petitscript_debug
 """
 tools.watchexec = "2.3.3"
 

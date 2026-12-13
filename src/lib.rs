@@ -171,6 +171,8 @@
 
 mod asm;
 pub mod ast;
+#[cfg(feature = "unstable-debug")]
+pub mod debug;
 pub mod error;
 mod execute;
 mod name;
@@ -193,8 +195,6 @@ pub use crate::{
     name::NativeModuleName,
     source::Source,
 };
-#[cfg(feature = "unstable-debug")]
-pub use crate::{execute::VirtualMachine, source::SourceTable};
 
 use crate::{
     error::RuntimeErrorKind, execute::GlobalEnvironment, stdlib::stdlib,

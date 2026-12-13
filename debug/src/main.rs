@@ -2,7 +2,7 @@
 //!
 //! <https://microsoft.github.io/debug-adapter-protocol/>
 
-use crate::ENGINE;
+use clap::Parser;
 use dap::{
     errors::ServerError,
     events::{ContinuedEventBody, Event, ExitedEventBody, StoppedEventBody},
@@ -15,26 +15,61 @@ use dap::{
     server::Server,
     types::{Capabilities, StoppedEventReason, Thread},
 };
-use petitscript::{Program, Source, VirtualMachine};
+use petitscript::{
+    Engine, Exports, Program, Source, debug::VirtualMachine, value::Number,
+};
 use std::{
     collections::HashMap,
+    env,
     fmt::{self, Display},
     io::{self, BufReader, BufWriter},
     net::{TcpListener, TcpStream},
     ops::ControlFlow,
     panic,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     thread,
     time::Duration,
 };
-use tracing::{debug, error, info, info_span, warn};
+use tracing::{
+    debug, error, info, info_span, level_filters::LevelFilter, warn,
+};
+use tracing_subscriber::{
+    filter::Targets, fmt::format::FmtSpan, layer::SubscriberExt,
+    util::SubscriberInitExt,
+};
 
 /// Thread ID used for all PS "threads"
 ///
 /// PS is single-threaded, so we don't need to actually track threads. Each
 /// program just has a main thread.
 const THREAD_ID: i64 = 0;
+static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
+    let mut exports = Exports::default();
+    exports.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+    Engine::builder()
+        .with_stdlib()
+        .with_native_module("math", exports)
+        .build()
+});
+
+/// PetitScript Debug Adapter Protocol adapter
+#[derive(Parser)]
+#[clap(about, version)]
+struct Args {
+    /// TCP host to bind to
+    #[clap(long, default_value_t = "127.0.0.1".into())]
+    host: String,
+    /// TCP port to bind to
+    #[clap(long, default_value_t = 6543)]
+    port: u16,
+}
+
+fn main() {
+    initialize_tracing();
+    let args = Args::parse();
+    debug(args.host, args.port);
+}
 
 /// Start a Debug Adapter Protocol TCP server
 ///
@@ -46,7 +81,7 @@ const THREAD_ID: i64 = 0;
 /// # Panics
 ///
 /// Panic for server errors because stack traces are helpful.
-pub fn debug(host: String, port: u16) {
+fn debug(host: String, port: u16) {
     // Spawn a TCP socket to listen for connections
     let addr = format!("{host}:{port}");
     info!(%addr, "Listening for connections");
@@ -707,4 +742,21 @@ impl BreakpointId {
         self.0 += 1;
         id
     }
+}
+
+/// Set up tracing to stdout
+fn initialize_tracing() {
+    let targets = match env::var("RUST_LOG") {
+        Ok(env_var) => env_var.parse::<Targets>().unwrap(),
+        Err(_) => Targets::new().with_default(LevelFilter::INFO),
+    };
+    let subscriber = tracing_subscriber::fmt::layer()
+        .with_writer(io::stderr)
+        .with_target(true)
+        .with_span_events(FmtSpan::NONE)
+        .without_time();
+    tracing_subscriber::registry()
+        .with(targets)
+        .with(subscriber)
+        .init();
 }

@@ -1,0 +1,24 @@
+[package]
+authors = {workspace = true}
+description = "DAP debug adapter for PetitScript"
+edition = {workspace = true}
+homepage = {workspace = true}
+keywords = {workspace = true}
+license = {workspace = true}
+name = "petitscript_debug"
+repository = {workspace = true}
+rust-version = {workspace = true}
+version = {workspace = true}
+
+[dependencies]
+clap = {version = "4.6.9", default-features = false, features = ["derive", "help", "std"]}
+dap = {path = "../../dap-rs/dap"}
+petitscript = {workspace = true, features = ["unstable-debug"]}
+tracing = {version = "0.1.44", default-features = false}
+tracing-subscriber = {version = "0.3.23", default-features = false, features = ["ansi", "fmt", "registry"]}
+
+[lints]
+workspace = true
+
+[package.metadata.release]
+tag = false

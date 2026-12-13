@@ -10,10 +10,10 @@ use dap::{
     responses::{
         ContinueResponse, Response, ResponseBody, ResponseMessage,
         ScopesResponse, SetBreakpointsResponse, StackTraceResponse,
-        ThreadsResponse,
+        ThreadsResponse, VariablesResponse,
     },
     server::Server,
-    types::{Capabilities, StoppedEventReason, Thread},
+    types::{Capabilities, Scope, StoppedEventReason, Thread, Variable},
 };
 use petitscript::{
     Engine, Exports, Program, Source, VirtualMachine, value::Number,
@@ -260,7 +260,14 @@ impl DapSession {
             }
             Command::Scopes(_) => {
                 let scopes = ScopesResponse {
-                    scopes: vec![], // TODO
+                    scopes: vec![Scope {
+                        name: "TODO".into(),
+                        presentation_hint: None, // TODO include this?
+                        variables_reference: 0,  // TODO
+                        named_variables: Some(0),
+                        indexed_variables: Some(0), // TODO
+                        ..Default::default()
+                    }],
                 };
                 self.server
                     .respond(request.success(ResponseBody::Scopes(scopes)))?;
@@ -271,8 +278,12 @@ impl DapSession {
                 let breakpoints: Vec<Breakpoint> = breakpoints
                     .breakpoints
                     .iter()
-                    .map(|_| {
-                        Breakpoint::new(self.next_breakpoint_id.increment(), 0)
+                    .flatten()
+                    .map(|bp| {
+                        Breakpoint::new(
+                            self.next_breakpoint_id.increment(),
+                            bp.line.try_into().expect("TODO"),
+                        )
                     })
                     .collect();
                 // Reply with the created breakpoints
@@ -314,6 +325,23 @@ impl DapSession {
                     }],
                 });
                 self.server.respond(request.success(body))?;
+            }
+            Command::Variables(_) => {
+                let variables = VariablesResponse {
+                    variables: vec![Variable {
+                        name: "TODO".into(),
+                        value: "TODO".into(),
+                        presentation_hint: None, // TODO
+                        // TODO include these for objects/arrays
+                        variables_reference: 0,
+                        named_variables: None,
+                        indexed_variables: None,
+                        ..Default::default()
+                    }],
+                };
+                self.server.respond(
+                    request.success(ResponseBody::Variables(variables)),
+                )?;
             }
             command => {
                 warn!(?command, "Unknown command");

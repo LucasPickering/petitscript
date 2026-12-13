@@ -62,17 +62,19 @@ impl VirtualMachine {
     pub fn execute_all(&mut self) -> Result<(), RuntimeError> {
         self.state.execute_all(&self.world)
     }
+}
 
+// TODO hide these in docs
+#[cfg(feature = "unstable-debug")]
+impl VirtualMachine {
     /// Execute the next instruction
     ///
     /// If the VM has already terminated, do nothing.
-    #[cfg(feature = "unstable-debug")]
     pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
         self.state.execute_next(&self.world)
     }
 
     /// Build a stack trace to the current program location
-    #[cfg(feature = "unstable-debug")]
     pub fn stack_trace(&self) -> StackTrace {
         self.state.stack_trace(&self.world)
     }
@@ -81,13 +83,11 @@ impl VirtualMachine {
     ///
     /// This could be caused by hitting the end of the program or hitting an
     /// error. Once this is `true`, subsequent executions will do nothing.
-    #[cfg(feature = "unstable-debug")]
     pub fn is_terminated(&self) -> bool {
         self.state.is_terminated()
     }
 
     /// Get a reference to the [`World`] that spawned this VM
-    #[cfg(feature = "unstable-debug")]
     pub fn world(&self) -> &World {
         &self.world
     }

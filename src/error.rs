@@ -15,7 +15,7 @@ use std::{
 };
 use winnow::error::ContextError;
 
-#[cfg(feature = "unstable-debug")]
+#[cfg(feature = "unstable-asm")]
 pub use crate::asm::{AssemblyError, AssemblyErrorKind};
 
 // TODO consistent capitalization in errors. Probably should all be lower case
@@ -35,7 +35,7 @@ pub use crate::asm::{AssemblyError, AssemblyErrorKind};
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// Error parsing assembly code
-    #[cfg(feature = "unstable-debug")]
+    #[cfg(feature = "unstable-asm")]
     #[error(transparent)]
     Assembly(#[from] AssemblyError),
 
@@ -87,7 +87,7 @@ impl Error {
     #[cfg(feature = "report")]
     pub fn as_report(&self) -> Option<&dyn Report> {
         match self {
-            #[cfg(feature = "unstable-debug")]
+            #[cfg(feature = "unstable-asm")]
             Self::Assembly(error) => Some(error),
             Self::Parse(error) => Some(error),
             Self::Runtime(error) => Some(error),

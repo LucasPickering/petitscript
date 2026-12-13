@@ -10,10 +10,10 @@
 
 mod compile;
 mod display;
-#[cfg(feature = "unstable-debug")]
+#[cfg(feature = "unstable-asm")]
 mod parse;
 
-#[cfg(feature = "unstable-debug")]
+#[cfg(feature = "unstable-asm")]
 pub use parse::{AssemblyError, AssemblyErrorKind};
 
 use crate::{
@@ -126,7 +126,7 @@ impl Program {
     /// by printing a previously compiled program. This is useful primarily for
     /// debugging the PetitScript runtime. PetitScript assembly files use the
     /// extension `.psm`.
-    #[cfg(feature = "unstable-debug")]
+    #[cfg(feature = "unstable-asm")] // TODO hide in docs
     pub fn parse_asm(source: impl Into<Source>) -> Result<Self, AssemblyError> {
         parse::parse(source.into())
     }

@@ -16,7 +16,7 @@ use dap::{
     types::{Capabilities, StoppedEventReason, Thread},
 };
 use petitscript::{
-    Engine, Exports, Program, Source, debug::VirtualMachine, value::Number,
+    Engine, Exports, Program, Source, VirtualMachine, value::Number,
 };
 use std::{
     collections::HashMap,

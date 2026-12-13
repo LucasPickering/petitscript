@@ -226,7 +226,7 @@ enum SourceKind {
 pub struct SourceId(u16);
 
 impl SourceId {
-    #[cfg(feature = "unstable-debug")]
+    #[cfg(feature = "unstable-asm")]
     pub(crate) fn new(id: u16) -> Self {
         Self(id)
     }

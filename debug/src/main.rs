@@ -15,7 +15,7 @@ use dap::{
         ScopesResponse, SetBreakpointsResponse, ThreadsResponse,
         VariablesResponse,
     },
-    server::Server,
+    server::{ServerInput, ServerOutput},
     types::{Capabilities, Scope, Thread, Variable},
 };
 use std::{
@@ -108,7 +108,11 @@ struct DapSession {
     last_reported_status: Status,
     /// Next breakpoint ID to hand out
     next_breakpoint_id: BreakpointId,
-    server: Server<TcpStream, TcpStream>,
+
+    /// TCP input stream
+    input: ServerInput<TcpStream>,
+    /// TCP output stream
+    output: ServerOutput<TcpStream>,
 }
 
 impl DapSession {
@@ -122,26 +126,32 @@ impl DapSession {
         // read/write. Docs don't say what could cause a failure
         let read = stream.try_clone().expect("clone should succeed");
         let write = stream;
-        let server = Server::new(BufReader::new(read), BufWriter::new(write));
-        let mut session = Self {
-            next_breakpoint_id: BreakpointId(0),
-            server,
+        let session = Self {
             debuggee: None,
             // Debuggers assume the program starts running
             last_reported_status: Status::Execute,
+            next_breakpoint_id: BreakpointId(0),
+            input: ServerInput::new(BufReader::new(read)),
+            output: ServerOutput::new(BufWriter::new(write)),
         };
 
+        session.run_loop();
+    }
+
+    /// Main session loop
+    fn run_loop(mut self) {
         loop {
-            let request = match session.server.poll_request() {
+            let request = match self.input.poll_request() {
                 Ok(Some(request)) => request,
                 Ok(None) => break, // Connection closed
-                // Timeouts are intentional. They allow us to periodically check
-                // and report on the VM state between messages.
+                // Timeouts are intentional. They allow us to periodically
+                // check and report on the VM state
+                // between messages.
                 Err(ServerError::IoError(error))
                     if error.kind() == io::ErrorKind::WouldBlock =>
                 {
                     // TODO dedupe this call?
-                    session.report_status().expect("TODO");
+                    self.report_status().expect("TODO");
                     continue;
                 }
                 Err(error) => {
@@ -151,10 +161,10 @@ impl DapSession {
                 }
             };
 
-            // Add attach the request ID to inner traces
+            // Attach the request ID to inner traces
             let request_seq = request.seq;
             let _enter = info_span!("request", request_seq).entered();
-            match session.handle_request(request) {
+            match self.handle_request(request) {
                 Ok(ControlFlow::Continue(())) => {}
                 Ok(ControlFlow::Break(())) => break,
                 Err(error) => {
@@ -169,13 +179,13 @@ impl DapSession {
                         body: None,
                         error: None,
                     };
-                    if let Err(error) = session.server.respond(response) {
+                    if let Err(error) = self.output.respond(response) {
                         // oopsies...
                         error!(%error, "Error sending error response");
                     }
                 }
             }
-            session.report_status().expect("TODO");
+            self.report_status().expect("TODO");
         }
         info!("Disconnected");
     }
@@ -204,8 +214,8 @@ impl DapSession {
                     supports_terminate_request: Some(true),
                     ..Default::default()
                 });
-                self.server.respond(request.success(body))?;
-                self.server.send_event(Event::Initialized)?;
+                self.output.respond(request.success(body))?;
+                self.output.send_event(Event::Initialized)?;
             }
             Command::Launch(launch) => {
                 let path = launch
@@ -216,16 +226,16 @@ impl DapSession {
                 // Parse the program and start a VM
                 let debuggee = Debuggee::launch(path.into())?;
                 self.debuggee = Some(debuggee);
-                self.server.respond(request.success(ResponseBody::Launch))?;
+                self.output.respond(request.success(ResponseBody::Launch))?;
             }
             Command::ConfigurationDone {} => {
-                self.server.respond(
+                self.output.respond(
                     request.success(ResponseBody::ConfigurationDone),
                 )?;
             }
             Command::Disconnect(_) => {
                 // TODO check params: restart and terminate_debuggee
-                self.server
+                self.output
                     .respond(request.success(ResponseBody::Disconnect))?;
                 return Ok(ControlFlow::Break(()));
             }
@@ -233,7 +243,7 @@ impl DapSession {
             // Debug control commands
             Command::Continue(_) => {
                 self.state()?.continue_();
-                self.server.respond(request.success(
+                self.output.respond(request.success(
                     ResponseBody::Continue(ContinueResponse {
                         all_threads_continued: None,
                     }),
@@ -241,11 +251,11 @@ impl DapSession {
             }
             Command::Next(_) => {
                 self.state()?.next();
-                self.server.respond(request.success(ResponseBody::Next))?;
+                self.output.respond(request.success(ResponseBody::Next))?;
             }
             Command::Pause(_) => {
                 self.state()?.pause();
-                self.server.respond(request.success(ResponseBody::Pause))?;
+                self.output.respond(request.success(ResponseBody::Pause))?;
             }
             Command::Scopes(_) => {
                 let scopes = ScopesResponse {
@@ -258,7 +268,7 @@ impl DapSession {
                         ..Default::default()
                     }],
                 };
-                self.server
+                self.output
                     .respond(request.success(ResponseBody::Scopes(scopes)))?;
             }
             Command::SetBreakpoints(breakpoints) => {
@@ -277,7 +287,7 @@ impl DapSession {
                     .collect();
                 // Reply with the created breakpoints
                 self.state()?.set_breakpoints(breakpoints.clone());
-                self.server.respond(request.success(
+                self.output.respond(request.success(
                     ResponseBody::SetBreakpoints(SetBreakpointsResponse {
                         breakpoints:
                             breakpoints.into_iter().map(From::from).collect(),
@@ -288,22 +298,22 @@ impl DapSession {
                 // We don't check the params, just always return all frames
                 let body =
                     ResponseBody::StackTrace(self.state()?.stack_trace());
-                self.server.respond(request.success(body))?;
+                self.output.respond(request.success(body))?;
             }
             Command::StepIn(_) => {
                 // Function calls are just instructions, so Step In is the same
                 // as executing the CALL under the cursor
                 self.state()?.next();
-                self.server.respond(request.success(ResponseBody::StepIn))?;
+                self.output.respond(request.success(ResponseBody::StepIn))?;
             }
             Command::StepOut(_) => {
                 self.state()?.step_out();
-                self.server
+                self.output
                     .respond(request.success(ResponseBody::StepOut))?;
             }
             Command::Terminate(_) => {
                 self.state()?.quit();
-                self.server
+                self.output
                     .respond(request.success(ResponseBody::Terminate))?;
             }
             Command::Threads {} => {
@@ -313,7 +323,7 @@ impl DapSession {
                         name: "main".into(),
                     }],
                 });
-                self.server.respond(request.success(body))?;
+                self.output.respond(request.success(body))?;
             }
             Command::Variables(_) => {
                 let variables = VariablesResponse {
@@ -328,7 +338,7 @@ impl DapSession {
                         ..Default::default()
                     }],
                 };
-                self.server.respond(
+                self.output.respond(
                     request.success(ResponseBody::Variables(variables)),
                 )?;
             }
@@ -392,7 +402,7 @@ impl DapSession {
             }
         };
         debug!(?event, "Sending event");
-        self.server.send_event(event)?;
+        self.output.send_event(event)?;
         self.last_reported_status = status;
         Ok(())
     }

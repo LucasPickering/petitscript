@@ -3,44 +3,25 @@
 //! <https://microsoft.github.io/debug-adapter-protocol/>
 
 mod debuggee;
+mod util;
 
-use crate::debuggee::{Debuggee, DebuggeeState, Status};
+use crate::debuggee::{Debuggee, DebuggeeMutex};
 use clap::Parser;
 use dap::{
     errors::ServerError,
-    events::{ContinuedEventBody, Event, ExitedEventBody, StoppedEventBody},
+    events::Event,
     requests::{Command, Request},
-    responses::{
-        ContinueResponse, Response, ResponseBody, ResponseMessage,
-        ScopesResponse, SetBreakpointsResponse, ThreadsResponse,
-        VariablesResponse,
-    },
-    server::{ServerInput, ServerOutput},
-    types::{Capabilities, Scope, Thread, Variable},
+    responses::{Response, ResponseBody, ResponseMessage},
+    types::Capabilities,
 };
 use std::{
-    env,
     fmt::{self, Display},
     io::{self, BufReader, BufWriter},
     net::{TcpListener, TcpStream},
     ops::ControlFlow,
-    sync::MutexGuard,
-    thread,
     time::Duration,
 };
-use tracing::{
-    debug, error, info, info_span, level_filters::LevelFilter, warn,
-};
-use tracing_subscriber::{
-    filter::Targets, fmt::format::FmtSpan, layer::SubscriberExt,
-    util::SubscriberInitExt,
-};
-
-/// Thread ID used for all PS "threads"
-///
-/// PS is single-threaded, so we don't need to actually track threads. Each
-/// program just has a main thread.
-const THREAD_ID: i64 = 0;
+use tracing::{debug, error, info, info_span};
 
 /// PetitScript Debug Adapter Protocol adapter
 #[derive(Parser)]
@@ -55,7 +36,7 @@ struct Args {
 }
 
 fn main() {
-    initialize_tracing();
+    util::initialize_tracing();
     let args = Args::parse();
     debug(args.host, args.port);
 }
@@ -81,16 +62,16 @@ fn debug(host: String, port: u16) {
         let stream = incoming.unwrap();
         // TODO make sure this span is inherited by child threads?
         let peer_addr = stream.peer_addr().unwrap();
-        thread::Builder::new()
-            .name(format!("session {peer_addr}"))
-            .spawn(move || {
-                let _enter = info_span!("", client = %peer_addr).entered();
-                info!("Connected");
-                DapSession::run(stream);
-            })
-            .unwrap();
+        util::spawn_thread(format!("session {peer_addr}"), move || {
+            let _enter = info_span!("", client = %peer_addr).entered();
+            info!("Connected");
+            DapSession::run(stream);
+        });
     }
 }
+
+type ServerInput = dap::server::ServerInput<TcpStream>;
+type ServerOutput = dap::server::ServerOutput<TcpStream>;
 
 /// One client-server DAP session
 ///
@@ -98,21 +79,15 @@ fn debug(host: String, port: u16) {
 struct DapSession {
     /// VM being debugged
     ///
-    /// `None` only during init. Commands other than `launch` will fail if this
-    /// is not populated.
-    debuggee: Option<Debuggee>,
-    /// Track the most recently reported pause/continue status
-    ///
-    /// This makes it easy to detect when this changes so we can send
-    /// corresponding events to the development tool.
-    last_reported_status: Status,
-    /// Next breakpoint ID to hand out
-    next_breakpoint_id: BreakpointId,
+    /// `None` only during init. Commands other than initialization commands
+    /// will fail if this is not populated. Once this is initialized, all the
+    /// program management commands will be routed to it.
+    debuggee: Option<DebuggeeMutex>,
 
     /// TCP input stream
-    input: ServerInput<TcpStream>,
+    input: ServerInput,
     /// TCP output stream
-    output: ServerOutput<TcpStream>,
+    output: ServerOutput,
 }
 
 impl DapSession {
@@ -128,9 +103,6 @@ impl DapSession {
         let write = stream;
         let session = Self {
             debuggee: None,
-            // Debuggers assume the program starts running
-            last_reported_status: Status::Execute,
-            next_breakpoint_id: BreakpointId(0),
             input: ServerInput::new(BufReader::new(read)),
             output: ServerOutput::new(BufWriter::new(write)),
         };
@@ -141,51 +113,51 @@ impl DapSession {
     /// Main session loop
     fn run_loop(mut self) {
         loop {
-            let request = match self.input.poll_request() {
-                Ok(Some(request)) => request,
+            match self.input.poll_request() {
+                Ok(Some(request)) => {
+                    // Attach the request ID to inner traces
+                    let request_seq = request.seq;
+                    let _enter = info_span!("request", request_seq).entered();
+                    match self.handle_request(request) {
+                        Ok(ControlFlow::Continue(())) => {}
+                        Ok(ControlFlow::Break(())) => break,
+                        Err(error) => {
+                            // TODO include request in error message
+                            error!(%error, "Error handling request");
+                            let response = Response {
+                                request_seq,
+                                success: false,
+                                message: Some(ResponseMessage::Error(
+                                    error.to_string(),
+                                )),
+                                body: None,
+                                error: None,
+                            };
+                            if let Err(error) = self.output.respond(response) {
+                                // oopsies...
+                                error!(%error, "Error sending error response");
+                            }
+                        }
+                    }
+                }
                 Ok(None) => break, // Connection closed
                 // Timeouts are intentional. They allow us to periodically
-                // check and report on the VM state
-                // between messages.
+                // check and report on the VM state between messages.
                 Err(ServerError::IoError(error))
                     if error.kind() == io::ErrorKind::WouldBlock =>
                 {
-                    // TODO dedupe this call?
-                    self.report_status().expect("TODO");
-                    continue;
+                    if let Some(debuggee) = &mut self.debuggee {
+                        debuggee
+                            .lock()
+                            .report_status(&mut self.output)
+                            .expect("TODO");
+                    }
                 }
                 Err(error) => {
                     // Failed to read; try again
                     error!(%error, "Error reading from client: {error:?}");
-                    continue;
-                }
-            };
-
-            // Attach the request ID to inner traces
-            let request_seq = request.seq;
-            let _enter = info_span!("request", request_seq).entered();
-            match self.handle_request(request) {
-                Ok(ControlFlow::Continue(())) => {}
-                Ok(ControlFlow::Break(())) => break,
-                Err(error) => {
-                    // TODO include request in error message
-                    error!(%error, "Error handling request");
-                    let response = Response {
-                        request_seq,
-                        success: false,
-                        message: Some(ResponseMessage::Error(
-                            error.to_string(),
-                        )),
-                        body: None,
-                        error: None,
-                    };
-                    if let Err(error) = self.output.respond(response) {
-                        // oopsies...
-                        error!(%error, "Error sending error response");
-                    }
                 }
             }
-            self.report_status().expect("TODO");
         }
         info!("Disconnected");
     }
@@ -239,172 +211,18 @@ impl DapSession {
                     .respond(request.success(ResponseBody::Disconnect))?;
                 return Ok(ControlFlow::Break(()));
             }
-
-            // Debug control commands
-            Command::Continue(_) => {
-                self.state()?.continue_();
-                self.output.respond(request.success(
-                    ResponseBody::Continue(ContinueResponse {
-                        all_threads_continued: None,
-                    }),
-                ))?;
-            }
-            Command::Next(_) => {
-                self.state()?.next();
-                self.output.respond(request.success(ResponseBody::Next))?;
-            }
-            Command::Pause(_) => {
-                self.state()?.pause();
-                self.output.respond(request.success(ResponseBody::Pause))?;
-            }
-            Command::Scopes(_) => {
-                let scopes = ScopesResponse {
-                    scopes: vec![Scope {
-                        name: "TODO".into(),
-                        presentation_hint: None, // TODO include this?
-                        variables_reference: 0,  // TODO
-                        named_variables: Some(0),
-                        indexed_variables: Some(0), // TODO
-                        ..Default::default()
-                    }],
-                };
-                self.output
-                    .respond(request.success(ResponseBody::Scopes(scopes)))?;
-            }
-            Command::SetBreakpoints(breakpoints) => {
-                // Assembly programs are single-source, so we don't need to
-                // check the source location
-                let breakpoints: Vec<Breakpoint> = breakpoints
-                    .breakpoints
-                    .iter()
-                    .flatten()
-                    .map(|bp| {
-                        Breakpoint::new(
-                            self.next_breakpoint_id.increment(),
-                            bp.line.try_into().expect("TODO"),
-                        )
-                    })
-                    .collect();
-                // Reply with the created breakpoints
-                self.state()?.set_breakpoints(breakpoints.clone());
-                self.output.respond(request.success(
-                    ResponseBody::SetBreakpoints(SetBreakpointsResponse {
-                        breakpoints:
-                            breakpoints.into_iter().map(From::from).collect(),
-                    }),
-                ))?;
-            }
-            Command::StackTrace(_) => {
-                // We don't check the params, just always return all frames
-                let body =
-                    ResponseBody::StackTrace(self.state()?.stack_trace());
-                self.output.respond(request.success(body))?;
-            }
-            Command::StepIn(_) => {
-                // Function calls are just instructions, so Step In is the same
-                // as executing the CALL under the cursor
-                self.state()?.next();
-                self.output.respond(request.success(ResponseBody::StepIn))?;
-            }
-            Command::StepOut(_) => {
-                self.state()?.step_out();
-                self.output
-                    .respond(request.success(ResponseBody::StepOut))?;
-            }
-            Command::Terminate(_) => {
-                self.state()?.quit();
-                self.output
-                    .respond(request.success(ResponseBody::Terminate))?;
-            }
-            Command::Threads {} => {
-                let body = ResponseBody::Threads(ThreadsResponse {
-                    threads: vec![Thread {
-                        id: THREAD_ID,
-                        name: "main".into(),
-                    }],
-                });
-                self.output.respond(request.success(body))?;
-            }
-            Command::Variables(_) => {
-                let variables = VariablesResponse {
-                    variables: vec![Variable {
-                        name: "TODO".into(),
-                        value: "TODO".into(),
-                        presentation_hint: None, // TODO
-                        // TODO include these for objects/arrays
-                        variables_reference: 0,
-                        named_variables: None,
-                        indexed_variables: None,
-                        ..Default::default()
-                    }],
-                };
-                self.output.respond(
-                    request.success(ResponseBody::Variables(variables)),
-                )?;
-            }
-            command => {
-                warn!(?command, "Unknown command");
-                return Err(RequestError::UnknownCommand(Box::new(
-                    command.clone(),
-                )));
+            // Everything else goes to the debuggee
+            _ => {
+                let mut debuggee = self
+                    .debuggee
+                    .as_ref()
+                    .ok_or(RequestError::Uninitialized)?
+                    .lock();
+                debuggee.handle_request(request, &mut self.output)?;
             }
         }
 
         Ok(ControlFlow::Continue(()))
-    }
-
-    /// Unlock the debuggee state
-    ///
-    /// Return `Err` if the debuggee is not initialized.
-    fn state(&mut self) -> Result<MutexGuard<'_, DebuggeeState>, RequestError> {
-        let debuggee =
-            self.debuggee.as_ref().ok_or(RequestError::Uninitialized)?;
-        Ok(debuggee.lock_state())
-    }
-
-    /// Notify the development tool of the current execution status
-    ///
-    /// If the current status is the same as the last reported status, do
-    /// nothing.
-    fn report_status(&mut self) -> Result<(), ServerError> {
-        let Some(debuggee) = self.debuggee.as_ref() else {
-            return Ok(());
-        };
-        let status = debuggee.lock_state().status();
-        if self.last_reported_status == status {
-            return Ok(());
-        }
-
-        let event = match status {
-            Status::Execute | Status::ExecuteOne => {
-                Event::Continued(ContinuedEventBody {
-                    thread_id: THREAD_ID,
-                    all_threads_continued: None,
-                })
-            }
-            Status::Panicked => {
-                // TODO Exited doesn't seem right - Zed keeps showing
-                // continue/pause shit
-                // TODO can we report the panic message somehow?
-                Event::Exited(ExitedEventBody { exit_code: 1 })
-            }
-            Status::Stopped(reason) => Event::Stopped(StoppedEventBody {
-                reason: reason.into(),
-                description: None,
-                thread_id: Some(THREAD_ID),
-                preserve_focus_hint: None,
-                text: None,
-                all_threads_stopped: Some(true),
-                hit_breakpoint_ids: None,
-            }),
-            Status::Terminate => {
-                Event::Exited(ExitedEventBody { exit_code: 0 })
-            }
-        };
-        debug!(?event, "Sending event");
-        self.output.send_event(event)?;
-        self.last_reported_status = status;
-        Ok(())
     }
 }
 
@@ -452,74 +270,4 @@ impl From<ServerError> for RequestError {
     fn from(error: ServerError) -> Self {
         Self::Server(error)
     }
-}
-
-/// TODO
-#[derive(Clone, Debug)]
-struct Breakpoint {
-    id: BreakpointId,
-    line: u32,
-}
-
-impl Breakpoint {
-    fn new(id: BreakpointId, line: u32) -> Self {
-        Self { id, line }
-    }
-}
-
-impl Display for Breakpoint {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "id={} line={}", self.id.0, self.line)
-    }
-}
-
-impl From<Breakpoint> for dap::types::Breakpoint {
-    /// Convert to a DAP breakpoint
-    fn from(bp: Breakpoint) -> Self {
-        dap::types::Breakpoint {
-            id: Some(bp.id.0.into()),
-            verified: true,
-            message: None,
-            source: None, // TODO
-            line: Some(bp.line.into()),
-            column: None,
-            end_line: None,
-            end_column: None,
-            instruction_reference: None,
-            offset: None,
-        }
-    }
-}
-
-/// Unique ID for a breakpoint
-///
-/// Each breakpoint gets an ID unique to the *session*. This lets the
-/// development tool make further changes to the breakpoint.
-#[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
-struct BreakpointId(u16);
-
-impl BreakpointId {
-    /// Increment this ID, returning the previous value
-    fn increment(&mut self) -> BreakpointId {
-        let id = *self;
-        self.0 += 1;
-        id
-    }
-}
-
-/// Set up tracing to stdout
-fn initialize_tracing() {
-    let targets = match env::var("RUST_LOG") {
-        Ok(env_var) => env_var.parse::<Targets>().unwrap(),
-        Err(_) => Targets::new().with_default(LevelFilter::INFO),
-    };
-    let subscriber = tracing_subscriber::fmt::layer()
-        .with_writer(io::stderr)
-        .with_target(true)
-        .with_span_events(FmtSpan::NONE)
-        .without_time();
-    tracing_subscriber::registry()
-        .with(targets)
-        .with(subscriber)
-        .init();
 }

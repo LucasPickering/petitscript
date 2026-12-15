@@ -133,6 +133,7 @@ checksum = "417bef24afe1460300965a25ff4a24b8b45ad011948302ec221e8a0a81eb2c79"
 [[package]]
 name = "dap"
 version = "0.4.1-alpha1"
+source = "git+https://github.com/LucasPickering/dap-rs#33ccc5fdbf88df1244960d2426f48cc6c2e7faf3"
 dependencies = [
  "serde",
  "serde_json",
@@ -316,6 +317,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "lexpr"
 version = "0.3.0"
+source = "git+https://github.com/LucasPickering/lexpr-rs#ed7bbeafc500791548bf074fceaf16885fd9d0b4"
 dependencies = [
  "itoa",
  "ryu",
@@ -854,6 +856,7 @@ dependencies = [
 [[package]]
 name = "serde-lexpr"
 version = "0.2.0"
+source = "git+https://github.com/LucasPickering/lexpr-rs#ed7bbeafc500791548bf074fceaf16885fd9d0b4"
 dependencies = [
  "lexpr",
  "serde",

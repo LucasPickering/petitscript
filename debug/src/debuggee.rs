@@ -7,15 +7,16 @@ use crate::{
 use dap::{
     errors::ServerError,
     events::{ContinuedEventBody, Event, ExitedEventBody, StoppedEventBody},
-    requests::{Command, Request},
+    requests::{Command, Request, ScopesArguments, VariablesArguments},
     responses::{
         ContinueResponse, ResponseBody, ScopesResponse, SetBreakpointsResponse,
         StackTraceResponse, ThreadsResponse, VariablesResponse,
     },
-    types::{Scope, StoppedEventReason, Thread, Variable},
+    types::{Scope, ScopePresentationhint, StoppedEventReason, Thread},
 };
 use petitscript::{
-    Engine, Exports, Program, Source, VirtualMachine, value::Number,
+    Engine, Exports, Program, Source, VirtualMachine, error::StackTraceFrame,
+    value::Number,
 };
 use std::{
     collections::HashMap,
@@ -60,6 +61,8 @@ pub struct Debuggee {
     last_reported_status: Status,
     /// Next breakpoint ID to hand out
     next_breakpoint_id: BreakpointId,
+    /// State that's wiped out whenever the VM unpauses
+    suspension: Suspension,
     /// Execution status
     status: Status,
     /// Spawned program
@@ -87,6 +90,7 @@ impl Debuggee {
             // Debuggers assume the program starts running
             last_reported_status: Status::Execute,
             next_breakpoint_id: BreakpointId(0),
+            suspension: Suspension::default(),
             status: Status::Stopped(StoppedReason::Entry),
             vm,
         };
@@ -137,19 +141,9 @@ impl Debuggee {
                 self.pause();
                 output.respond(request.success(ResponseBody::Pause))?;
             }
-            Command::Scopes(_) => {
-                let scopes = ScopesResponse {
-                    scopes: vec![Scope {
-                        name: "TODO".into(),
-                        presentation_hint: None, // TODO include this?
-                        variables_reference: 0,  // TODO
-                        named_variables: Some(0),
-                        indexed_variables: Some(0), // TODO
-                        ..Default::default()
-                    }],
-                };
-                output
-                    .respond(request.success(ResponseBody::Scopes(scopes)))?;
+            Command::Scopes(scopes) => {
+                let body = ResponseBody::Scopes(self.scopes(scopes));
+                output.respond(request.success(body))?;
             }
             Command::SetBreakpoints(breakpoints) => {
                 // Assembly programs are single-source, so we don't need to
@@ -202,19 +196,8 @@ impl Debuggee {
                 });
                 output.respond(request.success(body))?;
             }
-            Command::Variables(_) => {
-                let variables = VariablesResponse {
-                    variables: vec![Variable {
-                        name: "TODO".into(),
-                        value: "TODO".into(),
-                        presentation_hint: None, // TODO
-                        // TODO include these for objects/arrays
-                        variables_reference: 0,
-                        named_variables: None,
-                        indexed_variables: None,
-                        ..Default::default()
-                    }],
-                };
+            Command::Variables(variables) => {
+                let variables = self.variables(variables);
                 output.respond(
                     request.success(ResponseBody::Variables(variables)),
                 )?;
@@ -231,6 +214,61 @@ impl Debuggee {
         // if so. This won't be called if there are any errors above. Could be
         // a problem but I'm being lazy.
         self.report_status(output)?;
+        Ok(())
+    }
+
+    /// Notify the development tool of the current execution status
+    ///
+    /// If the current status is the same as the last reported status, do
+    /// nothing.
+    pub fn report_status(
+        &mut self,
+        output: &mut ServerOutput,
+    ) -> Result<(), ServerError> {
+        if self.last_reported_status == self.status {
+            return Ok(());
+        }
+
+        // Wipe out suspension state whenever we're running, so it will be
+        // fresh on the next pause. Resetting on run is better than resetting on
+        // pause, because the VM can pause itself (via step or breakpoint), but
+        // it can't start itself.
+        //
+        // It may be possible for this to miss running states and not invalidate
+        // when it should. I don't feel like working around that right now.
+        if self.status.is_running() {
+            self.suspension = Suspension::default();
+        }
+
+        let event = match self.status {
+            Status::Execute | Status::ExecuteOne => {
+                Event::Continued(ContinuedEventBody {
+                    thread_id: THREAD_ID,
+                    all_threads_continued: None,
+                })
+            }
+            Status::Panicked => {
+                // TODO Exited doesn't seem right - Zed keeps showing
+                // continue/pause shit
+                // TODO can we report the panic message somehow?
+                Event::Exited(ExitedEventBody { exit_code: 1 })
+            }
+            Status::Stopped(reason) => Event::Stopped(StoppedEventBody {
+                reason: reason.into(),
+                description: None,
+                thread_id: Some(THREAD_ID),
+                preserve_focus_hint: None,
+                text: None,
+                all_threads_stopped: Some(true),
+                hit_breakpoint_ids: None,
+            }),
+            Status::Terminate => {
+                Event::Exited(ExitedEventBody { exit_code: 0 })
+            }
+        };
+        debug!(?event, "Sending event");
+        output.send_event(event)?;
+        self.last_reported_status = self.status;
         Ok(())
     }
 
@@ -291,6 +329,11 @@ impl Debuggee {
         self.status = Status::Execute;
     }
 
+    /// Get a stack frame by ID
+    fn frame(&self, id: FrameId) -> Option<StackTraceFrame> {
+        self.vm.stack_trace().into_iter().nth(id.to_index())
+    }
+
     /// Execute the next instruction
     fn next(&mut self) {
         self.status = Status::ExecuteOne;
@@ -325,15 +368,48 @@ impl Debuggee {
         }
     }
 
+    /// Get scopes for a frame
+    fn scopes(&mut self, arguments: &ScopesArguments) -> ScopesResponse {
+        let frame_id: FrameId = arguments.frame_id.into();
+        let Some(_) = self.frame(frame_id) else {
+            // Unknown frame = no scopes
+            return ScopesResponse { scopes: vec![] };
+        };
+        let scopes = vec![
+            Scope {
+                name: "Arguments".into(),
+                presentation_hint: Some(ScopePresentationhint::Arguments),
+                variables_reference: self
+                    .suspension
+                    .insert_variables(VariablesPointer::Arguments { frame_id }),
+                named_variables: Some(0), // TODO
+                indexed_variables: Some(0),
+                ..Default::default()
+            },
+            Scope {
+                name: "Locals".into(),
+                presentation_hint: Some(ScopePresentationhint::Locals),
+                variables_reference: self
+                    .suspension
+                    .insert_variables(VariablesPointer::Locals { frame_id }),
+                named_variables: Some(0), // TODO
+                indexed_variables: Some(0),
+                ..Default::default()
+            },
+        ];
+        ScopesResponse { scopes }
+    }
+
     /// Generate a stack trace in DAP format
-    fn stack_trace(&self) -> StackTraceResponse {
+    ///
+    /// Frames will be cached for scopes requests.
+    fn stack_trace(&mut self) -> StackTraceResponse {
         let sources = self.vm.world().program().sources();
         let stack_trace = self.vm.stack_trace();
         let stack_frames = stack_trace
             .into_iter()
-            .rev() // DAP puts the most recent call *first*
             .enumerate()
-            .map(|(i, frame)| {
+            .map(|(index, frame)| {
                 let (source, line, column) = frame
                     .location
                     .map(|span| {
@@ -352,10 +428,7 @@ impl Debuggee {
                     })
                     .unwrap_or((None, 0, 0));
                 dap::types::StackFrame {
-                    // Indexes will inherently be stable IDs because frames
-                    // can't be reordered. These need to be unique across
-                    // threads, but PS is single-threaded!
-                    id: i as i64,
+                    id: FrameId::from_index(index).into(),
                     name: frame.name,
                     source,
                     line,
@@ -363,6 +436,10 @@ impl Debuggee {
                     ..Default::default()
                 }
             })
+            // DAP puts the most recent call *first*. Do this *after* mapping
+            // the stack trace so the indexes used on each frame map what the
+            // VM returns.
+            .rev()
             .collect();
         StackTraceResponse {
             stack_frames,
@@ -370,48 +447,95 @@ impl Debuggee {
         }
     }
 
-    /// Notify the development tool of the current execution status
-    ///
-    /// If the current status is the same as the last reported status, do
-    /// nothing.
-    pub fn report_status(
-        &mut self,
-        output: &mut ServerOutput,
-    ) -> Result<(), ServerError> {
-        if self.last_reported_status == self.status {
-            return Ok(());
-        }
+    /// Load a variable set
+    fn variables(&self, arguments: &VariablesArguments) -> VariablesResponse {
+        // TODO check other args
+        let variables = self
+            .suspension
+            .variables
+            .get(&arguments.variables_reference)
+            .and_then(|pointer| match pointer {
+                VariablesPointer::Arguments { frame_id } => {
+                    let _ = self.frame(*frame_id)?;
+                    Some(vec![])
+                }
+                VariablesPointer::Locals { frame_id } => {
+                    let _ = self.frame(*frame_id)?;
+                    Some(vec![])
+                }
+            })
+            .unwrap_or_default();
+        VariablesResponse { variables }
+    }
+}
 
-        let event = match self.status {
-            Status::Execute | Status::ExecuteOne => {
-                Event::Continued(ContinuedEventBody {
-                    thread_id: THREAD_ID,
-                    all_threads_continued: None,
-                })
-            }
-            Status::Panicked => {
-                // TODO Exited doesn't seem right - Zed keeps showing
-                // continue/pause shit
-                // TODO can we report the panic message somehow?
-                Event::Exited(ExitedEventBody { exit_code: 1 })
-            }
-            Status::Stopped(reason) => Event::Stopped(StoppedEventBody {
-                reason: reason.into(),
-                description: None,
-                thread_id: Some(THREAD_ID),
-                preserve_focus_hint: None,
-                text: None,
-                all_threads_stopped: Some(true),
-                hit_breakpoint_ids: None,
-            }),
-            Status::Terminate => {
-                Event::Exited(ExitedEventBody { exit_code: 0 })
-            }
-        };
-        debug!(?event, "Sending event");
-        output.send_event(event)?;
-        self.last_reported_status = self.status;
-        Ok(())
+/// State that gets invalidated whenever the VM unpauses
+#[derive(Default)]
+struct Suspension {
+    /// All accessed variable sets, across all frames/scopes
+    ///
+    /// When a variable set is referenced for the first time in a response, it
+    /// gets a unique ID and the pointer to the set is stored here. The pointer
+    /// is "dereferenced" when the set is requested.
+    variables: HashMap<i64, VariablesPointer>,
+}
+
+impl Suspension {
+    /// Insert a new variables pointer into the cache
+    ///
+    /// The variables aren't fetched yet; just the pointer is stored. Return its
+    /// unique ID.
+    fn insert_variables(&mut self, pointer: VariablesPointer) -> i64 {
+        // 0 is a special ID, so start at 1
+        // TODO dedupe - don't store the same pointer twice
+        let id = (self.variables.len() + 1) as i64;
+        self.variables.insert(id, pointer);
+        id
+    }
+}
+
+/// A key pointing to a specific set of variables
+///
+/// This is a descriptor for how to fetch the variables from the VM state.
+enum VariablesPointer {
+    /// Arguments for a function call
+    Arguments { frame_id: FrameId },
+    /// Locals for a stack frame
+    Locals { frame_id: FrameId },
+}
+
+/// Newtype for stack frame IDs
+///
+/// Each stack frame gets a unique ID *within a single suspension*. This uses
+/// each frame's index within the stack as a unique ID. This works because the
+/// stack can't change during a suspension.
+#[derive(Copy, Clone, Debug)]
+struct FrameId(i64);
+
+impl FrameId {
+    /// Convert a **most-recent-last** index to a frame ID
+    fn from_index(index: usize) -> Self {
+        Self(index as i64)
+    }
+
+    /// Convert this ID to an index into the stack trace
+    ///
+    /// This is a **most-recent-last index**, so `0` refers to the *oldest*
+    /// call.
+    fn to_index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+impl From<i64> for FrameId {
+    fn from(value: i64) -> Self {
+        Self(value)
+    }
+}
+
+impl From<FrameId> for i64 {
+    fn from(value: FrameId) -> Self {
+        value.0
     }
 }
 
@@ -432,6 +556,14 @@ pub enum Status {
     Stopped(StoppedReason),
     /// Terminate the VM and exit its thread
     Terminate,
+}
+impl Status {
+    fn is_running(self) -> bool {
+        match self {
+            Status::Execute | Status::ExecuteOne => true,
+            Status::Panicked | Status::Stopped(_) | Status::Terminate => false,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]

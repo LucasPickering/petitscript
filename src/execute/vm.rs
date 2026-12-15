@@ -5,6 +5,17 @@
 //! Rather than representing instructions as encoded bytes, this uses the
 //! [`Instruction`] enum.
 
+// Disallow panics in the VM. All bugs should be propagated as internal errors.
+#![deny(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::unwrap_used
+)]
+
+#[cfg(feature = "unstable-debug")]
+use crate::error::StackValue;
 use crate::{
     Exports, Value, World,
     asm::{
@@ -14,7 +25,8 @@ use crate::{
     },
     ast::{BinaryOperator, Identifier, Literal, UnaryOperator},
     error::{
-        RuntimeError, RuntimeErrorKind, StackTrace, StackTraceFrame, StackValue,
+        InternalError, RuntimeError, RuntimeErrorKind, StackTrace,
+        StackTraceFrame,
     },
     value::{
         Array, Function, Number, Object,
@@ -27,6 +39,9 @@ use std::{
 };
 
 /// A stack-based virtual machine for executing a compiled PetitScript module
+///
+/// The virtual machine will never panic. Any unexpected state in the VM caused
+/// by a logic bug or invalid program will result in an [`InternalError`].
 #[derive(Debug)]
 pub struct VirtualMachine {
     /// Mutable VM state
@@ -54,7 +69,7 @@ impl VirtualMachine {
             .state
             .exports
             .remove(&vm.world.program.root_module_id())
-            .expect("Missing root module");
+            .unwrap_or_default();
         Ok(exports)
     }
 
@@ -62,7 +77,38 @@ impl VirtualMachine {
     ///
     /// If the VM has already terminated, do nothing.
     pub fn execute_all(&mut self) -> Result<(), RuntimeError> {
-        self.state.execute_all(&self.world)
+        while !self.is_terminated() {
+            self.execute_next()?;
+        }
+        Ok(())
+    }
+
+    /// Execute the next instruction
+    ///
+    /// # Errors
+    ///
+    /// Return an error if the VM is already terminated or the instruction
+    /// fails.
+    pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
+        let world = &self.world;
+        self.state.execute_next(world).map_err(|error| {
+            let error = RuntimeError {
+                error,
+                sources: world.program.sources().clone(),
+                trace: self.state.stack_trace(world),
+            };
+            // Clear the call stack to force termination
+            self.state.call_stack.clear();
+            error
+        })
+    }
+
+    /// Has the VM stopped running?
+    ///
+    /// This could be caused by hitting the end of the program or hitting an
+    /// error. Once this is `true`, subsequent executions will do nothing.
+    pub fn is_terminated(&self) -> bool {
+        self.state.is_terminated()
     }
 }
 
@@ -70,20 +116,17 @@ impl VirtualMachine {
 #[cfg(feature = "unstable-debug")]
 impl VirtualMachine {
     /// Get a pointer to the *next* instruction to execute
-    pub fn current_instruction_pointer(&self) -> InstructionPointer {
-        self.state.active_frame().instruction_pointer
-    }
-
-    /// Execute the next instruction
     ///
-    /// If the VM has already terminated, do nothing.
-    pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
-        self.state.execute_next(&self.world)
+    /// Return `None` if the VM is terminated.
+    pub fn current_instruction_pointer(&self) -> Option<InstructionPointer> {
+        let frame = self.state.active_frame().ok()?;
+        Some(frame.instruction_pointer)
     }
 
     /// Get all values in a specific stack frame
     ///
-    /// Get the stack frame index from [`Self::stack_trace`]
+    /// Get the stack frame index from [`Self::stack_trace`], then clone the
+    /// corresponding values from the value stack.
     pub fn frame_values(&self, index: usize) -> Vec<StackValue> {
         let VirtualMachineState {
             call_stack,
@@ -93,11 +136,14 @@ impl VirtualMachine {
         let Some(frame) = call_stack.get(index) else {
             return vec![];
         };
+        // Our end is the start of the next frame
         let end_index = call_stack
             .get(index + 1)
             .map(|frame| frame.start_index)
             .unwrap_or(value_stack.len());
-        value_stack[frame.start_index..end_index]
+        value_stack
+            .get(frame.start_index..end_index)
+            .unwrap_or(&[])
             .iter()
             .cloned()
             // TODO separate args/locals/temps
@@ -106,14 +152,6 @@ impl VirtualMachine {
                 value,
             })
             .collect()
-    }
-
-    /// Has the VM stopped running?
-    ///
-    /// This could be caused by hitting the end of the program or hitting an
-    /// error. Once this is `true`, subsequent executions will do nothing.
-    pub fn is_terminated(&self) -> bool {
-        self.state.is_terminated()
     }
 
     /// Build a stack trace to the current program location
@@ -183,20 +221,12 @@ impl VirtualMachineState {
         state
     }
 
-    /// Execute the program until termination
-    fn execute_all(&mut self, world: &World) -> Result<(), RuntimeError> {
-        while !self.is_terminated() {
-            self.execute_next(world)?;
-        }
-        Ok(())
-    }
-
     /// Execute the instruction under the program counter
     ///
     /// This will automatically advance the program counter. If the program has
     /// already terminated, do nothing.
-    fn execute_next(&mut self, world: &World) -> Result<(), RuntimeError> {
-        let old_pc = self.active_frame().instruction_pointer;
+    fn execute_next(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
+        let old_pc = self.active_frame()?.instruction_pointer;
         let Some(instruction) = world.program.instruction(old_pc) else {
             // Program is terminated
             return Ok(());
@@ -204,20 +234,11 @@ impl VirtualMachineState {
 
         // This is the only fallible chunk in here, which allows the error
         // handling to be unitary.
-        self.execute_one(world, instruction).map_err(|error| {
-            let error = RuntimeError {
-                error,
-                sources: world.program.sources().clone(),
-                trace: self.stack_trace(world),
-            };
-            // Clear the call stack to force termination
-            self.call_stack.clear();
-            error
-        })?;
+        self.execute_one(world, instruction)?;
 
         // If the PC wasn't modified (i.e. it wasn't a jump), advance it
         // automatically
-        let frame = self.active_frame_mut();
+        let frame = self.active_frame_mut()?;
         if frame.instruction_pointer == old_pc {
             frame.instruction_pointer += 1;
         }
@@ -229,7 +250,7 @@ impl VirtualMachineState {
             .is_none()
         {
             // Close out the current chunk
-            let frame = self.pop_stack_frame();
+            let frame = self.pop_stack_frame()?;
             // If this was a function, the caller expects a return value
             if frame.is_function() {
                 self.push(Value::Undefined);
@@ -256,17 +277,17 @@ impl VirtualMachineState {
     ) -> Result<(), RuntimeErrorKind> {
         match &instruction.kind {
             InstructionKind::BinaryOperation(operator) => {
-                self.binary_operator(*operator);
+                self.binary_operator(*operator)?;
             }
             InstructionKind::Call => {
                 self.call(world)?;
             }
-            InstructionKind::ExportDefault => self.export_default(),
+            InstructionKind::ExportDefault => self.export_default()?,
             InstructionKind::ExportNamed {
                 identifier: name,
                 slot,
             } => {
-                self.export_named(name.clone(), *slot);
+                self.export_named(name.clone(), *slot)?;
             }
             InstructionKind::ExtendArray { spread } => {
                 self.extend_array(*spread)?;
@@ -285,18 +306,18 @@ impl VirtualMachineState {
                 offset,
                 pop,
             } => {
-                self.jump(*condition, *offset, *pop);
+                self.jump(*condition, *offset, *pop)?;
             }
             InstructionKind::LoadLocal { module } => self.load(*module),
             InstructionKind::Pop => {
-                self.pop();
+                self.pop()?;
             }
             InstructionKind::Property { optional } => {
                 self.property(world, *optional)?;
             }
             InstructionKind::PushArray => self.push(Array::new().into()),
             InstructionKind::PushFunction(function_id) => {
-                let function = self.function(world, *function_id);
+                let function = self.function(world, *function_id)?;
                 self.push(function.into());
             }
             InstructionKind::PushLiteral(literal) => {
@@ -315,32 +336,29 @@ impl VirtualMachineState {
                 let value = self.reference(world, reference)?.clone();
                 self.push(value);
             }
-            InstructionKind::Return => self.return_(),
+            InstructionKind::Return => self.return_()?,
             InstructionKind::UnaryOperation(operator) => {
-                self.unary_operator(*operator);
+                self.unary_operator(*operator)?;
             }
         }
         Ok(())
     }
 
     /// Get a mutable reference to the [`Exports`] for the current module
-    fn active_exports_mut(&mut self) -> &mut Exports {
+    fn active_exports_mut(&mut self) -> Result<&mut Exports, RuntimeErrorKind> {
         // Find the topmost MODULE on the stack
-        let module_id = self
-            .call_stack
-            .iter()
-            .filter_map(|frame| match frame.instruction_pointer.chunk {
-                ChunkId::Module(id) => Some(id),
-                ChunkId::Function(_) => None,
-            })
-            .next_back()
-            // This is impossible because if the stack is empty, we can't be
-            // executing an instruction!!
-            .expect("VM terminated");
+        let frame = self.active_frame()?;
+        let module_id = match frame.instruction_pointer.chunk {
+            ChunkId::Module(id) => id,
+            // Compiler should enforce this is impossible
+            ChunkId::Function(_) => {
+                return Err(InternalError::new("TODO").into());
+            }
+        };
         // Exports should always be inserted for every module on the stack
-        self.exports
-            .get_mut(&module_id)
-            .unwrap_or_else(|| panic!("Missing module {module_id:?}"))
+        self.exports.get_mut(&module_id).ok_or_else(|| {
+            InternalError::new(format!("Missing module {module_id:?}")).into()
+        })
     }
 
     /// Get the top stack frame
@@ -348,8 +366,8 @@ impl VirtualMachineState {
     /// # Panics
     ///
     /// Panic if the call stack is empty.
-    fn active_frame(&self) -> &StackFrame {
-        self.call_stack.last().expect("Call stack empty")
+    fn active_frame(&self) -> Result<&StackFrame, RuntimeErrorKind> {
+        self.call_stack.last().ok_or(RuntimeErrorKind::Terminated)
     }
 
     /// Get a mutable reference to the top stack frame
@@ -357,15 +375,22 @@ impl VirtualMachineState {
     /// # Panics
     ///
     /// Panic if the call stack is empty.
-    fn active_frame_mut(&mut self) -> &mut StackFrame {
-        self.call_stack.last_mut().expect("Call stack empty")
+    fn active_frame_mut(
+        &mut self,
+    ) -> Result<&mut StackFrame, RuntimeErrorKind> {
+        self.call_stack
+            .last_mut()
+            .ok_or(RuntimeErrorKind::Terminated)
     }
 
     /// Apply a binary operator to the top two values
-    fn binary_operator(&mut self, operator: BinaryOperator) {
+    fn binary_operator(
+        &mut self,
+        operator: BinaryOperator,
+    ) -> Result<(), RuntimeErrorKind> {
         // RHS is on top!!
-        let rhs = self.pop();
-        let lhs = self.pop();
+        let rhs = self.pop()?;
+        let lhs = self.pop()?;
         let output = match operator {
             BinaryOperator::Add => lhs + rhs,
             BinaryOperator::Sub => lhs - rhs,
@@ -380,6 +405,7 @@ impl VirtualMachineState {
             BinaryOperator::GreaterThanEqual => (lhs >= rhs).into(),
         };
         self.push(output);
+        Ok(())
     }
 
     /// Call a function
@@ -387,8 +413,8 @@ impl VirtualMachineState {
     /// The args should be the active value with the function right under that.
     fn call(&mut self, world: &World) -> Result<(), RuntimeErrorKind> {
         // TODO it's an internal error if this isn't an array - panic?
-        let arguments = Vec::from_iter(self.pop().try_into_array()?);
-        let function = self.pop().try_into_function()?;
+        let arguments = Vec::from_iter(self.pop()?.try_into_array()?);
+        let function = self.pop()?.try_into_function()?;
         match function.inner() {
             FunctionInner::User { .. } => todo!(),
             FunctionInner::UserVm { id, captures, .. } => {
@@ -440,19 +466,25 @@ impl VirtualMachineState {
     }
 
     /// Pop the top value and export it as the default
-    fn export_default(&mut self) {
+    fn export_default(&mut self) -> Result<(), RuntimeErrorKind> {
         // Compiler disallows duplicate default exports, so no need to check
-        let value = self.pop();
-        self.active_exports_mut().default = Some(value);
+        let value = self.pop()?;
+        self.active_exports_mut()?.default = Some(value);
+        Ok(())
     }
 
     /// Export a named value
-    fn export_named(&mut self, identifier: Identifier, slot: Slot) {
+    fn export_named(
+        &mut self,
+        identifier: Identifier,
+        slot: Slot,
+    ) -> Result<(), RuntimeErrorKind> {
         // Compiler disallows duplicate exports, so no need to check
-        let value = self.local(self.active_frame(), slot).clone();
-        self.active_exports_mut()
+        let value = self.local(self.active_frame()?, slot)?.clone();
+        self.active_exports_mut()?
             .named
             .insert(identifier.into(), value);
+        Ok(())
     }
 
     /// Pop the active value and push it onto the array underneath
@@ -460,8 +492,8 @@ impl VirtualMachineState {
     /// If `spread` is `true`, the popped value must be an array. It will be
     /// concatenated instead of pushed.
     fn extend_array(&mut self, spread: bool) -> Result<(), RuntimeErrorKind> {
-        let element = self.pop();
-        let target = self.pop().try_into_array()?;
+        let element = self.pop()?;
+        let target = self.pop()?.try_into_array()?;
         // These will generally use optimistic mutation
         let target = if spread {
             let element = element.try_into_array()?;
@@ -481,18 +513,18 @@ impl VirtualMachineState {
     fn extend_object(&mut self, spread: bool) -> Result<(), RuntimeErrorKind> {
         // These will generally use optimistic mutation
         let target = if spread {
-            let Ok(other) = self.pop().try_into_object() else {
+            let Ok(other) = self.pop()?.try_into_object() else {
                 // For some reason, spreading a non-object value does nothing
                 // instead of erroring. In array literals, a non-array value
                 // errors. ¯\_(ツ)_/¯
                 return Ok(());
             };
-            let target = self.pop().try_into_object()?;
+            let target = self.pop()?.try_into_object()?;
             target.insert_all(other)
         } else {
-            let value = self.pop();
-            let property = self.pop().try_into_string()?;
-            let target = self.pop().try_into_object()?;
+            let value = self.pop()?;
+            let property = self.pop()?.try_into_string()?;
+            let target = self.pop()?.try_into_object()?;
             target.insert(property, value)
         };
         self.push(target.into());
@@ -503,15 +535,19 @@ impl VirtualMachineState {
     /// underneath
     fn extend_string(&mut self) -> Result<(), RuntimeErrorKind> {
         // This will generally use optimistic mutation
-        let source = self.pop().to_string();
-        let target = self.pop().try_into_string()?;
+        let source = self.pop()?.to_string();
+        let target = self.pop()?.try_into_string()?;
         let target = target.concat(source);
         self.push(target.into());
         Ok(())
     }
 
     /// Build a function object for a user function
-    fn function(&self, world: &World, function_id: FunctionId) -> Function {
+    fn function(
+        &self,
+        world: &World,
+        function_id: FunctionId,
+    ) -> Result<Function, RuntimeErrorKind> {
         let function = world.program.function(function_id);
         let name = function.name.as_ref().map(|name| name.clone().into());
 
@@ -521,14 +557,22 @@ impl VirtualMachineState {
         let captures = function
             .captures
             .iter()
-            .map(|upvalue| {
-                let frame_index = self.call_stack.len() - upvalue.frame_offset;
-                let frame = &self.call_stack[frame_index];
-                self.local(frame, upvalue.slot).clone()
+            .map(|capture_slot| {
+                let frame_index =
+                    self.call_stack.len() - capture_slot.frame_offset;
+                // OOB is possible if the subtraction underflows!
+                let frame =
+                    self.call_stack.get(frame_index).ok_or_else(|| {
+                        InternalError::new(format!(
+                            "frame {frame_index} out of bounds"
+                        ))
+                    })?;
+                let local = self.local(frame, capture_slot.slot)?;
+                Ok(local.clone())
             })
-            .collect();
+            .collect::<Result<_, RuntimeErrorKind>>()?;
 
-        Function::user_vm(function_id, name, captures)
+        Ok(Function::user_vm(function_id, name, captures))
     }
 
     /// Look up a global value by its identifier
@@ -561,10 +605,11 @@ impl VirtualMachineState {
         names: &[Identifier],
     ) -> Result<(), RuntimeErrorKind> {
         let exports = match module {
-            ImportModule::Local(module_id) => self
-                .exports
-                .get(module_id)
-                .unwrap_or_else(|| panic!("Module {module_id} not loaded")),
+            ImportModule::Local(module_id) => {
+                self.exports.get(module_id).ok_or_else(|| {
+                    InternalError::new(format!("Module {module_id} not loaded"))
+                })?
+            }
             ImportModule::Native(name) => world.native_module(name)?,
         };
 
@@ -600,8 +645,13 @@ impl VirtualMachineState {
     }
 
     /// Jump a fixed number of instructions backward/forward
-    fn jump(&mut self, condition: JumpCondition, offset: i16, pop: bool) {
-        let value = if pop { &self.pop() } else { self.peek() };
+    fn jump(
+        &mut self,
+        condition: JumpCondition,
+        offset: i16,
+        pop: bool,
+    ) -> Result<(), RuntimeErrorKind> {
+        let value = if pop { &self.pop()? } else { self.peek()? };
         let do_it = match condition {
             JumpCondition::None => true,
             JumpCondition::Definedish => !value.is_nullish(),
@@ -610,8 +660,9 @@ impl VirtualMachineState {
             JumpCondition::Truthy => value.to_bool(),
         };
         if do_it {
-            self.active_frame_mut().instruction_pointer += offset;
+            self.active_frame_mut()?.instruction_pointer += offset;
         }
+        Ok(())
     }
 
     /// Execute a local module and store its exports
@@ -626,40 +677,49 @@ impl VirtualMachineState {
 
     /// Get a local from a specific frame by slot
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panic if the slot is out of bounds for the frame.
-    fn local(&self, frame: &StackFrame, slot: Slot) -> &Value {
+    /// Error if the slot is not on the stack.
+    fn local(
+        &self,
+        frame: &StackFrame,
+        slot: Slot,
+    ) -> Result<&Value, RuntimeErrorKind> {
         // Slots are relative to the current frame
         self.value_stack
             .get(frame.start_index + slot.0)
-            .unwrap_or_else(|| {
+            .ok_or_else(|| {
                 let stack_len = self.value_stack.len();
-                panic!(
-                    "Local {slot} out of bounds; \
+                InternalError::new(format!(
+                    "local {slot} out of bounds; \
                     frame_len={frame_len}, stack_len={stack_len}",
                     frame_len = stack_len - frame.start_index,
-                )
+                ))
+                .into()
             })
     }
 
     /// Get the active stack value without moving it
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panic if the stack is empty.
-    fn peek(&self) -> &Value {
-        self.value_stack.last().expect("Value stack empty")
+    /// Error if the stack is empty.
+    fn peek(&self) -> Result<&Value, RuntimeErrorKind> {
+        self.value_stack
+            .last()
+            .ok_or_else(|| InternalError::new("value stack empty").into())
     }
 
     /// Remove the active value from the top of the stack and return it
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panic if the stack is empty.
-    fn pop(&mut self) -> Value {
+    /// Error if the stack is empty.
+    fn pop(&mut self) -> Result<Value, RuntimeErrorKind> {
         // Compiler ensures we never pop more than we push
-        self.value_stack.pop().expect("Value stack empty")
+        self.value_stack
+            .pop()
+            .ok_or_else(|| InternalError::new("value stack empty").into())
     }
 
     /// Get a property from a value
@@ -672,8 +732,8 @@ impl VirtualMachineState {
         world: &World,
         optional: bool,
     ) -> Result<(), RuntimeErrorKind> {
-        let property = self.pop();
-        let target = self.pop();
+        let property = self.pop()?;
+        let target = self.pop()?;
 
         // First, check for a property directly on the value
         let value = match (&target, &property) {
@@ -744,11 +804,12 @@ impl VirtualMachineState {
     /// Pop the active stack frame, returning execution to the previous frame
     ///
     /// Return the popped frame.
-    fn pop_stack_frame(&mut self) -> StackFrame {
+    fn pop_stack_frame(&mut self) -> Result<StackFrame, RuntimeErrorKind> {
         // Drop the locals left from the frame
-        let frame = self.call_stack.pop().expect("Call stack empty");
+        let frame =
+            self.call_stack.pop().ok_or(RuntimeErrorKind::Terminated)?;
         self.value_stack.drain(frame.start_index..);
-        frame
+        Ok(frame)
     }
 
     /// Resolve a reference to a value
@@ -760,12 +821,13 @@ impl VirtualMachineState {
         match reference {
             Reference::Capture(index) => {
                 // Captures are stored in the function object, not the stack
-                Ok(&self.active_frame().captures[*index])
+                self.active_frame()?.captures.get(*index).ok_or_else(|| {
+                    InternalError::new(format!("capture {index} out of bounds"))
+                        .into()
+                })
             }
             Reference::Global(identifier) => self.global(world, identifier),
-            Reference::Local(slot) => {
-                Ok(self.local(self.active_frame(), *slot))
-            }
+            Reference::Local(slot) => self.local(self.active_frame()?, *slot),
         }
     }
 
@@ -777,13 +839,14 @@ impl VirtualMachineState {
     /// # Panics
     ///
     /// Panic if the call stack is empty.
-    fn return_(&mut self) {
-        let return_value = self.pop();
+    fn return_(&mut self) -> Result<(), RuntimeErrorKind> {
+        let return_value = self.pop()?;
         // Pop the call frame, then put the rv back in the parent frame
-        self.pop_stack_frame();
+        self.pop_stack_frame()?;
         self.push(return_value);
         // We left the IP pointing to the CALL/IMPORT; increment past that
-        self.active_frame_mut().instruction_pointer += 1;
+        self.active_frame_mut()?.instruction_pointer += 1;
+        Ok(())
     }
 
     /// Build a stack trace to the current program location
@@ -817,8 +880,11 @@ impl VirtualMachineState {
     }
 
     /// Apply a binary operator to the top value
-    fn unary_operator(&mut self, operator: UnaryOperator) {
-        let operand = self.pop();
+    fn unary_operator(
+        &mut self,
+        operator: UnaryOperator,
+    ) -> Result<(), RuntimeErrorKind> {
+        let operand = self.pop()?;
         let output = match operator {
             UnaryOperator::BooleanNot => !operand,
             UnaryOperator::Plus => {
@@ -828,6 +894,7 @@ impl VirtualMachineState {
             UnaryOperator::Typeof => operand.type_().to_string().into(),
         };
         self.push(output);
+        Ok(())
     }
 }
 

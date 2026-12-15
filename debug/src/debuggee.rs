@@ -27,7 +27,6 @@ use petitscript::{
 };
 use std::{
     collections::HashMap,
-    panic,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock},
     thread,
@@ -70,6 +69,9 @@ pub struct Debuggee {
     /// State that's wiped out whenever the VM unpauses
     suspension: Suspension,
     /// Execution status
+    ///
+    /// This is both a control mechanism *and* an indicator. Both threads read
+    /// and modify this to control and reflect execution.
     status: Status,
     /// Spawned program
     vm: VirtualMachine,
@@ -236,12 +238,6 @@ impl Debuggee {
                     all_threads_continued: None,
                 })
             }
-            Status::Panicked => {
-                // TODO Exited doesn't seem right - Zed keeps showing
-                // continue/pause shit
-                // TODO can we report the panic message somehow?
-                Event::Exited(ExitedEventBody { exit_code: 1 })
-            }
             Status::Stopped(reason) => Event::Stopped(StoppedEventBody {
                 reason: reason.into(),
                 description: None,
@@ -249,7 +245,7 @@ impl Debuggee {
                 preserve_focus_hint: None,
                 text: None,
                 all_threads_stopped: Some(true),
-                hit_breakpoint_ids: None,
+                hit_breakpoint_ids: None, // TODO grab from reason
             }),
             Status::Terminate => {
                 Event::Exited(ExitedEventBody { exit_code: 0 })
@@ -265,70 +261,58 @@ impl Debuggee {
     ///
     /// This should be called in a background thread.
     fn run(mutex: DebuggeeMutex) {
-        // Catch panics in the VM so we can report them
-        let result = panic::catch_unwind(|| {
-            loop {
-                // We hold one guard the whole time, but it will be released
-                // whenever we're blocked on the condvar.
-                let mut debuggee = mutex.lock();
-
-                // If the VM has ended on its own, mark that in our state
-                if debuggee.vm.is_terminated() {
-                    debuggee.status = Status::Terminate;
-                }
-
-                let mut sleep = false;
-                let result = match debuggee.status {
-                    Status::Execute => debuggee.vm.execute_next(),
-                    Status::ExecuteOne => {
-                        let result = debuggee.vm.execute_next();
-                        debuggee.status = Status::Stopped(StoppedReason::Step);
-                        result
-                    }
-                    // If we're in this status, we've already panicked
-                    Status::Panicked => break,
-                    Status::Stopped(_) => {
-                        // Throttle the thread while paused
-                        sleep = true;
-                        Ok(())
-                    }
-                    Status::Terminate => break,
-                };
-
-                if let Err(error) = result {
-                    error!("{error:#}");
-                }
-
-                // Find breakpoint(s) on the current instruction
-                let breakpoints = debuggee
-                    .breakpoints
-                    .values()
-                    .filter(|bp| {
-                        bp.instruction
-                            == debuggee.vm.current_instruction_pointer()
-                    })
-                    .map(|bp| bp.id)
-                    .collect::<Vec<_>>();
-                if !breakpoints.is_empty() {
-                    debuggee.status =
-                        Status::Stopped(StoppedReason::Breakpoint(breakpoints));
-                }
-
-                if sleep {
-                    drop(debuggee); // Release the lock first!!
-                    thread::sleep(Duration::from_millis(100));
-                }
-            }
-        });
-
-        if result.is_err() {
-            // TODO is the panic printed anywhere?
-            error!("VM panicked");
+        loop {
+            // We hold one guard the whole time, but it will be released
+            // whenever we're blocked on the condvar.
             let mut debuggee = mutex.lock();
-            debuggee.status = Status::Panicked;
-        }
 
-        info!("Terminated");
+            // If the VM has ended on its own, mark that in our state
+            if debuggee.vm.is_terminated() {
+                debuggee.status = Status::Terminate;
+            }
+
+            let mut sleep = false;
+            let result = match debuggee.status {
+                Status::Execute => debuggee.vm.execute_next(),
+                Status::ExecuteOne => {
+                    let result = debuggee.vm.execute_next();
+                    debuggee.status = Status::Stopped(StoppedReason::Step);
+                    result
+                }
+                Status::Stopped(_) => {
+                    // Throttle the thread while paused
+                    sleep = true;
+                    Ok(())
+                }
+                Status::Terminate => break,
+            };
+
+            // Runtime errors are fatal, so exit
+            if let Err(error) = result {
+                error!("{error:#}");
+                debuggee.status = Status::Terminate;
+                break;
+            }
+
+            // Find breakpoint(s) on the current instruction
+            let current = debuggee.vm.current_instruction_pointer();
+            let breakpoints = debuggee
+                .breakpoints
+                .values()
+                .filter(|bp| current == Some(bp.instruction))
+                .map(|bp| bp.id)
+                .collect::<Vec<_>>();
+            if !breakpoints.is_empty() {
+                debuggee.status =
+                    Status::Stopped(StoppedReason::Breakpoint(breakpoints));
+            }
+
+            if sleep {
+                drop(debuggee); // Release the lock first!!
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+        info!("Terminated VM thread");
     }
 
     /// Disable the `paused` flag
@@ -628,15 +612,13 @@ enum Status {
     Execute,
     /// Execute a single instruction, then pause
     ExecuteOne,
-    /// VM panicked
-    ///
-    /// We can't execute anymore, but can still inspect state.
-    Panicked,
     /// Do not do an execution
     ///
     /// Includes the reason why execution was paused.
     Stopped(StoppedReason),
     /// Terminate the VM and exit its thread
+    ///
+    /// TODO store runtime error (if any)
     Terminate,
 }
 
@@ -644,7 +626,7 @@ impl Status {
     fn is_running(&self) -> bool {
         match self {
             Status::Execute | Status::ExecuteOne => true,
-            Status::Panicked | Status::Stopped(_) | Status::Terminate => false,
+            Status::Stopped(_) | Status::Terminate => false,
         }
     }
 }

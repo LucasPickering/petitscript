@@ -658,14 +658,9 @@ pub enum RuntimeErrorKind {
     #[error("`return` can only be used in a function")]
     IllegalReturn,
 
-    /// Oopsies!
-    ///
-    /// TODO include bug report link here
-    #[error(
-        "Internal error occurred in the PetitScript engine. \
-        This is a bug; please report it! {0}"
-    )]
-    Internal(Box<dyn StdError + Send + Sync>),
+    /// Internal error in the PetitScript virtual machine
+    #[error(transparent)]
+    Internal(#[from] InternalError),
 
     /// Error in `JSON.parse`
     #[error("{error}")]
@@ -684,6 +679,13 @@ pub enum RuntimeErrorKind {
         /// Property being accessed (typically a string)
         property: Box<Value>,
     },
+
+    /// Attempted to execute an instruction in the virtual machine after
+    /// terminated
+    ///
+    /// Once a VM is terminated, further execution results in this error.
+    #[error("virtual machine has terminated")]
+    Terminated,
 
     /// Reference to an identifier that isn't bound
     #[error("`{identifier}` is not defined")]
@@ -728,19 +730,35 @@ impl RuntimeErrorKind {
         Self::Other(error.into())
     }
 
-    /// Create an error that indicates an internal bug in the runtime
-    pub(crate) fn internal(
-        message: impl Into<Box<dyn StdError + Send + Sync>>,
-    ) -> Self {
-        Self::Internal(message.into())
-    }
-
     /// Wrap this error to attach an additional context message to it
     #[must_use]
     pub fn context(self, context: impl Into<String>) -> Self {
         Self::WithContext {
             message: context.into(),
             error: Box::new(self),
+        }
+    }
+}
+
+/// Internal error in the PetitScript virtual machine
+///
+/// This is typically caused by a bug in either the VM or the compiler that
+/// generates the VM's instructions. It can also be caused by invalid
+/// hand-written assembly code (only possible via the `unstable-asm` feature).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    // TODO include bug report link
+    "Internal error occurred in the PetitScript virtual machine. \
+        This is a bug; please report it!{message}"
+)]
+pub struct InternalError {
+    pub message: String,
+}
+
+impl InternalError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
         }
     }
 }

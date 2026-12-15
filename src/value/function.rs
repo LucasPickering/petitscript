@@ -273,7 +273,10 @@ impl FromIterator<(String, Value)> for Captures {
 /// Function defined in Rust to be called from PetitScript
 #[derive(Clone)]
 pub(crate) struct NativeFunction(
-    #[expect(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "Cannot use typedef with dyn type"
+    )]
     Arc<
         dyn Fn(&World, Vec<Value>) -> Result<Value, RuntimeErrorKind>
             + Send
@@ -333,7 +336,10 @@ impl PartialEq for NativeFunction {
 /// as an additional argument.
 #[derive(Clone)]
 pub(crate) struct BoundFunction(
-    #[expect(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "Cannot use typedef with dyn type"
+    )]
     Arc<
         dyn Fn(&World, Value, Vec<Value>) -> Result<Value, RuntimeErrorKind>
             + Send

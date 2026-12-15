@@ -288,6 +288,7 @@ impl SourceTable {
     }
 
     /// Get an iterator over source IDs and sources
+    #[cfg(feature = "unstable-debug")]
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&SourceId, &Source)> {
         self.0.iter()
     }

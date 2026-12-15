@@ -4,6 +4,7 @@
 use crate::{
     RuntimeErrorKind, World,
     ast::Identifier,
+    error::InternalError,
     value::{
         FromPetitArgs, Function, IntoPetitResult, Value, ValueType,
         function::{BoundFunction, Captures},
@@ -120,7 +121,7 @@ impl Scope {
             .map(|identifier| {
                 let name = identifier.as_str();
                 let value = self.get(name).map_err(|_| {
-                    RuntimeErrorKind::internal(format!(
+                    InternalError::new(format!(
                         "Captured variable `{name}` not available in scope"
                     ))
                 })?;

@@ -1177,7 +1177,10 @@ impl Node for IdentifierNode {
 /// disable equality checks.
 // Hash is safe because PartialEq is non-standard only in a very limited and
 // intentional context.
-#[expect(clippy::derived_hash_with_manual_eq)]
+#[expect(
+    clippy::derived_hash_with_manual_eq,
+    reason = "PartialEq impl is consistent with Hash"
+)]
 #[derive(Copy, Clone, Default, Eq, Hash)]
 pub struct NodeId(u32);
 

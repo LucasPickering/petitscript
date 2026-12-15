@@ -6,10 +6,11 @@
 //! [`Instruction`] enum.
 
 use crate::{
-    Exports, Program, Value, World,
+    Exports, Value, World,
     asm::{
         ChunkId, CompiledFunction, FunctionId, ImportModule, Instruction,
-        InstructionKind, JumpCondition, ModuleId, Reference, Slot,
+        InstructionKind, InstructionPointer, JumpCondition, ModuleId,
+        Reference, Slot,
     },
     ast::{BinaryOperator, Identifier, Literal, UnaryOperator},
     error::{
@@ -23,7 +24,6 @@ use crate::{
 use std::{
     collections::{HashMap, VecDeque},
     iter,
-    ops::AddAssign,
 };
 
 /// A stack-based virtual machine for executing a compiled PetitScript module
@@ -69,6 +69,11 @@ impl VirtualMachine {
 // TODO hide these in docs
 #[cfg(feature = "unstable-debug")]
 impl VirtualMachine {
+    /// Get a pointer to the *next* instruction to execute
+    pub fn current_instruction_pointer(&self) -> InstructionPointer {
+        self.state.active_frame().instruction_pointer
+    }
+
     /// Execute the next instruction
     ///
     /// If the VM has already terminated, do nothing.
@@ -76,15 +81,9 @@ impl VirtualMachine {
         self.state.execute_next(&self.world)
     }
 
-    /// Build a stack trace to the current program location
-    pub fn stack_trace(&self) -> StackTrace {
-        self.state.stack_trace(&self.world)
-    }
-
     /// Get all values in a specific stack frame
     ///
     /// Get the stack frame index from [`Self::stack_trace`]
-    #[cfg(feature = "unstable-debug")]
     pub fn frame_values(&self, index: usize) -> Vec<StackValue> {
         let VirtualMachineState {
             call_stack,
@@ -115,6 +114,11 @@ impl VirtualMachine {
     /// error. Once this is `true`, subsequent executions will do nothing.
     pub fn is_terminated(&self) -> bool {
         self.state.is_terminated()
+    }
+
+    /// Build a stack trace to the current program location
+    pub fn stack_trace(&self) -> StackTrace {
+        self.state.stack_trace(&self.world)
     }
 
     /// Get a reference to the [`World`] that spawned this VM
@@ -192,8 +196,8 @@ impl VirtualMachineState {
     /// This will automatically advance the program counter. If the program has
     /// already terminated, do nothing.
     fn execute_next(&mut self, world: &World) -> Result<(), RuntimeError> {
-        let old_pc = self.active_frame_mut().instruction_pointer;
-        let Some(instruction) = old_pc.get(&world.program) else {
+        let old_pc = self.active_frame().instruction_pointer;
+        let Some(instruction) = world.program.instruction(old_pc) else {
             // Program is terminated
             return Ok(());
         };
@@ -219,7 +223,11 @@ impl VirtualMachineState {
         }
 
         // If we hit the end of the chunk, return
-        if frame.instruction_pointer.get(&world.program).is_none() {
+        if world
+            .program
+            .instruction(frame.instruction_pointer)
+            .is_none()
+        {
             // Close out the current chunk
             let frame = self.pop_stack_frame();
             // If this was a function, the caller expects a return value
@@ -795,7 +803,7 @@ impl VirtualMachineState {
                         function.name().into()
                     }
                 };
-                let instruction = ip.get(program);
+                let instruction = program.instruction(ip);
                 let location = instruction
                     .and_then(|instruction| spans.get(instruction.source_node));
                 StackTraceFrame {
@@ -863,45 +871,6 @@ impl StackFrame {
             ChunkId::Module(_) => false,
             ChunkId::Function(_) => true,
         }
-    }
-}
-
-/// Pointer to an instruction in a specific chunk
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-struct InstructionPointer {
-    /// Which chunk is executing?
-    chunk: ChunkId,
-    /// Index of the next instruction to execute in the chunk
-    ///
-    /// When this reaches the length of the chunk, the chunk is complete and
-    /// the VM should return to the previous chunk.
-    index: usize,
-}
-
-impl InstructionPointer {
-    /// Create a pointer to the start of a chunk
-    fn new(chunk: ChunkId) -> Self {
-        Self { chunk, index: 0 }
-    }
-
-    /// Look up an instruction in a program
-    fn get(self, program: &Program) -> Option<&Instruction> {
-        let chunk = match self.chunk {
-            ChunkId::Module(id) => program.module(id),
-            ChunkId::Function(id) => &program.function(id).chunk,
-        };
-        // Returns None once we've run past the end of the chunk
-        chunk.instructions.get(self.index)
-    }
-}
-
-impl AddAssign<i16> for InstructionPointer {
-    /// Jump a certain number of instructions forward/back
-    fn add_assign(&mut self, rhs: i16) {
-        self.index = self
-            .index
-            .checked_add_signed(rhs.into())
-            .expect("Out-of-bounds jump");
     }
 }
 

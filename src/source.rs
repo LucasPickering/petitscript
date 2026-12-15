@@ -287,6 +287,11 @@ impl SourceTable {
         id
     }
 
+    /// Get an iterator over source IDs and sources
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&SourceId, &Source)> {
+        self.0.iter()
+    }
+
     /// Map a span from byte offsets to lines and columns
     ///
     /// Spans are stored as byte offsets. Mapping to line/column requires

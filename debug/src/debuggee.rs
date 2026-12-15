@@ -7,7 +7,10 @@ use crate::{
 use dap::{
     errors::ServerError,
     events::{ContinuedEventBody, Event, ExitedEventBody, StoppedEventBody},
-    requests::{Command, Request, ScopesArguments, VariablesArguments},
+    requests::{
+        Command, Request, ScopesArguments, SetBreakpointsArguments,
+        VariablesArguments,
+    },
     responses::{
         ContinueResponse, ResponseBody, ScopesResponse, SetBreakpointsResponse,
         StackTraceResponse, ThreadsResponse, VariablesResponse,
@@ -17,14 +20,15 @@ use dap::{
     },
 };
 use petitscript::{
-    Engine, Exports, Program, Source, Value, VirtualMachine, error::StackValue,
+    Engine, Exports, Program, Source, Value,
+    debug::{InstructionPointer, SourceId, VirtualMachine},
+    error::StackValue,
     value::Number,
 };
 use std::{
     collections::HashMap,
-    fmt::{self, Display},
     panic,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, LazyLock},
     thread,
     time::Duration,
@@ -148,27 +152,10 @@ impl Debuggee {
                 output.respond(request.success(body))?;
             }
             Command::SetBreakpoints(breakpoints) => {
-                // Assembly programs are single-source, so we don't need to
-                // check the source location
-                let breakpoints: Vec<Breakpoint> = breakpoints
-                    .breakpoints
-                    .iter()
-                    .flatten()
-                    .map(|bp| {
-                        Breakpoint::new(
-                            self.next_breakpoint_id.increment(),
-                            bp.line.try_into().expect("TODO"),
-                        )
-                    })
-                    .collect();
-                // Reply with the created breakpoints
-                self.set_breakpoints(breakpoints.clone());
-                output.respond(request.success(
-                    ResponseBody::SetBreakpoints(SetBreakpointsResponse {
-                        breakpoints:
-                            breakpoints.into_iter().map(From::from).collect(),
-                    }),
-                ))?;
+                let body = ResponseBody::SetBreakpoints(
+                    self.set_breakpoints(breakpoints),
+                );
+                output.respond(request.success(body))?;
             }
             Command::StackTrace(_) => {
                 // We don't check the params, just always return all frames
@@ -242,7 +229,7 @@ impl Debuggee {
             self.suspension = Suspension::default();
         }
 
-        let event = match self.status {
+        let event = match &self.status {
             Status::Execute | Status::ExecuteOne => {
                 Event::Continued(ContinuedEventBody {
                     thread_id: THREAD_ID,
@@ -270,7 +257,7 @@ impl Debuggee {
         };
         debug!(?event, "Sending event");
         output.send_event(event)?;
-        self.last_reported_status = self.status;
+        self.last_reported_status = self.status.clone();
         Ok(())
     }
 
@@ -290,6 +277,7 @@ impl Debuggee {
                     debuggee.status = Status::Terminate;
                 }
 
+                let mut sleep = false;
                 let result = match debuggee.status {
                     Status::Execute => debuggee.vm.execute_next(),
                     Status::ExecuteOne => {
@@ -301,8 +289,7 @@ impl Debuggee {
                     Status::Panicked => break,
                     Status::Stopped(_) => {
                         // Throttle the thread while paused
-                        drop(debuggee); // Release the lock first!!
-                        thread::sleep(Duration::from_millis(100));
+                        sleep = true;
                         Ok(())
                     }
                     Status::Terminate => break,
@@ -310,6 +297,26 @@ impl Debuggee {
 
                 if let Err(error) = result {
                     error!("{error:#}");
+                }
+
+                // Find breakpoint(s) on the current instruction
+                let breakpoints = debuggee
+                    .breakpoints
+                    .values()
+                    .filter(|bp| {
+                        bp.instruction
+                            == debuggee.vm.current_instruction_pointer()
+                    })
+                    .map(|bp| bp.id)
+                    .collect::<Vec<_>>();
+                if !breakpoints.is_empty() {
+                    debuggee.status =
+                        Status::Stopped(StoppedReason::Breakpoint(breakpoints));
+                }
+
+                if sleep {
+                    drop(debuggee); // Release the lock first!!
+                    thread::sleep(Duration::from_millis(100));
                 }
             }
         });
@@ -357,12 +364,58 @@ impl Debuggee {
     }
 
     /// Set some breakpoints
-    fn set_breakpoints(&mut self, breakpoints: Vec<Breakpoint>) {
-        for bp in breakpoints {
-            // TODO ignore duplicate breakpoints - communicate that to caller
-            info!(breakpoint = %bp, "Set breakpoint");
-            self.breakpoints.insert(bp.id, bp);
-        }
+    fn set_breakpoints(
+        &mut self,
+        arguments: &SetBreakpointsArguments,
+    ) -> SetBreakpointsResponse {
+        let source_id = arguments.source.path.as_ref().and_then(|path| {
+            self.vm.world().program().source_id(Path::new(path))
+        });
+        // Map each line to an instruction
+        let breakpoints = arguments
+            .breakpoints
+            .iter()
+            .flatten()
+            .map(|bp| {
+                if let Some(source_id) = source_id
+                    && let Some(id) = self.set_breakpoint(source_id, bp.line)
+                {
+                    dap::types::Breakpoint {
+                        id: Some(id.0.into()),
+                        verified: true,
+                        ..Default::default()
+                    }
+                } else {
+                    // Breakpoint wasn't set
+                    dap::types::Breakpoint {
+                        id: None,
+                        verified: true,
+                        ..Default::default()
+                    }
+                }
+            })
+            .collect();
+
+        SetBreakpointsResponse { breakpoints }
+    }
+
+    /// Set a breakpoint on a source line
+    ///
+    /// Return `None` if the line doesn't map to an instruction.
+    fn set_breakpoint(
+        &mut self,
+        source_id: SourceId,
+        line: i64,
+    ) -> Option<BreakpointId> {
+        let line: u32 = line.try_into().ok()?;
+        let instruction = self
+            .vm
+            .world()
+            .program()
+            .find_instruction(source_id, line)?;
+        let id = self.next_breakpoint_id.increment();
+        self.breakpoints.insert(id, Breakpoint { id, instruction });
+        Some(id)
     }
 
     /// Get scopes for a frame
@@ -433,7 +486,7 @@ impl Debuggee {
                     })
                     .unwrap_or((None, 0, 0));
                 dap::types::StackFrame {
-                    id: FrameId::from_index(frame.index).into(),
+                    id: FrameId::from_index(frame.index).0,
                     name: frame.name,
                     source,
                     line,
@@ -568,15 +621,9 @@ impl From<i64> for FrameId {
     }
 }
 
-impl From<FrameId> for i64 {
-    fn from(value: FrameId) -> Self {
-        value.0
-    }
-}
-
 /// VM run/pause status
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum Status {
+#[derive(Clone, Debug, PartialEq)]
+enum Status {
     /// Do all execution fast zoom
     Execute,
     /// Execute a single instruction, then pause
@@ -592,8 +639,9 @@ pub enum Status {
     /// Terminate the VM and exit its thread
     Terminate,
 }
+
 impl Status {
-    fn is_running(self) -> bool {
+    fn is_running(&self) -> bool {
         match self {
             Status::Execute | Status::ExecuteOne => true,
             Status::Panicked | Status::Stopped(_) | Status::Terminate => false,
@@ -601,16 +649,18 @@ impl Status {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum StoppedReason {
+#[derive(Clone, Debug, PartialEq)]
+enum StoppedReason {
+    Breakpoint(Vec<BreakpointId>),
     Entry,
     Pause,
     Step,
 }
 
-impl From<StoppedReason> for StoppedEventReason {
-    fn from(value: StoppedReason) -> Self {
+impl From<&StoppedReason> for StoppedEventReason {
+    fn from(value: &StoppedReason) -> Self {
         match value {
+            StoppedReason::Breakpoint(_) => StoppedEventReason::Breakpoint,
             StoppedReason::Entry => StoppedEventReason::Entry,
             StoppedReason::Pause => StoppedEventReason::Pause,
             StoppedReason::Step => StoppedEventReason::Step,
@@ -618,41 +668,11 @@ impl From<StoppedReason> for StoppedEventReason {
     }
 }
 
-/// TODO
+/// Tell the VM to pause when it reaches a specific instruction
 #[derive(Clone, Debug)]
 struct Breakpoint {
     id: BreakpointId,
-    line: u32,
-}
-
-impl Breakpoint {
-    fn new(id: BreakpointId, line: u32) -> Self {
-        Self { id, line }
-    }
-}
-
-impl Display for Breakpoint {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "id={} line={}", self.id.0, self.line)
-    }
-}
-
-impl From<Breakpoint> for dap::types::Breakpoint {
-    /// Convert to a DAP breakpoint
-    fn from(bp: Breakpoint) -> Self {
-        dap::types::Breakpoint {
-            id: Some(bp.id.0.into()),
-            verified: true,
-            message: None,
-            source: None, // TODO
-            line: Some(bp.line.into()),
-            column: None,
-            end_line: None,
-            end_column: None,
-            instruction_reference: None,
-            offset: None,
-        }
-    }
+    instruction: InstructionPointer,
 }
 
 /// Unique ID for a breakpoint

@@ -27,6 +27,7 @@ use crate::{
     value::Function,
 };
 use indexmap::IndexMap;
+use std::ops::AddAssign;
 
 /// A compiled program
 ///
@@ -194,6 +195,76 @@ impl Program {
     pub(crate) fn node_text(&self, id: NodeId) -> Option<&str> {
         let span = self.spans.get(id)?;
         Some(self.sources.span_text(span))
+    }
+
+    /// Get an instruction by its pointer
+    pub(crate) fn instruction(
+        &self,
+        pointer: InstructionPointer,
+    ) -> Option<&Instruction> {
+        let chunk = match pointer.chunk {
+            ChunkId::Module(id) => self.module(id),
+            ChunkId::Function(id) => &self.function(id).chunk,
+        };
+        // Returns None once we've run past the end of the chunk
+        chunk.instructions.get(pointer.index)
+    }
+}
+
+#[cfg(feature = "unstable-debug")]
+impl Program {
+    /// Get a pointer to the instruction at the given source/line
+    ///
+    /// Return `None` if the source ID isn't valid, if the line is out of
+    /// bounds, or if there isn't an instruction on that line. If multiple
+    /// instructions map to the given line, return the *first* one.
+    pub fn find_instruction(
+        &self,
+        source_id: SourceId,
+        line: u32,
+    ) -> Option<InstructionPointer> {
+        // TODO return None instead of panicking here
+        let source = self.sources.get(source_id);
+        let offset = source.to_offset(line, 1)?;
+
+        // TODO we can skip a lot of code by filtering chunks by their source
+        let mut chunks = self
+            .modules
+            .iter()
+            .map(|(id, chunk)| (ChunkId::from(*id), chunk))
+            .chain(
+                self.functions
+                    .values()
+                    .map(|function| (function.id.into(), &function.chunk)),
+            );
+        // Find the first instruction matching the line
+        chunks.find_map(|(chunk_id, chunk)| {
+            let index = chunk.instructions.iter().position(|instruction| {
+                self.spans.get(instruction.source_node).is_some_and(|span| {
+                    span.source_id == source_id
+                        && span.start_offset <= offset
+                        && offset <= span.end_offset
+                })
+            })?;
+            Some(InstructionPointer {
+                chunk: chunk_id,
+                index,
+            })
+        })
+    }
+
+    /// Get the ID of a source by its path
+    ///
+    /// The input path does not need to be absolute. It will be canonicalized.
+    pub fn source_id(&self, path: &std::path::Path) -> Option<SourceId> {
+        use std::fs;
+
+        // Source paths aren't necessarily absolute, so we need to canonicalize
+        let path = fs::canonicalize(path).ok()?;
+        self.sources.iter().find_map(|(id, source)| {
+            let p = fs::canonicalize(source.path()?).ok()?;
+            (p == path).then_some(*id)
+        })
     }
 }
 
@@ -663,6 +734,35 @@ pub(crate) enum InstructionKind {
     ///
     /// - Outcome (any)
     UnaryOperation(UnaryOperator),
+}
+
+/// Pointer to an instruction in a specific chunk
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct InstructionPointer {
+    /// Which chunk is executing?
+    pub(crate) chunk: ChunkId,
+    /// Index of the next instruction to execute in the chunk
+    ///
+    /// When this reaches the length of the chunk, the chunk is complete and
+    /// the VM should return to the previous chunk.
+    pub(crate) index: usize,
+}
+
+impl InstructionPointer {
+    /// Create a pointer to the start of a chunk
+    pub(crate) fn new(chunk: ChunkId) -> Self {
+        Self { chunk, index: 0 }
+    }
+}
+
+impl AddAssign<i16> for InstructionPointer {
+    /// Jump a certain number of instructions forward/back
+    fn add_assign(&mut self, rhs: i16) {
+        self.index = self
+            .index
+            .checked_add_signed(rhs.into())
+            .expect("Out-of-bounds jump");
+    }
 }
 
 /// Target module for an import statement

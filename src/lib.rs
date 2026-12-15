@@ -187,14 +187,21 @@ pub use crate::{error::Error, value::Value};
 // A bug in rustdoc shows re-exports from private modules if they're grouped
 // with re-exports from public modules. Separate these out so they're ONLY
 // inlined.
-#[cfg(feature = "unstable-debug")]
-pub use crate::execute::VirtualMachine;
 pub use crate::{
     asm::Program,
     execute::{Exports, World},
     name::NativeModuleName,
     source::Source,
 };
+
+// TODO hide in docs
+/// Debug-only exports
+#[cfg(feature = "unstable-debug")]
+pub mod debug {
+    pub use crate::{
+        asm::InstructionPointer, execute::VirtualMachine, source::SourceId,
+    };
+}
 
 use crate::{
     error::RuntimeErrorKind, execute::GlobalEnvironment, stdlib::stdlib,

@@ -154,6 +154,7 @@ impl<'world> Fiber<'world> {
                     .unwrap_or(Function::ANONYMOUS)
                     .to_owned();
                 StackTraceFrame {
+                    index: i,
                     location: span,
                     name,
                 }

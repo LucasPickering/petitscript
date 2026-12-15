@@ -12,7 +12,9 @@ use crate::{
         InstructionKind, JumpCondition, ModuleId, Reference, Slot,
     },
     ast::{BinaryOperator, Identifier, Literal, UnaryOperator},
-    error::{RuntimeError, RuntimeErrorKind, StackTrace, StackTraceFrame},
+    error::{
+        RuntimeError, RuntimeErrorKind, StackTrace, StackTraceFrame, StackValue,
+    },
     value::{
         Array, Function, Number, Object,
         function::{Captures2, FunctionInner},
@@ -77,6 +79,34 @@ impl VirtualMachine {
     /// Build a stack trace to the current program location
     pub fn stack_trace(&self) -> StackTrace {
         self.state.stack_trace(&self.world)
+    }
+
+    /// Get all values in a specific stack frame
+    ///
+    /// Get the stack frame index from [`Self::stack_trace`]
+    #[cfg(feature = "unstable-debug")]
+    pub fn frame_values(&self, index: usize) -> Vec<StackValue> {
+        let VirtualMachineState {
+            call_stack,
+            value_stack,
+            ..
+        } = &self.state;
+        let Some(frame) = call_stack.get(index) else {
+            return vec![];
+        };
+        let end_index = call_stack
+            .get(index + 1)
+            .map(|frame| frame.start_index)
+            .unwrap_or(value_stack.len());
+        value_stack[frame.start_index..end_index]
+            .iter()
+            .cloned()
+            // TODO separate args/locals/temps
+            .map(|value| StackValue::Local {
+                name: "TODO".into(),
+                value,
+            })
+            .collect()
     }
 
     /// Has the VM stopped running?
@@ -755,7 +785,8 @@ impl VirtualMachineState {
         let frames = self
             .call_stack
             .iter()
-            .map(|frame| {
+            .enumerate()
+            .map(|(index, frame)| {
                 let ip = frame.instruction_pointer;
                 let name = match ip.chunk {
                     ChunkId::Module(_) => "<module>".into(),
@@ -767,7 +798,11 @@ impl VirtualMachineState {
                 let instruction = ip.get(program);
                 let location = instruction
                     .and_then(|instruction| spans.get(instruction.source_node));
-                StackTraceFrame { location, name }
+                StackTraceFrame {
+                    index,
+                    location,
+                    name,
+                }
             })
             .collect();
         StackTrace::new(frames)

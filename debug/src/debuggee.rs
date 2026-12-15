@@ -12,10 +12,12 @@ use dap::{
         ContinueResponse, ResponseBody, ScopesResponse, SetBreakpointsResponse,
         StackTraceResponse, ThreadsResponse, VariablesResponse,
     },
-    types::{Scope, ScopePresentationhint, StoppedEventReason, Thread},
+    types::{
+        Scope, ScopePresentationhint, StoppedEventReason, Thread, Variable,
+    },
 };
 use petitscript::{
-    Engine, Exports, Program, Source, VirtualMachine, error::StackTraceFrame,
+    Engine, Exports, Program, Source, Value, VirtualMachine, error::StackValue,
     value::Number,
 };
 use std::{
@@ -329,11 +331,6 @@ impl Debuggee {
         self.status = Status::Execute;
     }
 
-    /// Get a stack frame by ID
-    fn frame(&self, id: FrameId) -> Option<StackTraceFrame> {
-        self.vm.stack_trace().into_iter().nth(id.to_index())
-    }
-
     /// Execute the next instruction
     fn next(&mut self) {
         self.status = Status::ExecuteOne;
@@ -371,10 +368,7 @@ impl Debuggee {
     /// Get scopes for a frame
     fn scopes(&mut self, arguments: &ScopesArguments) -> ScopesResponse {
         let frame_id: FrameId = arguments.frame_id.into();
-        let Some(_) = self.frame(frame_id) else {
-            // Unknown frame = no scopes
-            return ScopesResponse { scopes: vec![] };
-        };
+        let values = self.vm.frame_values(frame_id.to_index());
         let scopes = vec![
             Scope {
                 name: "Arguments".into(),
@@ -382,8 +376,14 @@ impl Debuggee {
                 variables_reference: self
                     .suspension
                     .insert_variables(VariablesPointer::Arguments { frame_id }),
-                named_variables: Some(0), // TODO
-                indexed_variables: Some(0),
+                named_variables: Some(
+                    values
+                        .iter()
+                        .filter(|value| {
+                            matches!(value, StackValue::Argument { .. })
+                        })
+                        .count() as i64,
+                ),
                 ..Default::default()
             },
             Scope {
@@ -392,8 +392,14 @@ impl Debuggee {
                 variables_reference: self
                     .suspension
                     .insert_variables(VariablesPointer::Locals { frame_id }),
-                named_variables: Some(0), // TODO
-                indexed_variables: Some(0),
+                named_variables: Some(
+                    values
+                        .iter()
+                        .filter(|value| {
+                            matches!(value, StackValue::Local { .. })
+                        })
+                        .count() as i64,
+                ),
                 ..Default::default()
             },
         ];
@@ -408,8 +414,7 @@ impl Debuggee {
         let stack_trace = self.vm.stack_trace();
         let stack_frames = stack_trace
             .into_iter()
-            .enumerate()
-            .map(|(index, frame)| {
+            .map(|frame| {
                 let (source, line, column) = frame
                     .location
                     .map(|span| {
@@ -428,7 +433,7 @@ impl Debuggee {
                     })
                     .unwrap_or((None, 0, 0));
                 dap::types::StackFrame {
-                    id: FrameId::from_index(index).into(),
+                    id: FrameId::from_index(frame.index).into(),
                     name: frame.name,
                     source,
                     line,
@@ -454,18 +459,48 @@ impl Debuggee {
             .suspension
             .variables
             .get(&arguments.variables_reference)
-            .and_then(|pointer| match pointer {
+            .map(|pointer| match pointer {
                 VariablesPointer::Arguments { frame_id } => {
-                    let _ = self.frame(*frame_id)?;
-                    Some(vec![])
+                    let values = self.vm.frame_values(frame_id.to_index());
+                    values
+                        .into_iter()
+                        .filter_map(|value| match value {
+                            StackValue::Argument { name, value } => {
+                                Some((name, value))
+                            }
+                            StackValue::Local { .. }
+                            | StackValue::Temporary { .. } => None,
+                        })
+                        .map(|(name, value)| value_to_variable(name, value))
+                        .collect()
                 }
                 VariablesPointer::Locals { frame_id } => {
-                    let _ = self.frame(*frame_id)?;
-                    Some(vec![])
+                    let values = self.vm.frame_values(frame_id.to_index());
+                    values
+                        .into_iter()
+                        .filter_map(|value| match value {
+                            StackValue::Local { name, value } => {
+                                Some((name, value))
+                            }
+                            StackValue::Argument { .. }
+                            | StackValue::Temporary { .. } => None,
+                        })
+                        .map(|(name, value)| value_to_variable(name, value))
+                        .collect()
                 }
             })
             .unwrap_or_default();
         VariablesResponse { variables }
+    }
+}
+
+fn value_to_variable(name: String, value: Value) -> Variable {
+    Variable {
+        name,
+        value: format!("{value}"),
+        type_field: Some(value.type_().to_string()),
+        // TODO allow digging into arrays/objects
+        ..Default::default()
     }
 }
 

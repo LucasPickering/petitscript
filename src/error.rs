@@ -791,6 +791,11 @@ impl FromIterator<StackTraceFrame> for StackTrace {
 /// One frame in a stack trace
 #[derive(Debug)]
 pub struct StackTraceFrame {
+    /// Index of this frame within the stack
+    ///
+    /// The root frame is index `0`. The most recent call has the highest
+    /// index.
+    pub index: usize,
     /// Location of execution within the frmae
     ///
     /// For the top frame, this will be the current program location. For lower
@@ -801,6 +806,23 @@ pub struct StackTraceFrame {
     pub location: Option<Span>,
     /// Name of the invoked function/module
     pub name: String,
+}
+
+/// A value on the value stack in a stack frame
+#[cfg(feature = "unstable-debug")]
+#[derive(Debug)]
+pub enum StackValue {
+    /// Named function argument
+    Argument { name: String, value: Value },
+    /// Named local variable
+    Local { name: String, value: Value },
+    /// Temporary value pushed for a specific instruction
+    ///
+    /// For example, when evaluating a binary expression, both operands are
+    /// pushed to the stack as temporaries before executing the operator
+    /// instruction. Temporaries only exist within a single
+    /// statement/expression.
+    Temporary { value: Value },
 }
 
 /// An error that can occur while converting to/from [`Value`]

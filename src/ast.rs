@@ -634,6 +634,10 @@ pub enum ExpressionKind {
 ///
 /// This does *not* include recursive literals.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub enum Literal {
     /// `null`: the empty value
@@ -883,6 +887,10 @@ impl Node for UnaryOperation {
 
 /// Operator for [`UnaryOperation`]
 #[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub enum UnaryOperator {
     /// `!`: Boolean negation
@@ -918,6 +926,10 @@ impl Node for BinaryOperation {
 
 /// Operator for [`BinaryOperation`]
 #[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub enum BinaryOperator {
     /// `+`

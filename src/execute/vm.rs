@@ -607,7 +607,9 @@ impl VirtualMachineState {
         let exports = match module {
             ImportModule::Local(module_id) => {
                 self.exports.get(module_id).ok_or_else(|| {
-                    InternalError::new(format!("Module {module_id} not loaded"))
+                    InternalError::new(format!(
+                        "Module {module_id:?} not loaded"
+                    ))
                 })?
             }
             ImportModule::Native(name) => world.native_module(name)?,
@@ -691,7 +693,7 @@ impl VirtualMachineState {
             .ok_or_else(|| {
                 let stack_len = self.value_stack.len();
                 InternalError::new(format!(
-                    "local {slot} out of bounds; \
+                    "local {slot:?} out of bounds; \
                     frame_len={frame_len}, stack_len={stack_len}",
                     frame_len = stack_len - frame.start_index,
                 ))

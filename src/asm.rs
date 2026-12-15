@@ -9,12 +9,11 @@
 //! - [Parse directly from assembly](Program::parse_asm)
 
 mod compile;
-mod display;
 #[cfg(feature = "unstable-asm")]
-mod parse;
+mod format;
 
 #[cfg(feature = "unstable-asm")]
-pub use parse::{AssemblyError, AssemblyErrorKind};
+pub use format::{AssemblyError, AssemblyErrorKind};
 
 use crate::{
     NativeModuleName, Source,
@@ -129,7 +128,7 @@ impl Program {
     /// extension `.psm`.
     #[cfg(feature = "unstable-asm")] // TODO hide in docs
     pub fn parse_asm(source: impl Into<Source>) -> Result<Self, AssemblyError> {
-        parse::parse(source.into())
+        format::parse(source.into())
     }
 
     /// Get a compiled function by ID
@@ -142,7 +141,7 @@ impl Program {
     pub(crate) fn function(&self, id: FunctionId) -> &CompiledFunction {
         self.functions
             .get(&id)
-            .unwrap_or_else(|| panic!("Missing function {id}"))
+            .unwrap_or_else(|| panic!("Missing function {id:?}"))
     }
 
     /// Get a compiled local module by its source ID
@@ -191,12 +190,6 @@ impl Program {
         &self.spans
     }
 
-    /// Get the source text that generated a specific AST node
-    pub(crate) fn node_text(&self, id: NodeId) -> Option<&str> {
-        let span = self.spans.get(id)?;
-        Some(self.sources.span_text(span))
-    }
-
     /// Get an instruction by its pointer
     pub(crate) fn instruction(
         &self,
@@ -208,6 +201,15 @@ impl Program {
         };
         // Returns None once we've run past the end of the chunk
         chunk.instructions.get(pointer.index)
+    }
+}
+
+#[cfg(feature = "unstable-asm")]
+impl Program {
+    /// Get the source text that generated a specific AST node
+    pub(crate) fn node_text(&self, id: NodeId) -> Option<&str> {
+        let span = self.spans.get(id)?;
+        Some(self.sources.span_text(span))
     }
 }
 
@@ -274,6 +276,10 @@ impl Program {
 /// constructed modules. Sources specifically refer to source code, and not all
 /// modules derive from source code.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(crate) enum ModuleId {
     /// ID for a module parsed from source code.
@@ -319,6 +325,10 @@ impl From<FunctionId> for ChunkId {
 ///
 /// This ID is unique among all functions, across all modules, in a program.
 #[derive(Copy, Clone, Debug, Default, Eq, Hash, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct FunctionId(u16);
 
@@ -394,6 +404,10 @@ pub(crate) struct Instruction {
 /// Each instruction defines its expected stack layout before and after
 /// execution. In these diagrams, the top value is the active value.
 #[derive(Debug, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(crate) enum InstructionKind {
     /// Pop the top two values and apply an operation to them
@@ -767,6 +781,10 @@ impl AddAssign<i16> for InstructionPointer {
 
 /// Target module for an import statement
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(crate) enum ImportModule {
     /// Import from another PetitScript module
@@ -780,6 +798,10 @@ pub(crate) enum ImportModule {
 /// Conditions are evaluated on the value in the active slot, but it will *not*
 /// be popped.
 #[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub enum JumpCondition {
     /// Jump unconditionally
@@ -796,6 +818,10 @@ pub enum JumpCondition {
 
 /// Reference to a bound value
 #[derive(Debug, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub enum Reference {
     /// TODO
@@ -819,6 +845,10 @@ pub enum Reference {
 /// Slot 0 is the first (lowest) slot in the call frame, slot 1 is above that,
 /// etc.
 #[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct Slot(pub usize);
 
@@ -826,6 +856,10 @@ pub struct Slot(pub usize);
 ///
 /// This is used to point to captures values when building a function object.
 #[derive(Copy, Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct CaptureSlot {
     /// Number of frames *back*

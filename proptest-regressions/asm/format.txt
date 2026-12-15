@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 16ee7540c34f945c5ad194727a329c3a49ebe4727d0740cc0e9c3dc88171b76c # shrinks to ParseInstructionPropArgs = ParseInstructionPropArgs { instruction: PushLiteral(Float(1.1014483680637377e-283)) }

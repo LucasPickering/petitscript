@@ -404,7 +404,7 @@ impl<'ast> Compiler<'ast> {
             .compiled
             .get(&parent.id)
             // We compile top-to-bottom, so the parent must be done
-            .unwrap_or_else(|| panic!("Uncompiled parent {}", parent.id));
+            .unwrap_or_else(|| panic!("Uncompiled parent {:?}", parent.id));
 
         // First, check our local scope
         unit.local(identifier, Some(parent.local_cutoff))

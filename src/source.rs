@@ -222,15 +222,12 @@ enum SourceKind {
 /// Sources get aliased by ID because each [`Span`] needs to point to its
 /// source, and each AST node needs a span.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+#[cfg_attr(
+    feature = "unstable-asm",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub struct SourceId(u16);
-
-impl SourceId {
-    #[cfg(feature = "unstable-asm")]
-    pub(crate) fn new(id: u16) -> Self {
-        Self(id)
-    }
-}
 
 impl Display for SourceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

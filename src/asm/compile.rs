@@ -877,29 +877,34 @@ fn compile_array<'ast>(
     elements: impl IntoIterator<Item = (&'ast Expression, bool)>,
     compiler: &mut Compiler<'ast>,
 ) {
-    // Generated code will start with an empty array, then incrementally
-    // build it one element at a time.
+    // Push all elements, then pack them into an array. We'll push left-to-right
+    // because the expressions semantically need to be evaluated in that
+    // direction.
     // For [1, ...[2, 3]], generate something like:
     //
-    // PUSH_ARRAY
     // PUSH_LITERAL literal=1
-    // INSERT_ARRAY spread=false
-    // PUSH_ARRAY
     // PUSH_LITERAL literal=2
-    // INSERT_ARRAY spread=false
     // PUSH_LITERAL literal=3
-    // INSERT_ARRAY spread=false
+    // PACK_ARRAY len=2 spreads=[]
     // ; [2,3] <- active
-    // ; [1]
-    // INSERT_ARRAY spread=true
+    // ; 1
+    // PACK_ARRAY len=2 spreads=[1]
     // ; [1,2,3] <- active
 
-    compiler.push(InstructionKind::PushArray);
     // Evaluate each element
-    for (expression, spread) in elements {
+    let mut len = 0;
+    let mut spreads = Vec::new();
+    for (i, (expression, spread)) in elements.into_iter().enumerate() {
         compiler.compile(expression);
-        compiler.push(InstructionKind::ExtendArray { spread });
+        len += 1;
+        if spread {
+            spreads.push(i);
+        }
     }
+    compiler.push(InstructionKind::PackArray {
+        len,
+        spreads: spreads.into(),
+    });
 }
 
 impl Compile for ObjectLiteral {

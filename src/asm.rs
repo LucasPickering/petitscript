@@ -481,24 +481,6 @@ pub(crate) enum InstructionKind {
         /// Stack slot containing the value to export
         slot: Slot,
     },
-    /// Push the active value into an array
-    ///
-    /// # Stack
-    ///
-    /// ## Before
-    ///
-    /// - Element (any, array if `spread=true`)
-    /// - Target (array)
-    ///
-    /// ## After
-    ///
-    /// - Target (array)
-    ExtendArray {
-        /// Concatenate onto the array instead of pushing?
-        ///
-        /// If `true`, the active value must be an array.
-        spread: bool,
-    },
     /// Insert a property into an object
     ///
     /// The spread value *should* be a an object. Any other value type will
@@ -623,6 +605,40 @@ pub(crate) enum InstructionKind {
         /// ID of the module to import
         module: ModuleId,
     },
+    /// Pop a fixed number of values from the stack and collect them into an
+    /// array
+    ///
+    /// Always pops exactly `len` elements from the stack. Panics if not enough
+    /// values are available.
+    ///
+    /// # Stack
+    ///
+    /// ## Before
+    ///
+    /// - `element_n` (any, `n=len-1`)
+    /// - ...
+    /// - `element_1` (any)
+    /// - `element_0` (any)
+    ///
+    /// Any element that correponds to an index in `spreads` must be an array.
+    ///
+    /// ## After
+    ///
+    /// - `[element_0, element_1, ..., element_n]` (array)
+    PackArray {
+        /// Number of elements to collect and pack
+        len: usize,
+        /// Index of the elements that are `...spread` into the array literal
+        ///
+        /// Each spread element must be an array value. Its elements will be
+        /// concatenated onto the end of the target array.
+        ///
+        /// # Invariants
+        ///
+        /// - Each index is `< len`
+        /// - No duplicates
+        spreads: Box<[usize]>,
+    },
     /// Pop the active value
     ///
     /// The popped value is discarded.
@@ -658,18 +674,6 @@ pub(crate) enum InstructionKind {
         /// If `false` and the target is nullish, return an error.
         optional: bool,
     },
-    /// Push an empty array onto the stack
-    ///
-    /// # Stack
-    ///
-    /// ## Before
-    ///
-    /// None
-    ///
-    /// ## After
-    ///
-    /// - `[]` (array)
-    PushArray,
     /// Push a function pointer onto the stack
     ///
     /// This will look up the function from the function table and build a

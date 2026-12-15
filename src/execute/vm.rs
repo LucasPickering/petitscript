@@ -36,6 +36,7 @@ use crate::{
 use std::{
     collections::{HashMap, VecDeque},
     iter,
+    vec::Drain,
 };
 
 /// A stack-based virtual machine for executing a compiled PetitScript module
@@ -289,9 +290,6 @@ impl VirtualMachineState {
             } => {
                 self.export_named(name.clone(), *slot)?;
             }
-            InstructionKind::ExtendArray { spread } => {
-                self.extend_array(*spread)?;
-            }
             InstructionKind::ExtendObject { spread } => {
                 self.extend_object(*spread)?;
             }
@@ -309,13 +307,15 @@ impl VirtualMachineState {
                 self.jump(*condition, *offset, *pop)?;
             }
             InstructionKind::LoadLocal { module } => self.load(*module),
+            InstructionKind::PackArray { len, spreads } => {
+                self.pack_array(*len, spreads)?;
+            }
             InstructionKind::Pop => {
                 self.pop()?;
             }
             InstructionKind::Property { optional } => {
                 self.property(world, *optional)?;
             }
-            InstructionKind::PushArray => self.push(Array::new().into()),
             InstructionKind::PushFunction(function_id) => {
                 let function = self.function(world, *function_id)?;
                 self.push(function.into());
@@ -482,24 +482,6 @@ impl VirtualMachineState {
         self.active_exports_mut()?
             .named
             .insert(identifier.into(), value);
-        Ok(())
-    }
-
-    /// Pop the active value and push it onto the array underneath
-    ///
-    /// If `spread` is `true`, the popped value must be an array. It will be
-    /// concatenated instead of pushed.
-    fn extend_array(&mut self, spread: bool) -> RuntimeResult<()> {
-        let element = self.pop()?;
-        let target = self.pop()?.try_into_array()?;
-        // These will generally use optimistic mutation
-        let target = if spread {
-            let element = element.try_into_array()?;
-            target.concat(element)
-        } else {
-            target.push(element)
-        };
-        self.push(target.into());
         Ok(())
     }
 
@@ -695,12 +677,39 @@ impl VirtualMachineState {
             })
     }
 
+    /// Pop a fixed number of values off the top of the stack and collect them
+    /// into an array, then push that array back
+    ///
+    /// # Panics
+    ///
+    /// Panic if there are `< len` values in the stack frame.
+    fn pack_array(
+        &mut self,
+        len: usize,
+        spreads: &[usize], // Indexes to ...spread
+    ) -> Result<(), RuntimeErrorKind> {
+        let mut target = Vec::with_capacity(len);
+        for (i, element) in self.pop_n(len).enumerate() {
+            // Check if the index is supposed to be spread
+            if spreads.contains(&i) {
+                // Only arrays can be spread
+                let element = element.try_into_array()?;
+                target.extend(element);
+            } else {
+                target.push(element);
+            }
+        }
+        self.push(target.into());
+        Ok(())
+    }
+
     /// Get the active stack value without moving it
     ///
     /// # Errors
     ///
     /// Error if the stack is empty.
     fn peek(&self) -> RuntimeResult<&Value> {
+        // TODO restrict to the current frame
         self.value_stack
             .last()
             .ok_or_else(|| InternalError::new("value stack empty").into())
@@ -712,10 +721,29 @@ impl VirtualMachineState {
     ///
     /// Error if the stack is empty.
     fn pop(&mut self) -> RuntimeResult<Value> {
+        // TODO restrict to the current frame
         // Compiler ensures we never pop more than we push
         self.value_stack
             .pop()
             .ok_or_else(|| InternalError::new("value stack empty").into())
+    }
+
+    /// Remove `n` elements from the top of the stack
+    ///
+    /// Return the values **bottom-to-top**. The former active value will be
+    /// the *last* value in the returned iterator.
+    ///
+    /// # Panics
+    ///
+    /// Panic if there are fewer than `n` values in the current frame.
+    fn pop_n(&mut self, n: usize) -> Drain<'_, Value> {
+        // TODO restrict to the current frame
+        let len = self.value_stack.len();
+        assert!(
+            len >= n,
+            "Cannot pop {n} items from stack; only {len} present"
+        );
+        self.value_stack.drain((len - n)..)
     }
 
     /// Get a property from a value

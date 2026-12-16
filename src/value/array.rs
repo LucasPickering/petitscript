@@ -64,9 +64,9 @@ impl Array {
 
     /// Get an owned vector from this array
     ///
-    /// If this is the only reference to the underlying array, the vector will
-    /// be moved out without cloning or allocation. If there are other
-    /// references, a new vec is allocated.
+    /// If this is the only reference to the underlying vector, it will be moved
+    /// out without cloning or allocation. If there are other references, a
+    /// new vector is allocated.
     pub fn into_vec(self) -> Vec<Value> {
         Arc::unwrap_or_clone(self.0)
     }

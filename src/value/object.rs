@@ -119,6 +119,15 @@ impl Object {
         self.0.iter()
     }
 
+    /// Get an owned map from this object
+    ///
+    /// If this is the only reference to the underlying map, the map will be
+    /// moved out without cloning or allocation. If there are other references,
+    /// a new map is allocated.
+    pub fn into_map(self) -> IndexMap<String, Value> {
+        Arc::unwrap_or_clone(self.0)
+    }
+
     /// Get an owned iterator over this object's keys. This will clone the keys
     /// only if this object has multiple active references
     pub fn into_keys(self) -> impl Iterator<Item = String> {

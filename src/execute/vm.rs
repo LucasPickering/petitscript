@@ -26,7 +26,7 @@ use crate::{
         StackTraceFrame,
     },
     value::{
-        Array, Function, Number,
+        Function, Number,
         function::{Captures2, FunctionInner},
     },
 };
@@ -351,6 +351,9 @@ impl VirtualMachineState {
             }
             InstructionKind::UnpackArray { len, rest } => {
                 self.unpack_array(*len, *rest)?;
+            }
+            InstructionKind::UnpackObject { len, rest } => {
+                self.unpack_object(*len, *rest)?;
             }
         }
         Ok(())
@@ -965,14 +968,49 @@ impl VirtualMachineState {
         if rest {
             // If there's a ...rest, collect all trailing args into an
             // array. len does NOT include the ...rest
-            let rest: Array = values.drain(len..).collect();
-            values.push(rest.into());
+            let rest = Value::Array(values.drain(len..).collect());
+            values.push(rest);
         } else {
             values.truncate(len); // Toss the extras
         }
 
         // Unpack back in reverse order, so the first value is on top
         self.temp_stack.extend(values.into_iter().rev());
+        Ok(())
+    }
+
+    /// Pop a list of property names and an object from the temp stack and push
+    /// the corresponding property values back to the stack
+    ///
+    /// The pushed properties will be in *reverse* order of the read property
+    /// names. See [`InstructionKind::UnpackObject`].
+    fn unpack_object(&mut self, len: usize, rest: bool) -> RuntimeResult<()> {
+        // The property names are stored on the stack
+        let properties: Vec<_> = self.pop_temp_n(len)?.collect();
+        // The object is hiding below the prop names. Unpacking a non-object
+        // treats it as {}
+        let mut map = self
+            .pop_temp()?
+            .try_into_object()
+            .unwrap_or_default()
+            .into_map();
+
+        // Push back in *reverse* order - makes binding these values easier
+        let mut values: Vec<_> = properties
+            .iter()
+            .map(|property| {
+                // can't use swap_remove because we may need to retain order for
+                // the ...rest. Could optimize this away, but these maps should
+                // be small because they're bounded lexically.
+                map.shift_remove(property.to_string().as_str())
+                    .unwrap_or(Value::Undefined)
+            })
+            .collect();
+        if rest {
+            values.push(Value::Object(map.into()));
+        }
+        self.temp_stack.extend(values.into_iter().rev());
+
         Ok(())
     }
 }
@@ -1071,6 +1109,24 @@ mod tests {
         "const [a, b] = [1, 2, 3]; export default { a, b };",
         [("a", 1), ("b", 2)];
         "array binding long"
+    )]
+    #[test_case(
+        "const {a, b, ...rest} = {a: 1, b: 2, c: 3}; \
+        export default { a, b, rest };",
+        [("a", Value::from(1)), ("b", 2.into()), ("rest", [("c", 3)].into())];
+        "object binding"
+    )]
+    #[test_case(
+        // init expression applies if the undefined is explicit or implied
+        "const {a=1, b=2, c} = {a: undefined}; \
+        export default { a, b, c };",
+        [("a", 1.into()), ("b", 2.into()), ("c", Value::Undefined)];
+        "object binding missing"
+    )]
+    #[test_case(
+        "const {a, b} = {a: 1, b: 2, c: 3}; export default { a, b };",
+        [("a", 1), ("b", 2)];
+        "object binding extra"
     )]
     fn statement(source: &str, expected: impl Into<Value>) {
         let program = Program::parse(source).unwrap();

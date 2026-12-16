@@ -224,6 +224,56 @@ impl<'ast> Compiler<'ast> {
         }
     }
 
+    /// Generate code to collect a list of expressions into an array
+    ///
+    /// Used for both array literals and function args.
+    fn compile_array(
+        &mut self,
+        elements: impl IntoIterator<Item = (&'ast Expression, bool)>,
+    ) {
+        // Push all elements, then pack them into an array. We'll push
+        // left-to-right because the expressions semantically need to be
+        // evaluated in that direction.
+        // For [1, ...[2, 3]], generate something like:
+        //
+        // PUSH_LITERAL literal=1
+        // ; inner array
+        // PUSH_LITERAL literal=2
+        // PUSH_LITERAL literal=3
+        // PACK_ARRAY len=2 spreads=[]
+        // ; [2,3] <- active
+        // ; 1
+        // PACK_ARRAY len=2 spreads=[1]
+        // ; [1,2,3] <- active
+
+        // Evaluate each element
+        let mut len = 0;
+        let mut spreads = Vec::new();
+        for (i, (expression, spread)) in elements.into_iter().enumerate() {
+            self.compile(expression);
+            len += 1;
+            if spread {
+                spreads.push(i);
+            }
+        }
+        self.push(InstructionKind::PackArray {
+            len,
+            spreads: spreads.into(),
+        });
+    }
+
+    /// Compile an optional `init` expression
+    ///
+    /// Use this for structed bindings and function parameters that use an `=
+    /// init` expression to replace `undefined`.
+    fn compile_init(&mut self, init: Option<&'ast Expression>) {
+        if let Some(init) = init {
+            let patch = self.push_jump(JumpCondition::Defined, false);
+            self.push(InstructionKind::PopTemp);
+            self.compile(init);
+            self.backpatch_jump(patch);
+        }
+    }
     /// Get the ID of the node currently being compiled
     ///
     /// # Panics
@@ -762,7 +812,6 @@ impl Compile for Binding {
                 compiler.push(InstructionKind::Declare);
                 Ok(())
             }
-            BindingKind::Object { .. } => todo!("object binding"),
             BindingKind::Array { elements, rest } => {
                 // The value should be an array; unpack it onto the stack
                 compiler.push(InstructionKind::UnpackArray {
@@ -774,6 +823,37 @@ impl Compile for Binding {
                 // based on the length, and collects extra elements for ...rest
                 for element in elements {
                     compiler.compile(element);
+                }
+                if let Some(rest) = rest {
+                    compiler.compile(rest);
+                }
+
+                Ok(())
+            }
+            BindingKind::Object { properties, rest } => {
+                // We're starting with the target object already on the temp.
+                // Start by pushing the property NAMES we want to unpack.
+                // Property names have to be transmitted via the stack because
+                // they can be dynamic (but the number of properties is static).
+                for property in properties {
+                    compiler.compile(&property.key);
+                }
+
+                // Use the prop names on the stack to extract from the object.
+                compiler.push(InstructionKind::UnpackObject {
+                    len: properties.len(),
+                    rest: rest.is_some(),
+                });
+                // The values will be pushed back in *reverse* order from the
+                // property keys. It's not intuitive, but it's easier because
+                // they now match the declaration order (l->r lexically,
+                // bottom->top on the stack).
+
+                for property in properties {
+                    // Before binding the value, check if undefined needs to be
+                    // replaced by the init value
+                    compiler.compile_init(property.init.as_ref());
+                    compiler.compile(&property.binding);
                 }
                 if let Some(rest) = rest {
                     compiler.compile(rest);
@@ -794,13 +874,7 @@ impl Compile for ArrayPatternElement {
             ArrayPatternElementKind::Identifier { binding, init } => {
                 // Before binding the value, check if undefined needs to be
                 // replaced by the init value
-                if let Some(init) = init {
-                    let patch =
-                        compiler.push_jump(JumpCondition::Defined, false);
-                    compiler.push(InstructionKind::PopTemp);
-                    compiler.compile(init);
-                    compiler.backpatch_jump(patch);
-                }
+                compiler.compile_init(init.as_ref());
                 compiler.compile(binding);
             }
             ArrayPatternElementKind::Skip => {
@@ -908,52 +982,13 @@ impl Compile for ArrayLiteral {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        compile_array(
+        compiler.compile_array(
             self.elements
                 .iter()
                 .map(|element| (&element.expression, element.spread)),
-            compiler,
         );
         Ok(())
     }
-}
-
-/// Generate code to collect a list of expressions into an array
-///
-/// Used for both array literals and function args.
-fn compile_array<'ast>(
-    elements: impl IntoIterator<Item = (&'ast Expression, bool)>,
-    compiler: &mut Compiler<'ast>,
-) {
-    // Push all elements, then pack them into an array. We'll push left-to-right
-    // because the expressions semantically need to be evaluated in that
-    // direction.
-    // For [1, ...[2, 3]], generate something like:
-    //
-    // PUSH_LITERAL literal=1
-    // ; inner array
-    // PUSH_LITERAL literal=2
-    // PUSH_LITERAL literal=3
-    // PACK_ARRAY len=2 spreads=[]
-    // ; [2,3] <- active
-    // ; 1
-    // PACK_ARRAY len=2 spreads=[1]
-    // ; [1,2,3] <- active
-
-    // Evaluate each element
-    let mut len = 0;
-    let mut spreads = Vec::new();
-    for (i, (expression, spread)) in elements.into_iter().enumerate() {
-        compiler.compile(expression);
-        len += 1;
-        if spread {
-            spreads.push(i);
-        }
-    }
-    compiler.push(InstructionKind::PackArray {
-        len,
-        spreads: spreads.into(),
-    });
 }
 
 impl Compile for ObjectLiteral {
@@ -1145,11 +1180,10 @@ impl Compile for FunctionCall {
         //
         // Arguments are pushed as a single array value, so we can reuse the
         // array literal compilation.
-        compile_array(
+        compiler.compile_array(
             self.arguments
                 .iter()
                 .map(|argument| (&*argument.expression, argument.spread)),
-            compiler,
         );
 
         // Load the function pointer after the args

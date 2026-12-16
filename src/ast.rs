@@ -1069,22 +1069,22 @@ impl Node for Binding {
 pub enum BindingKind {
     /// Bind a single name to a value: `x = 3`
     Identifier(IdentifierNode),
-    /// Bind multiple names to a destructed object: `{ a, b, c } = object`
-    ///
-    /// This is recursive, so object and array patterns can be nested within.
-    Object {
-        properties: Box<[ObjectPatternElement]>,
-        /// `{ ...x } = object`
-        ///
-        /// This can only appear once, at the end of the pattern.
-        rest: Option<Box<Binding>>,
-    },
     /// Bind multiple names to a destructured array: `[a, b, c] = array`
     ///
     /// This is recursive, so object and array patterns can be nested within.
     Array {
         elements: Box<[ArrayPatternElement]>,
         /// `[...x] = array`
+        ///
+        /// This can only appear once, at the end of the pattern.
+        rest: Option<Box<Binding>>,
+    },
+    /// Bind multiple names to a destructed object: `{ a, b, c } = object`
+    ///
+    /// This is recursive, so object and array patterns can be nested within.
+    Object {
+        properties: Box<[ObjectPatternElement]>,
+        /// `{ ...x } = object`
         ///
         /// This can only appear once, at the end of the pattern.
         rest: Option<Box<Binding>>,

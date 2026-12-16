@@ -417,6 +417,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[rhs, lhs]`
+    ///
     /// After: `[outcome]`
     BinaryOperation(BinaryOperator),
 
@@ -431,6 +432,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[function (function), arguments]`
+    ///
     /// After: `[argument_0, ..., argument_n]`
     Call,
 
@@ -439,6 +441,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[value]`
+    ///
     /// After: `[]`
     Declare,
 
@@ -450,6 +453,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[value]`
+    ///
     /// After: `[]`
     ExportDefault,
 
@@ -472,6 +476,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[source, target (string)]`
+    ///
     /// After: `[target (string)]`
     ExtendString,
 
@@ -503,6 +508,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[]`
+    ///
     /// After: `[named_n, ..., named_0, default]`
     Import {
         /// Import the default export?
@@ -526,6 +532,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[condition]` (`[]` if `condition=None`)
+    ///
     /// After: Same as input (`[]` if `pop=true`)
     Jump {
         /// Jump if the condition passes
@@ -554,6 +561,7 @@ pub(crate) enum InstructionKind {
     /// be a separate instruction because loading pushes a new chunk.
     ///
     /// Before: `[]`
+    ///
     /// After: `[]`
     LoadLocal {
         /// ID of the module to import
@@ -571,6 +579,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[element_n, ..., element_0]`
+    ///
     /// After: `[[element_0, ..., element_n] (array)]`
     ///
     /// Any element that correponds to an index in `spreads` must be an array.
@@ -598,6 +607,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[name_0, value_0, ..., name_n, value_n]`
+    ///
     /// After: `[{name_0: value_0, ..., name_n: value_n} (object)]`
     PackObject {
         /// Number of *values* to collect and pack
@@ -628,6 +638,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[value]`
+    ///
     /// After: `[]`
     PopTemp,
 
@@ -639,6 +650,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[property (string), target]`
+    ///
     /// After: `[target.property]`
     Property {
         /// If `true` and the target is nullish, return the target
@@ -655,6 +667,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[]`
+    ///
     /// After: `[function (function)]`
     PushFunction(FunctionId),
 
@@ -666,6 +679,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[]`
+    ///
     /// After: `[value]`
     PushLiteral(Literal),
 
@@ -674,6 +688,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[]`
+    ///
     /// After: `[referenced_value]`
     PushReference(Reference),
 
@@ -684,6 +699,7 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[return_value]`
+    ///
     /// After: `[return_value]`
     Return,
 
@@ -694,20 +710,22 @@ pub(crate) enum InstructionKind {
     /// # Temps
     ///
     /// Before: `[operand]`
+    ///
     /// After: `[outcome]`
     UnaryOperation(UnaryOperator),
 
     /// Pop the array in the active place and push it back as separate elements
     ///
     /// Always pushes exactly `len` elements to the stack (`len+1` if
-    /// `rest=true`). Panics if not enough values are available. The first
-    /// element of the array will end up at the **top** of the stack.
+    /// `rest=true`). The first element of the array will end up at the **top**
+    /// of the stack.
     ///
     /// This is the inverse of [`Self::PackArray`].
     ///
     /// # Temps
     ///
     /// Before: `[[element_0, ..., element_n]]`
+    ///
     /// After: `[element_0, ..., element_n]`
     UnpackArray {
         /// Number of elements to pull from the array
@@ -717,6 +735,29 @@ pub(crate) enum InstructionKind {
         len: usize,
         /// If `true`, collect all extra elements and push them as an
         /// additional array at the *bottom*
+        rest: bool,
+    },
+
+    /// Pop a list of property names and an object from the temp stack and push
+    /// the corresponding property values back to the stack
+    ///
+    ///
+    /// Always pushes exactly `len` elements to the stack (`len+1` if
+    /// `rest=true`). The pushed properties will be in *reverse* order of the
+    /// read property names. This makes it easy to bind the values to names
+    /// left-to-right.
+    ///
+    /// # Temps
+    ///
+    /// Before: `["name_n", ..., "name_0", {name_0: value_0, ..., name_n:
+    /// value_n}]`
+    ///
+    /// After: `[value_0, ..., value_0]`
+    UnpackObject {
+        /// TODO
+        len: usize,
+        /// If `true`, collect all extra properties and push them as an
+        /// additional object at the *bottom*
         rest: bool,
     },
 }

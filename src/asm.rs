@@ -443,7 +443,11 @@ pub(crate) enum InstructionKind {
     ///
     /// ## After
     ///
-    /// - Return value (any)
+    /// When the function is invoked:
+    ///
+    /// - Argument n (any)
+    /// - ...
+    /// - Argument 0 (any)
     Call,
     /// Move the active value to the default export
     ///

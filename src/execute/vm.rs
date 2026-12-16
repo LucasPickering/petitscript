@@ -437,7 +437,7 @@ impl VirtualMachineState {
 
     /// Call a user function
     ///
-    /// This pushes a new stack frame and unpacks the args into them. It does
+    /// This pushes a new stack frame and unpacks the args into it. It does
     /// not actually execute any function code, it just points the instruction
     /// counter to it.
     fn call_user(

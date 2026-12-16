@@ -1,8 +1,5 @@
 //! Code execution and evaluation
 
-mod eval;
-mod exec;
-mod fiber;
 mod scope;
 pub mod vm;
 
@@ -15,7 +12,6 @@ use crate::{
     Engine,
     asm::Program,
     error::{DuplicateAppData, RuntimeError, RuntimeErrorKind, UnknownAppData},
-    execute::fiber::Fiber,
     name::NativeModuleName,
     value::{FromPetitArgs, IntoPetitResult, Value, function::Function},
 };
@@ -145,11 +141,6 @@ impl World {
         let vm = self.spawn();
         let arguments: Vec<_> = arguments.into_iter().map(Into::into).collect();
         vm.call(function, arguments)
-    }
-
-    /// Create a new fiber to execute a module
-    fn create_fiber(&self) -> Fiber<'_> {
-        Fiber::new(self.engine.globals.clone(), self, true)
     }
 
     /// Look up a native module by name

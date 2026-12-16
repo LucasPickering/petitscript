@@ -203,9 +203,7 @@ pub mod debug {
     };
 }
 
-use crate::{
-    error::RuntimeErrorKind, execute::GlobalEnvironment, stdlib::stdlib,
-};
+use crate::{execute::GlobalEnvironment, stdlib::stdlib};
 use std::{collections::HashMap, sync::Arc};
 
 /// Main entrypoint for executing and evaluating PetitScript programs

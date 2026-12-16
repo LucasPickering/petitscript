@@ -748,8 +748,7 @@ impl RuntimeErrorKind {
 #[derive(Debug, thiserror::Error)]
 #[error(
     // TODO include bug report link
-    "Internal error occurred in the PetitScript virtual machine. \
-        This is a bug; please report it!{message}"
+    "Internal error: {message}"
 )]
 pub struct InternalError {
     pub message: String,
@@ -824,23 +823,6 @@ pub struct StackTraceFrame {
     pub location: Option<Span>,
     /// Name of the invoked function/module
     pub name: String,
-}
-
-/// A value on the value stack in a stack frame
-#[cfg(feature = "unstable-debug")]
-#[derive(Debug)]
-pub enum StackValue {
-    /// Named function argument
-    Argument { name: String, value: Value },
-    /// Named local variable
-    Local { name: String, value: Value },
-    /// Temporary value pushed for a specific instruction
-    ///
-    /// For example, when evaluating a binary expression, both operands are
-    /// pushed to the stack as temporaries before executing the operator
-    /// instruction. Temporaries only exist within a single
-    /// statement/expression.
-    Temporary { value: Value },
 }
 
 /// An error that can occur while converting to/from [`Value`]

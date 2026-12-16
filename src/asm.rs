@@ -401,8 +401,8 @@ pub(crate) struct Instruction {
 
 /// Variants of [`Instruction`]
 ///
-/// Each instruction defines its expected stack layout before and after
-/// execution. In these diagrams, the top value is the active value.
+/// Each instruction defines its expected temporary stack layout before and
+/// after execution. In these diagrams, the left value is the active value.
 #[derive(Debug, PartialEq)]
 #[cfg_attr(
     feature = "unstable-asm",
@@ -414,110 +414,103 @@ pub(crate) enum InstructionKind {
     ///
     /// Result is pushed back onto the stack.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// - Right-hand operand (any)
-    /// - Left-hand operand (any)
-    ///
-    /// ## After
-    ///
-    /// - Outcome (any)
+    /// Before: `[rhs, lhs]`
+    /// After: `[outcome]`
     BinaryOperation(BinaryOperator),
+
     /// Push a new call frame and invoke a function
     ///
-    /// When this instruction is reached, the top two stack slots should contain
-    /// the function in the second slot and the argument array in the active
-    /// slot.
+    /// Expects the arguments in an array in the active place, and the function
+    /// in the place below that..
     ///
     /// Upon return to the call site, the active slot will hold the return value
     /// of the function.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// - Function (function)
-    /// - Arguments (array)
-    ///
-    /// ## After
-    ///
-    /// When the function is invoked:
-    ///
-    /// - Argument n (any)
-    /// - ...
-    /// - Argument 0 (any)
+    /// Before: `[arguments, function (function)]`
+    /// After: `[argument_0, ..., argument_n]`
     Call,
+
+    /// Move the active value to the local stack
+    ///
+    /// # Temps
+    ///
+    /// Before: `[value]`
+    /// After: `[]`
+    Declare,
+
     /// Move the active value to the default export
     ///
     /// Because `export default` applies to an expression rather than a bound
     /// name, this consumes a temporary from the stack.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// - Value (any)
-    ///
-    /// ## After
-    ///
-    /// None
+    /// Before: `[value]`
+    /// After: `[]`
     ExportDefault,
+
     /// Copy a local to a named export
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// None
-    ///
-    /// ## After
-    ///
-    /// None
+    /// N/A
     ExportNamed {
         /// Name to export: `None` for default, `Some` for named exports
         identifier: Identifier,
         /// Stack slot containing the value to export
         slot: Slot,
     },
+
     /// Insert a property into an object
     ///
     /// The spread value *should* be a an object. Any other value type will
     /// do nothing.
     ///
-    /// # Stack
+    /// # Temps
     ///
     /// ## Before
     ///
     /// If `spread` is `true`:
     ///
-    /// - Object value (object, any other value type does nothing)
-    /// - Target (object)
+    /// Before: `[object (object), target (object)]`
     ///
     /// If `spread` is `false`:
     ///
-    /// - Property value (any)
-    /// - Property name (string)
-    /// - Target (object)
+    /// Before: `[value, name (string), target (object)]`
     ///
-    /// ## After
-    ///
-    /// - Target (object)
+    /// After: `[target (object)]`
     ExtendObject { spread: bool },
+
     /// Concate the active value onto the end of a string
     ///
-    /// # Stack
+    /// The source value will be stringified.
     ///
-    /// ## Before
+    /// # Temps
     ///
-    /// - Source (any, will be stringified)
-    /// - Target (string)
-    ///
-    /// ## After
-    ///
-    /// - Target (string)
+    /// Before: `[source, target (string)]`
+    /// After: `[target (string)]`
     ExtendString,
+
+    /// Remove the top `n` values from the local stack
+    ///
+    /// The popped values are discarded.
+    ///
+    /// Use this to free variables when exiting a *scope*. It's not necessary
+    /// when exiting a function because the entire frame will be discarded.
+    ///
+    /// # Temps
+    ///
+    /// N/A
+    ///
+    /// # Errors
+    ///
+    /// Error if there are less than `n` locals in the current **stack frame**.
+    Free(usize),
+
     /// Push imported values from a module
     ///
     /// If the module is local, it **must be loaded** first with
@@ -527,19 +520,10 @@ pub(crate) enum InstructionKind {
     /// each imported name to a stack slot. This instruction tells the VM what
     /// order to push the corresponding values onto the stack.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// None
-    ///
-    /// ## After
-    ///
-    /// - Named `n` (any)
-    /// - Named `n - 1` (any)
-    /// - ...
-    /// - Named `0` (any)
-    /// - Default (any)
+    /// Before: `[]`
+    /// After: `[named_n, ..., named_0, default]`
     Import {
         /// Import the default export?
         ///
@@ -556,17 +540,13 @@ pub(crate) enum InstructionKind {
         /// that same order.
         names: Box<[Identifier]>,
     },
+
     /// Jump a fixed number of instructions backward or forward
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// - Condition value (any, only if `condition!=None`)
-    ///
-    /// ## After
-    ///
-    /// - Condition value (any, only if `pop=false`)
+    /// Before: `[condition]` (`[]` if `condition=None`)
+    /// After: Same as input (`[]` if `pop=true`)
     Jump {
         /// Jump if the condition passes
         ///
@@ -586,45 +566,32 @@ pub(crate) enum InstructionKind {
         /// `pop=true`, **a value will still be popped!**
         pop: bool,
     },
+
     /// Execute a local module and store its exports
     ///
     /// If the module has already been loaded, do nothing. This should be
     /// run before any local import to ensure the module is loaded. It has to
     /// be a separate instruction because loading pushes a new chunk.
     ///
-    /// # Stack
-    ///
-    /// ## Before
-    ///
-    /// None
-    ///
-    /// ## After
-    ///
-    /// None
+    /// Before: `[]`
+    /// After: `[]`
     LoadLocal {
         /// ID of the module to import
         module: ModuleId,
     },
+
     /// Pop a fixed number of values from the stack and collect them into an
     /// array
     ///
     /// Always pops exactly `len` elements from the stack. Panics if not enough
     /// values are available.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// - `element_n` (any, `n=len-1`)
-    /// - ...
-    /// - `element_1` (any)
-    /// - `element_0` (any)
+    /// Before: `[element_n, ..., element_0]`
+    /// After: `[[element_0, ..., element_n] (array)]`
     ///
     /// Any element that correponds to an index in `spreads` must be an array.
-    ///
-    /// ## After
-    ///
-    /// - `[element_0, element_1, ..., element_n]` (array)
     PackArray {
         /// Number of elements to collect and pack
         len: usize,
@@ -639,122 +606,89 @@ pub(crate) enum InstructionKind {
         /// - No duplicates
         spreads: Box<[usize]>,
     },
-    /// Pop the active value
+
+    /// Pop the active value from the temp stack
     ///
     /// The popped value is discarded.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// - Target value (any)
-    ///
-    /// ## After
-    ///
-    /// None
-    Pop,
+    /// Before: `[value]`
+    /// After: `[]`
+    PopTemp,
+
     /// Get a property from a value
     ///
     /// Active slot holds the property value, the slot under that holds the
     /// target value (e.g. the object).
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// - Property (string)
-    /// - Target value (any)
-    ///
-    /// ## After
-    ///
-    /// - `target.property` (any)
+    /// Before: `[property (string), target]`
+    /// After: `[target.property]`
     Property {
         /// If `true` and the target is nullish, return the target
         ///
         /// If `false` and the target is nullish, return an error.
         optional: bool,
     },
+
     /// Push a function pointer onto the stack
     ///
     /// This will look up the function from the function table and build a
     /// function value from its definition.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// None
-    ///
-    /// ## After
-    ///
-    /// - Function (function)
+    /// Before: `[]`
+    /// After: `[function (function)]`
     PushFunction(FunctionId),
+
     /// Push a scalar literal value onto the stack
     ///
     /// This only allows scalars for simplicity. Arrays/objects have different
     /// instructions.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// None
-    ///
-    /// ## After
-    ///
-    /// - Value (any)
+    /// Before: `[]`
+    /// After: `[value]`
     PushLiteral(Literal),
+
     /// Push an empty object onto the stack
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// None
-    ///
-    /// ## After
-    ///
-    /// - `{}` (object)
+    /// Before: `[]`
+    /// After: `[{} (object)]`
     PushObject,
+
     /// Copy the value pointed to by a reference into the active slot
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// None
-    ///
-    /// ## After
-    ///
-    /// - Referenced value (any)
+    /// Before: `[]`
+    /// After: `[referenced_value]`
     PushReference(Reference),
+
     /// Return from the current function
     ///
-    /// The return value must be in the active slot when this is called.
+    /// The return value must be in the active temp slot when this is called.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// - Return value (any)
-    ///
-    /// ## After
-    ///
-    /// - Return value (any, in previous frame)
+    /// Before: `[return_value]`
+    /// After: `[return_value]`
     Return,
-    /// Pop the top value and apply an operation to it
+
+    /// Pop the active temp and apply an operation to it
     ///
-    /// Result is pushed back onto the stack.
+    /// Result is pushed back onto the temp stack.
     ///
-    /// # Stack
+    /// # Temps
     ///
-    /// ## Before
-    ///
-    /// - Operand (any)
-    ///
-    /// ## After
-    ///
-    /// - Outcome (any)
+    /// Before: `[operand]`
+    /// After: `[outcome]`
     UnaryOperation(UnaryOperator),
 }
 
@@ -832,14 +766,16 @@ pub enum JumpCondition {
 )]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub enum Reference {
-    /// TODO
+    /// Reference a captured value in the current closure
+    ///
+    /// Every called function stores its captures in the function object.
     Capture(usize),
     /// Reference a global value by identifier
     ///
     /// Globals are defined by the engine which is not available during parse,
     /// so they have to be late-bound.
     Global(Identifier),
-    /// Reference a local value on the stack
+    /// Reference a local value on the local stack
     ///
     /// Locals are defined lexically, so they can be mapped to their
     /// corresponding stack slots statically. The slot is relative to the

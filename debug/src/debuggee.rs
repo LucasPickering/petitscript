@@ -22,7 +22,6 @@ use dap::{
 use petitscript::{
     Engine, Exports, Program, Source, Value,
     debug::{InstructionPointer, SourceId, VirtualMachine},
-    error::StackValue,
     value::Number,
 };
 use std::{
@@ -405,24 +404,8 @@ impl Debuggee {
     /// Get scopes for a frame
     fn scopes(&mut self, arguments: &ScopesArguments) -> ScopesResponse {
         let frame_id: FrameId = arguments.frame_id.into();
-        let values = self.vm.frame_values(frame_id.to_index());
+
         let scopes = vec![
-            Scope {
-                name: "Arguments".into(),
-                presentation_hint: Some(ScopePresentationhint::Arguments),
-                variables_reference: self
-                    .suspension
-                    .insert_variables(VariablesPointer::Arguments { frame_id }),
-                named_variables: Some(
-                    values
-                        .iter()
-                        .filter(|value| {
-                            matches!(value, StackValue::Argument { .. })
-                        })
-                        .count() as i64,
-                ),
-                ..Default::default()
-            },
             Scope {
                 name: "Locals".into(),
                 presentation_hint: Some(ScopePresentationhint::Locals),
@@ -430,13 +413,18 @@ impl Debuggee {
                     .suspension
                     .insert_variables(VariablesPointer::Locals { frame_id }),
                 named_variables: Some(
-                    values
-                        .iter()
-                        .filter(|value| {
-                            matches!(value, StackValue::Local { .. })
-                        })
-                        .count() as i64,
+                    self.vm.frame_locals(frame_id.to_index()).len() as i64,
                 ),
+                ..Default::default()
+            },
+            Scope {
+                name: "Temporaries".into(),
+                // temps are basically registers
+                presentation_hint: Some(ScopePresentationhint::Registers),
+                variables_reference: self
+                    .suspension
+                    .insert_variables(VariablesPointer::Temps),
+                indexed_variables: Some(self.vm.temps().len() as i64),
                 ..Default::default()
             },
         ];
@@ -491,40 +479,36 @@ impl Debuggee {
 
     /// Load a variable set
     fn variables(&self, arguments: &VariablesArguments) -> VariablesResponse {
-        // TODO check other args
+        // TODO check other args: filter/start/count/format
         let variables = self
             .suspension
             .variables
             .get(&arguments.variables_reference)
             .map(|pointer| match pointer {
-                VariablesPointer::Arguments { frame_id } => {
-                    let values = self.vm.frame_values(frame_id.to_index());
-                    values
-                        .into_iter()
-                        .filter_map(|value| match value {
-                            StackValue::Argument { name, value } => {
-                                Some((name, value))
-                            }
-                            StackValue::Local { .. }
-                            | StackValue::Temporary { .. } => None,
-                        })
-                        .map(|(name, value)| value_to_variable(name, value))
-                        .collect()
-                }
                 VariablesPointer::Locals { frame_id } => {
-                    let values = self.vm.frame_values(frame_id.to_index());
+                    let values = self.vm.frame_locals(frame_id.to_index());
                     values
-                        .into_iter()
-                        .filter_map(|value| match value {
-                            StackValue::Local { name, value } => {
-                                Some((name, value))
-                            }
-                            StackValue::Argument { .. }
-                            | StackValue::Temporary { .. } => None,
+                        .iter()
+                        .map(|value| {
+                            value_to_variable("TODO".into(), value.clone())
                         })
-                        .map(|(name, value)| value_to_variable(name, value))
                         .collect()
                 }
+                VariablesPointer::Temps => self
+                    .vm
+                    .temps()
+                    .iter()
+                    .rev() // Put the top value first
+                    .enumerate()
+                    .map(|(i, value)| {
+                        let name = if i == 0 {
+                            "active".into()
+                        } else {
+                            format!("-{i}")
+                        };
+                        value_to_variable(name, value.clone())
+                    })
+                    .collect(),
             })
             .unwrap_or_default();
         VariablesResponse { variables }
@@ -570,10 +554,12 @@ impl Suspension {
 ///
 /// This is a descriptor for how to fetch the variables from the VM state.
 enum VariablesPointer {
-    /// Arguments for a function call
-    Arguments { frame_id: FrameId },
-    /// Locals for a stack frame
+    /// Locals for a stack frame (includes arguments)
     Locals { frame_id: FrameId },
+    /// Temps for *all* frames
+    ///
+    /// The VM doesn't delineate temps by VM. Maybe worth doing...
+    Temps,
 }
 
 /// Newtype for stack frame IDs

@@ -273,23 +273,21 @@ impl<'ast> Compiler<'ast> {
     ///
     /// Panics if already in the global scope.
     fn exit_scope(&mut self) {
-        let todo = self.unit_state_mut();
-        todo.current_scope = todo
+        let state = self.unit_state_mut();
+        state.current_scope = state
             .current_scope
             .checked_sub(1)
             .expect("Cannot exit global scope");
 
         // Free the locals from this scope.
         // Each scope is contiguous, so find where the current starts.
-        let index = todo
+        let index = state
             .locals
             .iter()
-            .position(|local| local.scope > todo.current_scope)
-            .unwrap_or(todo.locals.len());
-        let len = todo.locals.drain(index..).count();
-        for _ in 0..len {
-            self.push(InstructionKind::Pop);
-        }
+            .position(|local| local.scope > state.current_scope)
+            .unwrap_or(state.locals.len());
+        let n = state.locals.drain(index..).count();
+        self.push(InstructionKind::Free(n));
     }
 
     /// Push an instruction into the current chunk
@@ -684,7 +682,7 @@ impl Compile for Statement {
             StatementKind::Expression(expression) => {
                 compiler.compile(expression);
                 // We don't need the resolved value, so toss it
-                compiler.push(InstructionKind::Pop);
+                compiler.push(InstructionKind::PopTemp);
             }
             StatementKind::If(if_statement) => {
                 compiler.compile(if_statement);
@@ -743,9 +741,9 @@ impl Compile for Variable {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        // First put the value on the stack
+        // First put the value on the temp stack
         compiler.compile(&self.init);
-        // Then bind it
+        // Then bind it. The binding will move it to the local stack
         compiler.compile(&self.binding);
         Ok(())
     }
@@ -757,7 +755,12 @@ impl Compile for Binding {
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
         match &self.kind {
-            BindingKind::Identifier(identifier) => compiler.declare(identifier),
+            BindingKind::Identifier(identifier) => {
+                compiler.declare(identifier)?;
+                // Move the temp to the local stack
+                compiler.push(InstructionKind::Declare);
+                Ok(())
+            }
             BindingKind::Object { .. } => todo!("object binding"),
             BindingKind::Array { .. } => todo!("array binding"),
         }
@@ -1175,7 +1178,7 @@ impl Compile for LogicalOperation {
             LogicalOperator::NullishCoalesce => JumpCondition::Definedish,
         };
         let patch = compiler.push_jump(condition, false);
-        compiler.push(InstructionKind::Pop); // Dump the LHS
+        compiler.push(InstructionKind::PopTemp); // Dump the LHS
         compiler.compile(&self.rhs);
         compiler.backpatch_jump(patch);
 

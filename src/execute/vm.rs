@@ -14,8 +14,6 @@
     clippy::unwrap_used
 )]
 
-#[cfg(feature = "unstable-debug")]
-use crate::error::StackValue;
 use crate::{
     Exports, Value, World,
     asm::{
@@ -33,11 +31,7 @@ use crate::{
         function::{Captures2, FunctionInner},
     },
 };
-use std::{
-    collections::{HashMap, VecDeque},
-    iter,
-    vec::Drain,
-};
+use std::{collections::HashMap, vec::Drain};
 
 /// A stack-based virtual machine for executing a compiled PetitScript module
 ///
@@ -124,35 +118,30 @@ impl VirtualMachine {
         Some(frame.instruction_pointer)
     }
 
-    /// Get all values in a specific stack frame
+    /// Get all locals in a specific stack frame
     ///
-    /// Get the stack frame index from [`Self::stack_trace`], then clone the
-    /// corresponding values from the value stack.
-    pub fn frame_values(&self, index: usize) -> Vec<StackValue> {
+    /// Locals include function arguments.
+    pub fn frame_locals(&self, frame_index: usize) -> &[Value] {
         let VirtualMachineState {
             call_stack,
-            value_stack,
+            local_stack: value_stack,
             ..
         } = &self.state;
-        let Some(frame) = call_stack.get(index) else {
-            return vec![];
+        let Some(frame) = call_stack.get(frame_index) else {
+            return &[];
         };
         // Our end is the start of the next frame
         let end_index = call_stack
-            .get(index + 1)
-            .map(|frame| frame.start_index)
+            .get(frame_index + 1)
+            .map(|frame| frame.local_start)
             .unwrap_or(value_stack.len());
-        value_stack
-            .get(frame.start_index..end_index)
-            .unwrap_or(&[])
-            .iter()
-            .cloned()
-            // TODO separate args/locals/temps
-            .map(|value| StackValue::Local {
-                name: "TODO".into(),
-                value,
-            })
-            .collect()
+
+        value_stack.get(frame.local_start..end_index).unwrap_or(&[])
+    }
+
+    /// Get the entire stack of temporaries
+    pub fn temps(&self) -> &[Value] {
+        &self.state.temp_stack
     }
 
     /// Build a stack trace to the current program location
@@ -170,6 +159,8 @@ impl VirtualMachine {
 ///
 /// This has to be separated out to detach the lifetime of the `World` from the
 /// mutable state. This would be unnecessary with partial method borrows.
+///
+/// TODO diagram the stacks
 #[derive(Debug)]
 struct VirtualMachineState {
     /// Function/module call stack
@@ -196,18 +187,35 @@ struct VirtualMachineState {
     /// - Contains every *module* that is in, or has been in,
     ///   `self.call_stack`. This includes the root module.
     exports: HashMap<ModuleId, Exports>,
-    /// Working stack of values
-    ///
-    /// The top value of the active frame is called the "active" value. This
-    /// stores temporaries (for expression evaluation), locals, and function
-    /// arguments.
+    /// Stack of locals, function arguments, and closure captures.
     ///
     /// This is akin to The Stack (of Stack & Heap fame) for native programs.
     /// It is conceptually divided into frames, with start indexes defined in
     /// each [`StackFrame`]. However, unlike the native stack that stores frame
     /// delineation information inline, this VM stores it separately in the
     /// `call_stack`.
-    value_stack: Vec<Value>,
+    local_stack: Vec<Value>,
+    /// Stack of temporaries used for instruction operands
+    ///
+    /// The top place in the stack is called the "active place" and the value
+    /// in that place is called the "active value".
+    ///
+    /// This stores all values that aren't bound to a name. It has to be
+    /// separate from the local stack to enable arbitrary-level value
+    /// unpacking. For example, in this binding:
+    ///
+    /// ```norust
+    /// const [a, [b, c], d] = [1, [2, 3], 4];
+    /// ```
+    ///
+    /// The temporary stack makes it easy to unpack nested arrays while pushing
+    /// locals onto the local stack. With a single stack, you'd have to do a
+    /// gnarly push-pop dance to manage temps vs locals.
+    ///
+    /// Unlike the local stack, this one is *not* divided into frames. Each
+    /// statement is zero-sum on this stack: it pops all the values it pushes.
+    // TODO replace "active slot" with "active place" in all comments
+    temp_stack: Vec<Value>,
 }
 
 impl VirtualMachineState {
@@ -215,7 +223,9 @@ impl VirtualMachineState {
         let mut state = Self {
             call_stack: vec![],
             exports: HashMap::new(),
-            value_stack: vec![],
+            // I picked some arbitrary defaults
+            local_stack: Vec::with_capacity(128),
+            temp_stack: Vec::with_capacity(16),
         };
         // Start with an initial frame for the root module
         state.push_stack_frame(root_module_id.into(), None);
@@ -254,7 +264,7 @@ impl VirtualMachineState {
             let frame = self.pop_stack_frame()?;
             // If this was a function, the caller expects a return value
             if frame.is_function() {
-                self.push(Value::Undefined);
+                self.push_temp(Value::Undefined);
             }
 
             // We left the IP pointing to the IMPORT; increment past that. We
@@ -280,9 +290,8 @@ impl VirtualMachineState {
             InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator)?;
             }
-            InstructionKind::Call => {
-                self.call(world)?;
-            }
+            InstructionKind::Call => self.call(world)?,
+            InstructionKind::Declare => self.declare()?,
             InstructionKind::ExportDefault => self.export_default()?,
             InstructionKind::ExportNamed {
                 identifier: name,
@@ -294,6 +303,7 @@ impl VirtualMachineState {
                 self.extend_object(*spread)?;
             }
             InstructionKind::ExtendString => self.extend_string()?,
+            InstructionKind::Free(n) => self.free(*n)?,
             InstructionKind::Import {
                 default,
                 module,
@@ -310,15 +320,15 @@ impl VirtualMachineState {
             InstructionKind::PackArray { len, spreads } => {
                 self.pack_array(*len, spreads)?;
             }
-            InstructionKind::Pop => {
-                self.pop()?;
+            InstructionKind::PopTemp => {
+                self.pop_temp()?;
             }
             InstructionKind::Property { optional } => {
                 self.property(world, *optional)?;
             }
             InstructionKind::PushFunction(function_id) => {
                 let function = self.function(world, *function_id)?;
-                self.push(function.into());
+                self.push_temp(function.into());
             }
             InstructionKind::PushLiteral(literal) => {
                 let value = match literal {
@@ -329,12 +339,12 @@ impl VirtualMachineState {
                     Literal::Float(f) => Value::Number(Number::Float(*f)),
                     Literal::Int(i) => Value::Number(Number::Int(*i)),
                 };
-                self.push(value);
+                self.push_temp(value);
             }
-            InstructionKind::PushObject => self.push(Object::new().into()),
+            InstructionKind::PushObject => self.push_temp(Object::new().into()),
             InstructionKind::PushReference(reference) => {
                 let value = self.reference(world, reference)?.clone();
-                self.push(value);
+                self.push_temp(value);
             }
             InstructionKind::Return => self.return_()?,
             InstructionKind::UnaryOperation(operator) => {
@@ -387,8 +397,8 @@ impl VirtualMachineState {
         operator: BinaryOperator,
     ) -> RuntimeResult<()> {
         // RHS is on top!!
-        let rhs = self.pop()?;
-        let lhs = self.pop()?;
+        let rhs = self.pop_temp()?;
+        let lhs = self.pop_temp()?;
         let output = match operator {
             BinaryOperator::Add => lhs + rhs,
             BinaryOperator::Sub => lhs - rhs,
@@ -402,7 +412,7 @@ impl VirtualMachineState {
             BinaryOperator::GreaterThan => (lhs > rhs).into(),
             BinaryOperator::GreaterThanEqual => (lhs >= rhs).into(),
         };
-        self.push(output);
+        self.push_temp(output);
         Ok(())
     }
 
@@ -411,8 +421,8 @@ impl VirtualMachineState {
     /// The args should be the active value with the function right under that.
     fn call(&mut self, world: &World) -> RuntimeResult<()> {
         // TODO it's an internal error if this isn't an array - panic?
-        let arguments = Vec::from_iter(self.pop()?.try_into_array()?);
-        let function = self.pop()?.try_into_function()?;
+        let arguments = Vec::from_iter(self.pop_temp()?.try_into_array()?);
+        let function = self.pop_temp()?.try_into_function()?;
         match function.inner() {
             FunctionInner::User { .. } => todo!(),
             FunctionInner::UserVm { id, captures, .. } => {
@@ -422,14 +432,14 @@ impl VirtualMachineState {
             // TODO make sure these are traced
             FunctionInner::Native { function, .. } => {
                 let return_value = function.call(world, arguments)?;
-                self.push(return_value);
+                self.push_temp(return_value);
             }
             FunctionInner::Bound {
                 function, receiver, ..
             } => {
                 let return_value =
                     function.call(world, Value::clone(receiver), arguments)?;
-                self.push(return_value);
+                self.push_temp(return_value);
             }
         }
         Ok(())
@@ -444,34 +454,45 @@ impl VirtualMachineState {
         &mut self,
         function: &CompiledFunction,
         captures: Captures2,
-        arguments: Vec<Value>,
+        mut arguments: Vec<Value>,
     ) {
         self.push_stack_frame(function.id.into(), Some(captures));
 
-        // Allow front popping. This doesn't rellocate
-        let mut arguments: VecDeque<Value> = arguments.into();
-        // function.arity does NOT include the ... arg
-        let fixed_args = arguments
-            .drain(..(function.arity.min(arguments.len()))) // Take up to n args
-            .chain(iter::repeat(Value::Undefined)) // Pad with undefined
-            .take(function.arity);
-        // Unpack the arguments into the stack slots the function expects
-        self.value_stack.extend(fixed_args);
-        // If there's a ... arg, pass the rest to it. Otherwise, toss em
-        if function.rest {
-            self.push(Array::from_iter(arguments).into());
+        // If we're short, pad with undefined
+        if arguments.len() < function.arity {
+            arguments.resize(function.arity, Value::Undefined);
         }
+
+        if function.rest {
+            // If there's a ...rest arg, collect all trailing args into an
+            // array. function.arity does NOT include the ...rest arg
+            let rest: Array = arguments.drain(function.arity..).collect();
+            arguments.push(rest.into());
+        } else {
+            arguments.truncate(function.arity); // Toss the extras
+        }
+
+        // Unpack the arguments into the temp stack in reverse order, so the
+        // first arg is on top. The function will bind them left-to-right.
+        self.temp_stack.extend(arguments.into_iter().rev());
     }
 
-    /// Pop the top value and export it as the default
+    /// Move the active value to the top of the local stack
+    fn declare(&mut self) -> RuntimeResult<()> {
+        let value = self.pop_temp()?;
+        self.local_stack.push(value);
+        Ok(())
+    }
+
+    /// Pop the active value and export it as the default
     fn export_default(&mut self) -> RuntimeResult<()> {
         // Compiler disallows duplicate default exports, so no need to check
-        let value = self.pop()?;
+        let value = self.pop_temp()?;
         self.active_exports_mut()?.default = Some(value);
         Ok(())
     }
 
-    /// Export a named value
+    /// Export a named local
     fn export_named(
         &mut self,
         identifier: Identifier,
@@ -493,21 +514,21 @@ impl VirtualMachineState {
     fn extend_object(&mut self, spread: bool) -> RuntimeResult<()> {
         // These will generally use optimistic mutation
         let target = if spread {
-            let Ok(other) = self.pop()?.try_into_object() else {
+            let Ok(other) = self.pop_temp()?.try_into_object() else {
                 // For some reason, spreading a non-object value does nothing
                 // instead of erroring. In array literals, a non-array value
                 // errors. ¯\_(ツ)_/¯
                 return Ok(());
             };
-            let target = self.pop()?.try_into_object()?;
+            let target = self.pop_temp()?.try_into_object()?;
             target.insert_all(other)
         } else {
-            let value = self.pop()?;
-            let property = self.pop()?.try_into_string()?;
-            let target = self.pop()?.try_into_object()?;
+            let value = self.pop_temp()?;
+            let property = self.pop_temp()?.try_into_string()?;
+            let target = self.pop_temp()?.try_into_object()?;
             target.insert(property, value)
         };
-        self.push(target.into());
+        self.push_temp(target.into());
         Ok(())
     }
 
@@ -515,11 +536,30 @@ impl VirtualMachineState {
     /// underneath
     fn extend_string(&mut self) -> RuntimeResult<()> {
         // This will generally use optimistic mutation
-        let source = self.pop()?.to_string();
-        let target = self.pop()?.try_into_string()?;
+        let source = self.pop_temp()?.to_string();
+        let target = self.pop_temp()?.try_into_string()?;
         let target = target.concat(source);
-        self.push(target.into());
+        self.push_temp(target.into());
         Ok(())
+    }
+
+    /// Remove the top `n` values from the local stack
+    ///
+    /// Use this to free variables when exiting a *scope*. It's not necessary
+    /// when exiting a function because the entire frame will be discarded.
+    fn free(&mut self, n: usize) -> RuntimeResult<()> {
+        // Freeing is restricted to the current frame
+        let len = self.local_stack.len();
+        let frame_len = len - self.active_frame()?.local_start;
+        if n <= frame_len {
+            self.local_stack.truncate(len - n);
+            Ok(())
+        } else {
+            Err(InternalError::new(format!(
+                "cannot free {n} locals; only {frame_len} in current frame"
+            ))
+            .into())
+        }
     }
 
     /// Build a function object for a user function
@@ -613,7 +653,7 @@ impl VirtualMachineState {
             values.push(value.clone());
         }
 
-        self.value_stack.extend(values);
+        self.local_stack.extend(values);
 
         Ok(())
     }
@@ -633,7 +673,11 @@ impl VirtualMachineState {
         offset: i16,
         pop: bool,
     ) -> RuntimeResult<()> {
-        let value = if pop { &self.pop()? } else { self.peek()? };
+        let value = if pop {
+            &self.pop_temp()?
+        } else {
+            self.peek_temp()?
+        };
         let do_it = match condition {
             JumpCondition::None => true,
             JumpCondition::Definedish => !value.is_nullish(),
@@ -664,14 +708,14 @@ impl VirtualMachineState {
     /// Error if the slot is not on the stack.
     fn local(&self, frame: &StackFrame, slot: Slot) -> RuntimeResult<&Value> {
         // Slots are relative to the current frame
-        self.value_stack
-            .get(frame.start_index + slot.0)
+        self.local_stack
+            .get(frame.local_start + slot.0)
             .ok_or_else(|| {
-                let stack_len = self.value_stack.len();
+                let stack_len = self.local_stack.len();
                 InternalError::new(format!(
                     "local {slot:?} out of bounds; \
                     frame_len={frame_len}, stack_len={stack_len}",
-                    frame_len = stack_len - frame.start_index,
+                    frame_len = stack_len - frame.local_start,
                 ))
                 .into()
             })
@@ -689,7 +733,7 @@ impl VirtualMachineState {
         spreads: &[usize], // Indexes to ...spread
     ) -> Result<(), RuntimeErrorKind> {
         let mut target = Vec::with_capacity(len);
-        for (i, element) in self.pop_n(len).enumerate() {
+        for (i, element) in self.pop_temp_n(len)?.enumerate() {
             // Check if the index is supposed to be spread
             if spreads.contains(&i) {
                 // Only arrays can be spread
@@ -699,36 +743,45 @@ impl VirtualMachineState {
                 target.push(element);
             }
         }
-        self.push(target.into());
+        self.push_temp(target.into());
         Ok(())
     }
 
-    /// Get the active stack value without moving it
+    /// Get the active temp value without moving it
     ///
     /// # Errors
     ///
-    /// Error if the stack is empty.
-    fn peek(&self) -> RuntimeResult<&Value> {
-        // TODO restrict to the current frame
-        self.value_stack
+    /// Error if the temp stack is empty.
+    fn peek_temp(&self) -> RuntimeResult<&Value> {
+        self.temp_stack
             .last()
-            .ok_or_else(|| InternalError::new("value stack empty").into())
+            .ok_or_else(|| InternalError::new("temp stack empty").into())
     }
 
-    /// Remove the active value from the top of the stack and return it
+    /// Pop the active stack frame, returning execution to the previous frame
+    ///
+    /// Return the popped frame.
+    fn pop_stack_frame(&mut self) -> RuntimeResult<StackFrame> {
+        // Drop the locals left from the frame
+        let frame =
+            self.call_stack.pop().ok_or(RuntimeErrorKind::Terminated)?;
+        self.local_stack.truncate(frame.local_start);
+        Ok(frame)
+    }
+
+    /// Remove the active value from the top of the temp stack and return it
     ///
     /// # Errors
     ///
     /// Error if the stack is empty.
-    fn pop(&mut self) -> RuntimeResult<Value> {
-        // TODO restrict to the current frame
+    fn pop_temp(&mut self) -> RuntimeResult<Value> {
         // Compiler ensures we never pop more than we push
-        self.value_stack
+        self.temp_stack
             .pop()
-            .ok_or_else(|| InternalError::new("value stack empty").into())
+            .ok_or_else(|| InternalError::new("temp stack empty").into())
     }
 
-    /// Remove `n` elements from the top of the stack
+    /// Remove `n` elements from the top of the temp stack
     ///
     /// Return the values **bottom-to-top**. The former active value will be
     /// the *last* value in the returned iterator.
@@ -736,14 +789,17 @@ impl VirtualMachineState {
     /// # Panics
     ///
     /// Panic if there are fewer than `n` values in the current frame.
-    fn pop_n(&mut self, n: usize) -> Drain<'_, Value> {
-        // TODO restrict to the current frame
-        let len = self.value_stack.len();
-        assert!(
-            len >= n,
-            "Cannot pop {n} items from stack; only {len} present"
-        );
-        self.value_stack.drain((len - n)..)
+    fn pop_temp_n(&mut self, n: usize) -> RuntimeResult<Drain<'_, Value>> {
+        let len = self.temp_stack.len();
+        // TODO replace assert w/ error check
+        if n <= len {
+            Ok(self.temp_stack.drain((len - n)..))
+        } else {
+            Err(InternalError::new(format!(
+                "cannot pop {n} items from stack; only {len} present"
+            ))
+            .into())
+        }
     }
 
     /// Get a property from a value
@@ -752,8 +808,8 @@ impl VirtualMachineState {
     /// Both will be popped, and the accessed value is pushed to the active
     /// slot.
     fn property(&mut self, world: &World, optional: bool) -> RuntimeResult<()> {
-        let property = self.pop()?;
-        let target = self.pop()?;
+        let property = self.pop_temp()?;
+        let target = self.pop_temp()?;
 
         // First, check for a property directly on the value
         let value = match (&target, &property) {
@@ -792,13 +848,8 @@ impl VirtualMachineState {
                 Some(Function::bound(name, function.clone(), target).into())
             })
             .unwrap_or_default();
-        self.push(value);
+        self.push_temp(value);
         Ok(())
-    }
-
-    /// Push a value onto the top of the stack
-    fn push(&mut self, value: Value) {
-        self.value_stack.push(value);
     }
 
     /// Push a new stack frame to execute the specified chunk
@@ -813,7 +864,7 @@ impl VirtualMachineState {
         self.call_stack.push(StackFrame {
             captures: captures.unwrap_or_default(),
             instruction_pointer: InstructionPointer::new(chunk_id),
-            start_index: self.value_stack.len(),
+            local_start: self.local_stack.len(),
         });
         // For new modules, initialize an export map
         if let ChunkId::Module(module_id) = chunk_id {
@@ -821,15 +872,9 @@ impl VirtualMachineState {
         }
     }
 
-    /// Pop the active stack frame, returning execution to the previous frame
-    ///
-    /// Return the popped frame.
-    fn pop_stack_frame(&mut self) -> RuntimeResult<StackFrame> {
-        // Drop the locals left from the frame
-        let frame =
-            self.call_stack.pop().ok_or(RuntimeErrorKind::Terminated)?;
-        self.value_stack.drain(frame.start_index..);
-        Ok(frame)
+    /// Push a value onto the top of the temp stack
+    fn push_temp(&mut self, value: Value) {
+        self.temp_stack.push(value);
     }
 
     /// Resolve a reference to a value
@@ -853,17 +898,16 @@ impl VirtualMachineState {
 
     /// Return from the current function
     ///
-    /// When called, then return value **must** be in the active slot. It will
-    /// be moved back to the active slot after popping the call frame.
+    /// When called, then return value **must** be in the active place. It will
+    /// remain in that place.
     ///
     /// # Panics
     ///
     /// Panic if the call stack is empty.
     fn return_(&mut self) -> RuntimeResult<()> {
-        let return_value = self.pop()?;
-        // Pop the call frame, then put the rv back in the parent frame
+        // Return value is in the active place. We don't need to move it because
+        // the temp stack isn't framed.
         self.pop_stack_frame()?;
-        self.push(return_value);
         // We left the IP pointing to the CALL/IMPORT; increment past that
         self.active_frame_mut()?.instruction_pointer += 1;
         Ok(())
@@ -901,7 +945,7 @@ impl VirtualMachineState {
 
     /// Apply a binary operator to the top value
     fn unary_operator(&mut self, operator: UnaryOperator) -> RuntimeResult<()> {
-        let operand = self.pop()?;
+        let operand = self.pop_temp()?;
         let output = match operator {
             UnaryOperator::BooleanNot => !operand,
             UnaryOperator::Plus => {
@@ -910,7 +954,7 @@ impl VirtualMachineState {
             UnaryOperator::Minus => -operand,
             UnaryOperator::Typeof => operand.type_().to_string().into(),
         };
-        self.push(output);
+        self.push_temp(output);
         Ok(())
     }
 }
@@ -921,8 +965,7 @@ impl VirtualMachineState {
 /// function. Each frame is an isolated segment of execution. All instructions
 /// operate only on the current frame. A new frame is pushed by `CALL` and
 /// `IMPORT`. A frame is popped when the VM reaches the end of its chunk, or by
-/// a `RETURN` instruction. The top frame on the stack is called the "active"
-/// frame.
+/// a `RETURN`. The top frame on the stack is called the "active" frame.
 #[derive(Debug)]
 struct StackFrame {
     /// Captured values in a closure
@@ -939,11 +982,11 @@ struct StackFrame {
     /// chunk was exited (the import/call). The pointer will need to be
     /// incremented upon return to the chunk.
     instruction_pointer: InstructionPointer,
-    /// Index of the first stack value that's part of this frame
+    /// Index of the first value in the *local* stack that's part of this frame
     ///
-    /// This divides the value stack into contiguous blocks corresponding to
+    /// This divides the local stack into contiguous blocks corresponding to
     /// each stack frame.
-    start_index: usize,
+    local_start: usize,
 }
 
 impl StackFrame {

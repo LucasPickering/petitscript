@@ -2,7 +2,7 @@
 import f from "native";
 import def from "./common.js";
 import { add } from "./common.js";
-import def, { add } from "./common.js";
+import def2, { add as add2 } from "./common.js";
 
 // Assignments
 const x = 3;
@@ -80,7 +80,7 @@ const fParams = (
   y = 3,
   f = fEmpty,
   { a, b },
-  [a, b],
+  [c, d],
   gEmpty = () => {},
   gExpr = () => 3,
   gBlock = () => {
@@ -93,5 +93,5 @@ function fFunction() {
   return -99;
 }
 
-export const x = 3, y = 4;
+export const x1 = 3, y1 = 4;
 export default { a: 1 };

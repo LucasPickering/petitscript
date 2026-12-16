@@ -1,11 +1,9 @@
 use crate::{
     World,
     asm::FunctionId,
-    ast::{FunctionDefinition, Identifier},
     error::RuntimeErrorKind,
     value::{FromPetit, IntoPetit, Value},
 };
-use indexmap::IndexMap;
 use std::{
     fmt::{self, Debug, Display},
     mem,
@@ -28,29 +26,13 @@ impl Function {
     /// Create a new function
     ///
     /// A "user" function is a function defined in PetitScript, as opposed to a
-    /// "native" function that's defined in Rust. TODO rename to `new`?
-    pub(crate) fn user(
-        definition: Arc<FunctionDefinition>,
-        captures: Captures,
-    ) -> Self {
-        Self(Box::new(FunctionInner::User {
-            definition,
-            captures,
-        }))
-    }
-
-    /// Create a new function
-    ///
-    /// A "user" function is a function defined in PetitScript, as opposed to a
     /// "native" function that's defined in Rust.
-    ///
-    /// TODO rename to `user`
-    pub(crate) fn user_vm(
+    pub(crate) fn user(
         id: FunctionId,
         name: Option<Arc<str>>,
-        captures: Captures2,
+        captures: Captures,
     ) -> Self {
-        Self(Box::new(FunctionInner::UserVm { id, name, captures }))
+        Self(Box::new(FunctionInner::User { id, name, captures }))
     }
 
     /// Create a new native function
@@ -95,10 +77,7 @@ impl Function {
     /// name.
     pub fn name(&self) -> Option<&str> {
         match self.inner() {
-            FunctionInner::User { definition, .. } => {
-                definition.name.as_ref().map(Identifier::as_str)
-            }
-            FunctionInner::UserVm { name, .. } => name.as_deref(),
+            FunctionInner::User { name, .. } => name.as_deref(),
             FunctionInner::Native { name, .. }
             | FunctionInner::Bound { name, .. } => Some(name),
         }
@@ -112,7 +91,7 @@ impl Function {
 impl Display for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = match self.inner() {
-            FunctionInner::User { .. } | FunctionInner::UserVm { .. } => "user",
+            FunctionInner::User { .. } => "user",
             FunctionInner::Native { .. } | FunctionInner::Bound { .. } => {
                 "native"
             }
@@ -138,29 +117,10 @@ pub(crate) enum FunctionInner {
     /// when created. References to outside variables can be used within the
     /// function body.
     User {
-        /// A pointer to the function's definition.
+        /// Unique ID for this function
         ///
-        /// This is reference-counted so the function can be cheaply clonable.
-        /// We expect to clone definitions once from the AST during
-        /// value creation, but after that the value can be cloned
-        /// cheaply.
-        definition: Arc<FunctionDefinition>,
-        /// All external bound values captured by this function
-        ///
-        /// It would be much easier to just store a pointer to the parent's
-        /// scope, but we need functions to be serializable so we have to store
-        /// the raw values instead. This must contain a reference to every
-        /// captured identifier in the function definition; if an identifier is
-        /// referenced in the function but not available in the parent scope,
-        /// it won't be captured in either the definition or here. In that
-        /// case, it must either be provided by the global scope or we'll
-        /// hit a reference error.
-        captures: Captures,
-    },
-
-    /// TODO
-    UserVm {
-        /// TODO
+        /// The ID corresponds to the function's compiled definition in the
+        /// program's function table.
         id: FunctionId,
         /// Display name for this function
         ///
@@ -185,7 +145,7 @@ pub(crate) enum FunctionInner {
         ///   return a + b + a;
         /// };
         /// ```
-        captures: Captures2,
+        captures: Captures,
     },
 
     /// A function defined in Rust
@@ -236,39 +196,7 @@ pub(crate) enum FunctionInner {
 ///
 /// Like all values, this is list is immutable. The `Arc<[Value]>` makes it
 /// smaller and cheaper to clone than a `Vec`.
-///
-/// TODO rename
-pub type Captures2 = Arc<[Value]>;
-
-/// A set of captured values for a closure
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Captures(
-    /// This is boxed to limit this enum's size. This cuts down on the
-    /// size of the top-level `Value` enum dramatically.
-    Box<IndexMap<String, Value>>,
-);
-
-/// Useful for building test data
-impl<I: IntoIterator<Item = (&'static str, Value)>> From<I> for Captures {
-    fn from(value: I) -> Self {
-        value.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
-    }
-}
-
-impl<'a> IntoIterator for &'a Captures {
-    type Item = (&'a String, &'a Value);
-    type IntoIter = <&'a IndexMap<String, Value> as IntoIterator>::IntoIter;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
-    }
-}
-
-impl FromIterator<(String, Value)> for Captures {
-    fn from_iter<T: IntoIterator<Item = (String, Value)>>(iter: T) -> Self {
-        Self(Box::new(iter.into_iter().collect()))
-    }
-}
+pub type Captures = Arc<[Value]>;
 
 /// Function defined in Rust to be called from PetitScript
 #[derive(Clone)]

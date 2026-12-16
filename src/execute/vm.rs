@@ -27,7 +27,7 @@ use crate::{
     },
     value::{
         Function, Number,
-        function::{Captures2, FunctionInner},
+        function::{Captures, FunctionInner},
     },
 };
 use indexmap::IndexMap;
@@ -470,8 +470,7 @@ impl VirtualMachineState {
         arguments: Vec<Value>,
     ) -> RuntimeResult<()> {
         match function.inner() {
-            FunctionInner::User { .. } => todo!(),
-            FunctionInner::UserVm { id, captures, .. } => {
+            FunctionInner::User { id, captures, .. } => {
                 // Push a stack frame and unpack the args into it
                 let function = world.program.function(*id);
                 self.push_stack_frame(
@@ -586,7 +585,7 @@ impl VirtualMachineState {
             })
             .collect::<RuntimeResult<_>>()?;
 
-        Ok(Function::user_vm(function_id, name, captures))
+        Ok(Function::user(function_id, name, captures))
     }
 
     /// Look up a global value by its identifier
@@ -889,7 +888,7 @@ impl VirtualMachineState {
     fn push_stack_frame(
         &mut self,
         chunk_id: ChunkId,
-        captures: Option<Captures2>,
+        captures: Option<Captures>,
     ) {
         self.call_stack.push(StackFrame {
             captures: captures.unwrap_or_default(),
@@ -1074,7 +1073,7 @@ struct StackFrame {
     /// Captured values in a closure
     ///
     /// Capture values are stored separately from locals. Empty for modules.
-    captures: Captures2,
+    captures: Captures,
     /// Execution location within this chunk
     ///
     /// This serves as the instruction pointer for the VM. **There is no global

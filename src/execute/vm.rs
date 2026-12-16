@@ -355,7 +355,7 @@ impl VirtualMachineState {
             } => {
                 self.export_named(name.clone(), *slot)?;
             }
-            InstructionKind::ExtendString => self.extend_string()?,
+            InstructionKind::PackString { len } => self.pack_string(*len)?,
             InstructionKind::Free(n) => self.free(*n)?,
             InstructionKind::Import {
                 default,
@@ -548,17 +548,6 @@ impl VirtualMachineState {
         self.active_exports_mut()?
             .named
             .insert(identifier.into(), value);
-        Ok(())
-    }
-
-    /// Pop the top value, stringify it, and concate it onto the string
-    /// underneath
-    fn extend_string(&mut self) -> RuntimeResult<()> {
-        // This will generally use optimistic mutation
-        let source = self.pop_temp()?.to_string();
-        let target = self.pop_temp()?.try_into_string()?;
-        let target = target.concat(source);
-        self.push_temp(target.into());
         Ok(())
     }
 
@@ -805,6 +794,20 @@ impl VirtualMachineState {
         }
 
         self.push_temp(target.into());
+        Ok(())
+    }
+
+    /// Pop `len` values and concatenate them into a string, and push that
+    /// string back
+    ///
+    /// The lowest values will be at the *beginning* of the string.
+    fn pack_string(&mut self, len: usize) -> RuntimeResult<()> {
+        let values = self.pop_temp_n(len)?;
+        let mut joined = String::new();
+        for value in values {
+            joined.push_str(&value.to_string());
+        }
+        self.push_temp(joined.into());
         Ok(())
     }
 

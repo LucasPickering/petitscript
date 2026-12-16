@@ -1089,6 +1089,9 @@ impl Compile for TemplateLiteral {
         for chunk in &self.chunks {
             compiler.compile(chunk);
         }
+        compiler.push(InstructionKind::PackString {
+            len: self.chunks.len(),
+        });
         Ok(())
     }
 }
@@ -1098,7 +1101,6 @@ impl Compile for TemplateChunk {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        // Evaluate the chunk and push it
         match &self.kind {
             TemplateChunkKind::Literal(s) => {
                 compiler.push_literal(s.clone().into());
@@ -1107,8 +1109,6 @@ impl Compile for TemplateChunk {
                 compiler.compile(expression);
             }
         }
-        // Add it to the accumulator string
-        compiler.push(InstructionKind::ExtendString);
         Ok(())
     }
 }

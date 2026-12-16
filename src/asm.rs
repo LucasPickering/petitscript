@@ -475,17 +475,6 @@ pub(crate) enum InstructionKind {
         slot: Slot,
     },
 
-    /// Concate the active value onto the end of a string
-    ///
-    /// The source value will be stringified.
-    ///
-    /// # Temps
-    ///
-    /// Before: `[source, target (string)]`
-    ///
-    /// After: `[target (string)]`
-    ExtendString,
-
     /// Remove the top `n` values from the local stack
     ///
     /// The popped values are discarded.
@@ -636,6 +625,17 @@ pub(crate) enum InstructionKind {
         /// - No duplicates
         spreads: Box<[usize]>,
     },
+
+    /// Concatenate the top `len` values on the temp stack into a string
+    ///
+    /// Each value will be stringified.
+    ///
+    /// # Temps
+    ///
+    /// Before: `[value_0, ..., value_n]`
+    ///
+    /// After: `[value_0.toString() + ... + value_n.toString()]`
+    PackString { len: usize },
 
     /// Pop the active value from the temp stack
     ///

@@ -160,6 +160,14 @@ impl Source {
         &self.text
     }
 
+    /// Get an owned `Arc` to the source code
+    ///
+    /// Source code is preloaded during source creation, so this is cheap and
+    /// infallible.
+    pub fn text_arc(&self) -> Arc<str> {
+        Arc::clone(&self.text)
+    }
+
     /// Parse and compile this source code into a [`Program`]
     ///
     /// The returned program can be executed with

@@ -1,14 +1,6 @@
 //! Utilities for constructing ASTs programatically
 //!
 //! See example in the parent module.
-//!
-//! # Functions vs Methods
-//!
-//! Anything that creates a new AST node uses an associated function (e.g.
-//! [`Declaration::new`]). Combinator methods are only used to modify a node
-//! after creation (e.g. [`FunctionParameter::with_init`]).
-//!
-//! TODO that's not actually true, but it's aspirational ^
 
 use crate::{
     ast::{

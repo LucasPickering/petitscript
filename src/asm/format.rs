@@ -63,7 +63,6 @@ impl Display for Program {
                 (ChunkHeader::Module { id: *id }, chunk, Some(name))
             })
             .chain(self.functions.values().map(|function| {
-                // TODO print out captures
                 let header = ChunkHeader::Function {
                     id: function.id,
                     name: function.name.as_deref().map(Cow::Borrowed),

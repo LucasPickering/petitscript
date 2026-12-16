@@ -490,7 +490,4 @@ export const z = x * y;";
         assert_eq!(world.call(&native, [1]).unwrap(), true.into());
         assert_eq!(world.call(&bound, [] as [Value; 0]).unwrap(), "hi".into());
     }
-
-    // TODO test scoping
-    // TODO test ifs
 }

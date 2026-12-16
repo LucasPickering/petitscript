@@ -754,7 +754,7 @@ pub(crate) enum InstructionKind {
     ///
     /// After: `[value_0, ..., value_0]`
     UnpackObject {
-        /// TODO
+        /// Number of properties to pop from the stack
         len: usize,
         /// If `true`, collect all extra properties and push them as an
         /// additional object at the *bottom*

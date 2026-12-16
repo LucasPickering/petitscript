@@ -57,8 +57,7 @@ pub fn parse(source: Source) -> Result<Ast, ParseErrors> {
 /// given source table.
 fn parse_module(context: &mut ParseContext) -> Module {
     let source = context.current_source();
-    // TODO don't clone
-    let source_code = source.text().to_owned();
+    let source_code = source.text_arc();
 
     // Parse via oxc
     let source_type = source
@@ -76,7 +75,6 @@ fn parse_module(context: &mut ParseContext) -> Module {
 
     // Check for errors
     if !diagnostics.is_empty() {
-        // TODO explain why we map from oxc to miette
         context.errors.extend(
             diagnostics
                 .into_iter()
@@ -97,7 +95,12 @@ fn parse_module(context: &mut ParseContext) -> Module {
 struct ParseContext {
     /// The source of the module currently being parsed
     current_source_id: SourceId,
-    /// TODO explain error collection
+    /// Collected errors
+    ///
+    /// The parser collects errors as it goes. It parses as much of the program
+    /// as possible before returning and can return an incomplete AST. If there
+    /// are any errors in this list after the parse is done, then the parsing
+    /// failed and the AST should *not* be used.
     errors: Vec<ParseError>,
     /// Next node ID to hand out
     ///

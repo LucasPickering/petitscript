@@ -4,7 +4,6 @@ mod scope;
 pub mod vm;
 
 pub use scope::{GlobalEnvironment, Prototype};
-pub use vm::VirtualMachine;
 
 #[cfg(feature = "serde")]
 use crate::error::ValueError;
@@ -12,6 +11,7 @@ use crate::{
     Engine,
     asm::Program,
     error::{DuplicateAppData, RuntimeError, RuntimeErrorKind, UnknownAppData},
+    execute::vm::VirtualMachine,
     name::NativeModuleName,
     value::{FromPetitArgs, IntoPetitResult, Value, function::Function},
 };

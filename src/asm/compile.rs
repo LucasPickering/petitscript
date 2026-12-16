@@ -37,12 +37,10 @@ pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
         // Split chunks into module vs function
         let (modules, functions) = compiler.compiled.into_values().fold(
             (IndexMap::new(), IndexMap::new()),
-            |(mut modules, mut functions), todo| {
-                match todo {
-                    CompilationUnit::Module {
-                        id, state: fred, ..
-                    } => {
-                        modules.insert(id, fred.chunk);
+            |(mut modules, mut functions), unit| {
+                match unit {
+                    CompilationUnit::Module { id, state, .. } => {
+                        modules.insert(id, state.chunk);
                     }
                     CompilationUnit::Function {
                         id,
@@ -50,7 +48,7 @@ pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
                         name,
                         arity,
                         rest,
-                        state: fred,
+                        state,
                         ..
                     } => {
                         // Finalize the function
@@ -60,7 +58,7 @@ pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
                             arity,
                             rest,
                             captures,
-                            chunk: fred.chunk,
+                            chunk: state.chunk,
                         };
                         functions.insert(id, function);
                     }
@@ -296,18 +294,18 @@ impl<'ast> Compiler<'ast> {
         identifier: &IdentifierNode,
     ) -> Result<(), ParseErrorKind> {
         // If the identifier already exists *at the same scope*, that's illegal
-        let todo = self.unit_state_mut();
-        if todo.locals.iter().any(|l| {
+        let state = self.unit_state_mut();
+        if state.locals.iter().any(|l| {
             l.identifier == identifier.identifier
-                && l.scope == todo.current_scope
+                && l.scope == state.current_scope
         }) {
             Err(ParseErrorKind::DuplicateBinding {
                 identifier: identifier.identifier.clone(),
             })
         } else {
-            todo.locals.push(Local {
+            state.locals.push(Local {
                 identifier: identifier.identifier.clone(),
-                scope: todo.current_scope,
+                scope: state.current_scope,
             });
             Ok(())
         }
@@ -582,8 +580,8 @@ impl CompilationUnit {
 
     fn state(&self) -> &CompilationUnitState {
         match self {
-            CompilationUnit::Function { state: fred, .. }
-            | CompilationUnit::Module { state: fred, .. } => fred,
+            CompilationUnit::Function { state, .. }
+            | CompilationUnit::Module { state, .. } => state,
         }
     }
 }

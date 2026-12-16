@@ -7,8 +7,6 @@ mod scope;
 pub mod vm;
 
 pub use scope::{GlobalEnvironment, Prototype};
-// Only expose the VM for debuggery
-#[cfg(feature = "unstable-debug")]
 pub use vm::VirtualMachine;
 
 #[cfg(feature = "serde")]
@@ -17,7 +15,7 @@ use crate::{
     Engine,
     asm::Program,
     error::{DuplicateAppData, RuntimeError, RuntimeErrorKind, UnknownAppData},
-    execute::fiber::{Fiber, Location},
+    execute::fiber::Fiber,
     name::NativeModuleName,
     value::{FromPetitArgs, IntoPetitResult, Value, function::Function},
 };
@@ -114,7 +112,6 @@ impl World {
     }
 
     /// Spawn a new [`VirtualMachine`] to execute this program
-    #[cfg(feature = "unstable-debug")]
     pub fn spawn(&self) -> VirtualMachine {
         VirtualMachine::new(self.clone())
     }
@@ -129,7 +126,7 @@ impl World {
     /// Return an error if the execution fails. See [`RuntimeError`] for
     /// possible errors.
     pub fn run(&self) -> Result<Exports, RuntimeError> {
-        vm::VirtualMachine::run(self.clone())
+        self.spawn().run()
     }
 
     /// Call a function that originated from this world
@@ -145,11 +142,9 @@ impl World {
         function: &Function,
         arguments: impl IntoIterator<Item = impl Into<Value>>,
     ) -> Result<Value, RuntimeError> {
-        // Exporting is NOT allowed here, because we're not in the root scope
-        let mut fiber =
-            Fiber::new(Arc::clone(&self.engine.globals), self, false);
-        let arguments = arguments.into_iter().map(Into::into).collect();
-        function.call(&mut fiber, Location::Native, arguments)
+        let vm = self.spawn();
+        let arguments: Vec<_> = arguments.into_iter().map(Into::into).collect();
+        vm.call(function, arguments)
     }
 
     /// Create a new fiber to execute a module
@@ -321,6 +316,22 @@ impl Exports {
         self.named
             .insert(name.clone(), Function::native(name, function).into());
     }
+
+    /// TODO
+    ///
+    /// # Panics
+    ///
+    /// Panic if any of the given names are not in the exports.
+    pub fn into_named<const N: usize>(
+        mut self,
+        names: [&str; N],
+    ) -> [Value; N] {
+        names.map(|name| {
+            self.named
+                .swap_remove(name)
+                .unwrap_or_else(|| panic!("unknown export `{name}`"))
+        })
+    }
 }
 
 impl Display for Exports {
@@ -373,4 +384,122 @@ impl AppData {
             }),
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Engine, Program};
+    use std::sync::LazyLock;
+    use test_case::test_case;
+
+    static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
+
+    /// Test expression evaluation
+    #[test_case("true", true; "literal boolean")]
+    #[test_case("3", 3; "literal number")]
+    #[test_case("[1, ...[2, 3]]", [1, 2, 3]; "literal array")]
+    #[test_case(
+        "({ a: 1, b: [2, 3], ...{ c: 'asdf' } })",
+        [("a", Value::from(1)), ("b", [2, 3].into()), ("c", "asdf".into())];
+        "literal object"
+    )]
+    #[test_case("1 + 2", 3; "add")]
+    #[test_case("1 - 2", -1; "subtract")]
+    #[test_case("1 * 2", 2; "multiply")]
+    #[test_case("4 / 2", 2; "divide")]
+    #[test_case("15 % 4", 3; "modulus")]
+    fn expression(expression_source: &str, expected: impl Into<Value>) {
+        let program =
+            Program::parse(format!("export default {expression_source};"))
+                .unwrap();
+        let world = ENGINE.instantiate(program);
+        let exports = world.run().unwrap();
+        assert_eq!(exports.default.unwrap(), expected.into());
+    }
+
+    /// Test statement execution
+    #[test_case("const x = 3; export default x;", 3; "declaration")]
+    #[test_case(
+        "const [a, b, , ...rest] = [1, 2, 3, 4, 5]; \
+        export default { a, b, rest };",
+        [("a", Value::from(1)), ("b", 2.into()), ("rest", [4, 5].into())];
+        "array binding"
+    )]
+    #[test_case(
+        // init expression applies if the undefined is explicit or implied
+        "const [a=1, b=2, c] = [undefined]; export default { a, b, c };",
+        [("a", 1.into()), ("b", 2.into()), ("c", Value::Undefined)];
+        "array binding short"
+    )]
+    #[test_case(
+        "const [a, b] = [1, 2, 3]; export default { a, b };",
+        [("a", 1), ("b", 2)];
+        "array binding long"
+    )]
+    #[test_case(
+        "const {a, b, ...rest} = {a: 1, b: 2, c: 3}; \
+        export default { a, b, rest };",
+        [("a", Value::from(1)), ("b", 2.into()), ("rest", [("c", 3)].into())];
+        "object binding"
+    )]
+    #[test_case(
+        // init expression applies if the undefined is explicit or implied
+        "const {a=1, b=2, c} = {a: undefined}; \
+        export default { a, b, c };",
+        [("a", 1.into()), ("b", 2.into()), ("c", Value::Undefined)];
+        "object binding missing"
+    )]
+    #[test_case(
+        "const {a, b} = {a: 1, b: 2, c: 3}; export default { a, b };",
+        [("a", 1), ("b", 2)];
+        "object binding extra"
+    )]
+    fn statement(source: &str, expected: impl Into<Value>) {
+        let program = Program::parse(source).unwrap();
+        let world = ENGINE.instantiate(program);
+        let exports = world.run().unwrap();
+        assert_eq!(exports.default.unwrap(), expected.into());
+    }
+
+    #[test]
+    fn export_named() {
+        let source = "
+export const x = 3, y = 4;
+export const z = x * y;";
+        let program = Program::parse(source).unwrap();
+        let world = ENGINE.instantiate(program);
+        let exports = world.run().unwrap();
+        assert_eq!(exports, Exports::named([("x", 3), ("y", 4), ("z", 12)]));
+    }
+
+    /// Spawn a VM to call a function directly
+    #[test]
+    fn call_direct() {
+        let program = Program::parse(
+            "
+            export function local(...args) {
+                return args;
+            }
+            export const native = Boolean;
+            export const bound = ' hi '.trim;
+            ",
+        )
+        .unwrap();
+        let world = ENGINE.instantiate(program);
+        let exports = world.run().unwrap();
+
+        // Try each function kind
+        let [local, native, bound] =
+            exports.into_named(["local", "native", "bound"]);
+        let local = local.try_into_function().unwrap();
+        let native = native.try_into_function().unwrap();
+        let bound = bound.try_into_function().unwrap();
+        assert_eq!(world.call(&local, [1, 2, 3]).unwrap(), [1, 2, 3].into());
+        assert_eq!(world.call(&native, [1]).unwrap(), true.into());
+        assert_eq!(world.call(&bound, [] as [Value; 0]).unwrap(), "hi".into());
+    }
+
+    // TODO test scoping
+    // TODO test ifs
 }

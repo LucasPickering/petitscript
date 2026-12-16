@@ -46,26 +46,48 @@ pub struct VirtualMachine {
 }
 
 impl VirtualMachine {
-    /// Spawn a new virtual machine that can execute the given program
+    /// Spawn a new virtual machine that can execute the given world's program
     pub(crate) fn new(world: World) -> Self {
         Self {
-            state: VirtualMachineState::new(world.program.root_module_id()),
+            state: VirtualMachineState::new(),
             world,
         }
     }
 
-    /// Execute the given world's program to completion
+    /// Execute the VM from the root module entrypoint to completion
     ///
     /// Return the exports from the root module.
-    pub(crate) fn run(world: World) -> Result<Exports, RuntimeError> {
-        let mut vm = VirtualMachine::new(world);
-        vm.execute_all()?;
-        let exports = vm
+    pub(crate) fn run(mut self) -> Result<Exports, RuntimeError> {
+        let root_module_id = self.world.program.root_module_id();
+        // Prime it with the root module
+        self.state.push_stack_frame(root_module_id.into(), None);
+
+        self.execute_all()?;
+        let exports = self
             .state
             .exports
-            .remove(&vm.world.program.root_module_id())
+            .remove(&self.world.program.root_module_id())
             .unwrap_or_default();
         Ok(exports)
+    }
+
+    /// Call the given function in this VM
+    ///
+    /// Return the function's return value. This requires that the function was
+    /// created in the same world as this VM.
+    pub(crate) fn call(
+        mut self,
+        function: &Function,
+        arguments: Vec<Value>,
+    ) -> Result<Value, RuntimeError> {
+        // Prep the stack with the function call. If the function is native,
+        // the call stack will still be empty so the execute_all() does nothing.
+        self.state
+            .call(&self.world, function, arguments)
+            .map_err(|error| self.map_error(error))?;
+        self.execute_all()?;
+        // Return value is sitting on the temp stack
+        self.state.pop_temp().map_err(|error| self.map_error(error))
     }
 
     /// Execute to termination
@@ -86,16 +108,13 @@ impl VirtualMachine {
     /// fails.
     pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
         let world = &self.world;
-        self.state.execute_next(world).map_err(|error| {
-            let error = RuntimeError {
-                error,
-                sources: world.program.sources().clone(),
-                trace: self.state.stack_trace(world),
-            };
-            // Clear the call stack to force termination
-            self.state.call_stack.clear();
-            error
-        })
+        self.state
+            .execute_next(world)
+            .map_err(|error| self.map_error(error))
+            .inspect_err(|_| {
+                // Clear the call stack to force termination
+                self.state.call_stack.clear();
+            })
     }
 
     /// Has the VM stopped running?
@@ -104,6 +123,15 @@ impl VirtualMachine {
     /// error. Once this is `true`, subsequent executions will do nothing.
     pub fn is_terminated(&self) -> bool {
         self.state.is_terminated()
+    }
+
+    /// Attach context to a runtime error
+    fn map_error(&self, error: RuntimeErrorKind) -> RuntimeError {
+        RuntimeError {
+            error,
+            sources: self.world.program.sources().clone(),
+            trace: self.state.stack_trace(&self.world),
+        }
     }
 }
 
@@ -173,9 +201,11 @@ struct VirtualMachineState {
     ///
     /// # Invariants
     ///
-    /// - Always contains at least one *module* frame while the program is
-    ///   running. The bottom frame is always the root module. Once the stack
-    ///   is empty, the program terminates.
+    /// - *After initialization*, always contains at least one frame while the
+    ///   program is running. The bottom frame is the entrypoint chunk. For
+    ///   normal execution, this is the root module. For direct function calls,
+    ///   it's the entrypoint frame. Once the stack is empty, the program
+    ///   terminates.
     call_stack: Vec<StackFrame>,
     /// Exported values for each module
     ///
@@ -219,17 +249,14 @@ struct VirtualMachineState {
 }
 
 impl VirtualMachineState {
-    fn new(root_module_id: ModuleId) -> Self {
-        let mut state = Self {
+    fn new() -> Self {
+        Self {
             call_stack: vec![],
             exports: HashMap::new(),
             // I picked some arbitrary defaults
             local_stack: Vec::with_capacity(128),
             temp_stack: Vec::with_capacity(16),
-        };
-        // Start with an initial frame for the root module
-        state.push_stack_frame(root_module_id.into(), None);
-        state
+        }
     }
 
     /// Execute the instruction under the program counter
@@ -249,7 +276,12 @@ impl VirtualMachineState {
 
         // If the PC wasn't modified (i.e. it wasn't a jump), advance it
         // automatically
-        let frame = self.active_frame_mut()?;
+        let Ok(frame) = self.active_frame_mut() else {
+            // If the stack is empty, then we just finished the root frame of
+            // a direct call. We can bail out early
+            return Ok(());
+        };
+
         if frame.instruction_pointer == old_pc {
             frame.instruction_pointer += 1;
         }
@@ -290,7 +322,11 @@ impl VirtualMachineState {
             InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator)?;
             }
-            InstructionKind::Call => self.call(world)?,
+            InstructionKind::Call => {
+                let function = self.pop_temp()?.try_into_function()?;
+                let arguments = self.pop_temp()?.try_into_array()?.into_vec();
+                self.call(world, &function, arguments)?;
+            }
             InstructionKind::Declare => self.declare()?,
             InstructionKind::ExportDefault => self.export_default()?,
             InstructionKind::ExportNamed {
@@ -421,11 +457,18 @@ impl VirtualMachineState {
         Ok(())
     }
 
-    /// Call a function
+    /// Initialize invocation of a function
     ///
-    /// The args should be the active value with the function right under that.
-    fn call(&mut self, world: &World) -> RuntimeResult<()> {
-        let function = self.pop_temp()?.try_into_function()?;
+    /// This safe to call while the VM is uninitialized. For user functions, it
+    /// will prep the call stack without running any of the function's code.
+    /// For native/bound functions, it will just call the function and push its
+    /// return value to the temp stack.
+    fn call(
+        &mut self,
+        world: &World,
+        function: &Function,
+        arguments: Vec<Value>,
+    ) -> RuntimeResult<()> {
         match function.inner() {
             FunctionInner::User { .. } => todo!(),
             FunctionInner::UserVm { id, captures, .. } => {
@@ -435,18 +478,17 @@ impl VirtualMachineState {
                     function.id.into(),
                     Some(captures.clone()),
                 );
+                self.push_temp(arguments.into());
                 self.unpack_array(function.arity, function.rest)?;
             }
             // TODO make sure these are traced
             FunctionInner::Native { function, .. } => {
-                let arguments = self.pop_temp()?.try_into_array()?.into_vec();
                 let return_value = function.call(world, arguments)?;
                 self.push_temp(return_value);
             }
             FunctionInner::Bound {
                 function, receiver, ..
             } => {
-                let arguments = self.pop_temp()?.try_into_array()?.into_vec();
                 let return_value =
                     function.call(world, Value::clone(receiver), arguments)?;
                 self.push_temp(return_value);
@@ -780,7 +822,6 @@ impl VirtualMachineState {
     /// Panic if there are fewer than `n` values in the current frame.
     fn pop_temp_n(&mut self, n: usize) -> RuntimeResult<Drain<'_, Value>> {
         let len = self.temp_stack.len();
-        // TODO replace assert w/ error check
         if n <= len {
             Ok(self.temp_stack.drain((len - n)..))
         } else {
@@ -897,8 +938,14 @@ impl VirtualMachineState {
         // Return value is in the active place. We don't need to move it because
         // the temp stack isn't framed.
         self.pop_stack_frame()?;
-        // We left the IP pointing to the CALL/IMPORT; increment past that
-        self.active_frame_mut()?.instruction_pointer += 1;
+
+        // We left the IP pointing to the CALL/IMPORT; increment past that. If
+        // this was a direct function call (via World::call), then the root
+        // function won't have a parent frame so we can skip this.
+        if let Ok(frame) = self.active_frame_mut() {
+            frame.instruction_pointer += 1;
+        }
+
         Ok(())
     }
 
@@ -1058,94 +1105,3 @@ impl StackFrame {
 }
 
 type RuntimeResult<T> = Result<T, RuntimeErrorKind>;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Engine, Program};
-    use std::sync::LazyLock;
-    use test_case::test_case;
-
-    static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
-
-    /// Test expression evaluation
-    #[test_case("true", true; "literal boolean")]
-    #[test_case("3", 3; "literal number")]
-    #[test_case("[1, ...[2, 3]]", [1, 2, 3]; "literal array")]
-    #[test_case(
-        "({ a: 1, b: [2, 3], ...{ c: 'asdf' } })",
-        [("a", Value::from(1)), ("b", [2, 3].into()), ("c", "asdf".into())];
-        "literal object"
-    )]
-    #[test_case("1 + 2", 3; "add")]
-    #[test_case("1 - 2", -1; "subtract")]
-    #[test_case("1 * 2", 2; "multiply")]
-    #[test_case("4 / 2", 2; "divide")]
-    #[test_case("15 % 4", 3; "modulus")]
-    fn expression(expression_source: &str, expected: impl Into<Value>) {
-        let program =
-            Program::parse(format!("export default {expression_source};"))
-                .unwrap();
-        let world = ENGINE.instantiate(program);
-        let exports = world.run().unwrap();
-        assert_eq!(exports.default.unwrap(), expected.into());
-    }
-
-    /// Test statement execution
-    #[test_case("const x = 3; export default x;", 3; "declaration")]
-    #[test_case(
-        "const [a, b, , ...rest] = [1, 2, 3, 4, 5]; \
-        export default { a, b, rest };",
-        [("a", Value::from(1)), ("b", 2.into()), ("rest", [4, 5].into())];
-        "array binding"
-    )]
-    #[test_case(
-        // init expression applies if the undefined is explicit or implied
-        "const [a=1, b=2, c] = [undefined]; export default { a, b, c };",
-        [("a", 1.into()), ("b", 2.into()), ("c", Value::Undefined)];
-        "array binding short"
-    )]
-    #[test_case(
-        "const [a, b] = [1, 2, 3]; export default { a, b };",
-        [("a", 1), ("b", 2)];
-        "array binding long"
-    )]
-    #[test_case(
-        "const {a, b, ...rest} = {a: 1, b: 2, c: 3}; \
-        export default { a, b, rest };",
-        [("a", Value::from(1)), ("b", 2.into()), ("rest", [("c", 3)].into())];
-        "object binding"
-    )]
-    #[test_case(
-        // init expression applies if the undefined is explicit or implied
-        "const {a=1, b=2, c} = {a: undefined}; \
-        export default { a, b, c };",
-        [("a", 1.into()), ("b", 2.into()), ("c", Value::Undefined)];
-        "object binding missing"
-    )]
-    #[test_case(
-        "const {a, b} = {a: 1, b: 2, c: 3}; export default { a, b };",
-        [("a", 1), ("b", 2)];
-        "object binding extra"
-    )]
-    fn statement(source: &str, expected: impl Into<Value>) {
-        let program = Program::parse(source).unwrap();
-        let world = ENGINE.instantiate(program);
-        let exports = world.run().unwrap();
-        assert_eq!(exports.default.unwrap(), expected.into());
-    }
-
-    #[test]
-    fn export_named() {
-        let source = "
-export const x = 3, y = 4;
-export const z = x * y;";
-        let program = Program::parse(source).unwrap();
-        let world = ENGINE.instantiate(program);
-        let exports = world.run().unwrap();
-        assert_eq!(exports, Exports::named([("x", 3), ("y", 4), ("z", 12)]));
-    }
-
-    // TODO test scoping
-    // TODO test ifs
-}

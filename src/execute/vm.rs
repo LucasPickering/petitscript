@@ -26,10 +26,11 @@ use crate::{
         StackTraceFrame,
     },
     value::{
-        Array, Function, Number, Object,
+        Array, Function, Number,
         function::{Captures2, FunctionInner},
     },
 };
+use indexmap::IndexMap;
 use std::{collections::HashMap, vec::Drain};
 
 /// A stack-based virtual machine for executing a compiled PetitScript module
@@ -298,9 +299,6 @@ impl VirtualMachineState {
             } => {
                 self.export_named(name.clone(), *slot)?;
             }
-            InstructionKind::ExtendObject { spread } => {
-                self.extend_object(*spread)?;
-            }
             InstructionKind::ExtendString => self.extend_string()?,
             InstructionKind::Free(n) => self.free(*n)?,
             InstructionKind::Import {
@@ -318,6 +316,9 @@ impl VirtualMachineState {
             InstructionKind::LoadLocal { module } => self.load(*module),
             InstructionKind::PackArray { len, spreads } => {
                 self.pack_array(*len, spreads)?;
+            }
+            InstructionKind::PackObject { len, spreads } => {
+                self.pack_object(*len, spreads)?;
             }
             InstructionKind::PopTemp => {
                 self.pop_temp()?;
@@ -340,7 +341,6 @@ impl VirtualMachineState {
                 };
                 self.push_temp(value);
             }
-            InstructionKind::PushObject => self.push_temp(Object::new().into()),
             InstructionKind::PushReference(reference) => {
                 let value = self.reference(world, reference)?.clone();
                 self.push_temp(value);
@@ -478,32 +478,6 @@ impl VirtualMachineState {
         self.active_exports_mut()?
             .named
             .insert(identifier.into(), value);
-        Ok(())
-    }
-
-    /// Pop the property name and value, and insert them into the object
-    /// underneath
-    ///
-    /// If `spread` is `true`, this pops just a single value and spreads it
-    /// into the object.
-    fn extend_object(&mut self, spread: bool) -> RuntimeResult<()> {
-        // These will generally use optimistic mutation
-        let target = if spread {
-            let Ok(other) = self.pop_temp()?.try_into_object() else {
-                // For some reason, spreading a non-object value does nothing
-                // instead of erroring. In array literals, a non-array value
-                // errors. ¯\_(ツ)_/¯
-                return Ok(());
-            };
-            let target = self.pop_temp()?.try_into_object()?;
-            target.insert_all(other)
-        } else {
-            let value = self.pop_temp()?;
-            let property = self.pop_temp()?.try_into_string()?;
-            let target = self.pop_temp()?.try_into_object()?;
-            target.insert(property, value)
-        };
-        self.push_temp(target.into());
         Ok(())
     }
 
@@ -723,6 +697,41 @@ impl VirtualMachineState {
         Ok(())
     }
 
+    /// Pop a fixed number of values off the top of the stack and collect them
+    /// into an object, then push that object back
+    ///
+    /// # Panics
+    ///
+    /// Panic if there are `< len` values in the stack frame.
+    fn pack_object(
+        &mut self,
+        len: usize,
+        spreads: &[usize], // Indexes to ...spread
+    ) -> Result<(), RuntimeErrorKind> {
+        let mut target: IndexMap<String, Value> = IndexMap::new();
+
+        // Named properties consume two fields, spreads consume one
+        let mut name: Option<String> = None;
+        for (i, value) in self.pop_temp_n(len)?.enumerate() {
+            if spreads.contains(&i) {
+                // For some reason, spreading a non-object value does nothing
+                // instead of erroring. In array literals, a non-array value
+                // errors. ¯\_(ツ)_/¯
+                let object = value.try_into_object().unwrap_or_default();
+                target.extend(object);
+            } else if let Some(name) = name.take() {
+                // We have a name, this is the value
+                target.insert(name, value);
+            } else {
+                // This is the property name
+                name = Some(value.to_string().into());
+            }
+        }
+
+        self.push_temp(target.into());
+        Ok(())
+    }
+
     /// Get the active temp value without moving it
     ///
     /// # Errors
@@ -760,7 +769,8 @@ impl VirtualMachineState {
     /// Remove `n` elements from the top of the temp stack
     ///
     /// Return the values **bottom-to-top**. The former active value will be
-    /// the *last* value in the returned iterator.
+    /// the *last* value in the returned iterator. The returned iterator will
+    /// always yield exactly `n` elements.
     ///
     /// # Panics
     ///
@@ -1046,7 +1056,8 @@ mod tests {
     /// Test statement execution
     #[test_case("const x = 3; export default x;", 3; "declaration")]
     #[test_case(
-        "const [a, b, , ...rest] = [1, 2, 3, 4, 5]; export default { a, b, rest };",
+        "const [a, b, , ...rest] = [1, 2, 3, 4, 5]; \
+        export default { a, b, rest };",
         [("a", Value::from(1)), ("b", 2.into()), ("rest", [4, 5].into())];
         "array binding"
     )]

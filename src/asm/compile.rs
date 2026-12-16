@@ -931,6 +931,7 @@ fn compile_array<'ast>(
     // For [1, ...[2, 3]], generate something like:
     //
     // PUSH_LITERAL literal=1
+    // ; inner array
     // PUSH_LITERAL literal=2
     // PUSH_LITERAL literal=3
     // PACK_ARRAY len=2 spreads=[]
@@ -964,50 +965,62 @@ impl Compile for ObjectLiteral {
         // build it one property at a time.
         // For {a: 1, ...{b: 2}}, generate something like:
         //
-        // PUSH_OBJECT
         // PUSH_LITERAL literal="a"
         // PUSH_LITERAL literal=1
-        // INSERT_OBJECT spread=false
-        // PUSH_OBJECT
+        // ; inner object
         // PUSH_LITERAL literal="b"
         // PUSH_LITERAL literal=2
-        // INSERT_OBJECT spread=false
+        // PACK_OBJECT len=2 spreads=[]
         // ; {b: 2} <- active
-        // ; {a: 1}
-        // INSERT_OBJECT spread=true
+        // ; 1
+        // ; "a"
+        // PACK_OBJECT len=3 spreads=[2]
         // ; {a: 1, b: 2} <- active
 
-        compiler.push(InstructionKind::PushObject);
-
         // Evaluate each property
+        let mut len = 0;
+        let mut spreads = Vec::new();
         for property in &self.properties {
             compiler.compile(property);
+            // Count the number of pushed VALUES (not properties)
+            match &property.kind {
+                ObjectPropertyKind::Property { .. } => len += 2,
+                ObjectPropertyKind::Spread(_) => {
+                    spreads.push(len);
+                    len += 1;
+                }
+            }
         }
+        compiler.push(InstructionKind::PackObject {
+            len,
+            spreads: spreads.into(),
+        });
 
         Ok(())
     }
 }
 
 impl Compile for ObjectProperty {
+    /// Push an object literal property onto the temp stack
+    ///
+    /// If this is a named property, push the property name then value. If it's
+    /// a spread, push just the one value.
     fn compile<'ast>(
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        let spread = match &self.kind {
+        match &self.kind {
             ObjectPropertyKind::Property {
                 property,
                 expression,
             } => {
                 compiler.compile(property);
                 compiler.compile(expression);
-                false
             }
             ObjectPropertyKind::Spread(expression) => {
                 compiler.compile(expression);
-                true
             }
-        };
-        compiler.push(InstructionKind::ExtendObject { spread });
+        }
         Ok(())
     }
 }

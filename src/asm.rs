@@ -465,26 +465,6 @@ pub(crate) enum InstructionKind {
         slot: Slot,
     },
 
-    /// Insert a property into an object
-    ///
-    /// The spread value *should* be a an object. Any other value type will
-    /// do nothing.
-    ///
-    /// # Temps
-    ///
-    /// ## Before
-    ///
-    /// If `spread` is `true`:
-    ///
-    /// Before: `[object (object), target (object)]`
-    ///
-    /// If `spread` is `false`:
-    ///
-    /// Before: `[value, name (string), target (object)]`
-    ///
-    /// After: `[target (object)]`
-    ExtendObject { spread: bool },
-
     /// Concate the active value onto the end of a string
     ///
     /// The source value will be stringified.
@@ -597,10 +577,42 @@ pub(crate) enum InstructionKind {
     PackArray {
         /// Number of elements to collect and pack
         len: usize,
-        /// Index of the elements that are `...spread` into the array literal
+        /// Index of the elements that are `...spread` into the array
         ///
         /// Each spread element must be an array value. Its elements will be
         /// concatenated onto the end of the target array.
+        ///
+        /// # Invariants
+        ///
+        /// - Each index is `< len`
+        /// - No duplicates
+        spreads: Box<[usize]>,
+    },
+
+    /// Pop a fixed number of values from the stack and collect them into an
+    /// an object
+    ///
+    /// Always pops exactly `len` values from the stack. Panics if not enough
+    /// values are available.
+    ///
+    /// # Temps
+    ///
+    /// Before: `[name_0, value_0, ..., name_n, value_n]`
+    /// After: `[{name_0: value_0, ..., name_n: value_n} (object)]`
+    PackObject {
+        /// Number of *values* to collect and pack
+        ///
+        /// Each named property pops two values (name+value). Each spread
+        /// property (`{...obj}`) only pops one.
+        len: usize,
+        /// Index of the values that are `...spread` into the object
+        ///
+        /// These are the indexes of the *values*, not the properties. If a
+        /// literal has 3 named properties followed by a `...spread`, the index
+        /// of that spread will be 6, not 3.
+        ///
+        /// Unlike [`Self::PackArray`], this does *not* error if a spread value
+        /// is not an object. Anything other than an object is treated as `{}`.
         ///
         /// # Invariants
         ///
@@ -656,14 +668,6 @@ pub(crate) enum InstructionKind {
     /// Before: `[]`
     /// After: `[value]`
     PushLiteral(Literal),
-
-    /// Push an empty object onto the stack
-    ///
-    /// # Temps
-    ///
-    /// Before: `[]`
-    /// After: `[{} (object)]`
-    PushObject,
 
     /// Copy the value pointed to by a reference into the active slot
     ///

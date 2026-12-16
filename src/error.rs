@@ -250,6 +250,13 @@ pub enum ParseErrorKind {
     #[error("`export` can only be used at the top level of a module")]
     IllegalExport,
 
+    /// Attempted to import from a module that has no import root
+    #[error(
+        "local module imports not allowed in raw sources by default; \
+        use Source::raw_at to provide an import root directory"
+    )]
+    IllegalImport,
+
     /// Attempted to import a module with an unrecognized file extension
     #[error(
         "unsupported extension for imported module at path {path}. \

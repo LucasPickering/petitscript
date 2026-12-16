@@ -464,7 +464,10 @@ fn resolve_module(
         });
     }
 
-    let path = parent_source.import_root().join(path);
+    let Some(import_root) = parent_source.import_root() else {
+        return Err(ParseErrorKind::IllegalImport);
+    };
+    let path = import_root.join(path);
 
     // Ensure the path is a file with a supported extension
     if path

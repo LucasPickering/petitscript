@@ -8,7 +8,6 @@ use crate::{
 use normalize_path::NormalizePath;
 use std::{
     collections::HashMap,
-    env,
     fmt::{self, Debug, Display},
     fs,
     ops::Range,
@@ -54,6 +53,10 @@ pub struct Source {
 
 impl Source {
     /// Load source code from a file
+    ///
+    /// # Errors
+    ///
+    /// Error if the file can't be read from.
     pub fn file(path: impl AsRef<Path>) -> Result<Self, SourceError> {
         let path = path.as_ref();
         let text = fs::read_to_string(path).map_err(|error| SourceError {
@@ -73,11 +76,30 @@ impl Source {
     }
 
     /// Read source code from a string
+    ///
+    /// By default, raw source cannot import local modules because there is
+    /// no path to load modules relative to. To provide an import root path
+    /// (e.g. the current working directory), use [`Self::raw_at`].
     pub fn raw(text: impl Into<Arc<str>>) -> Self {
         let text = text.into();
         let line_starts = Self::build_line_starts(&text);
         Self {
-            kind: SourceKind::String,
+            kind: SourceKind::String { import_root: None },
+            text,
+            line_starts,
+        }
+    }
+
+    /// Read source code from a string and an import root
+    ///
+    /// This raw source allows local module imports.
+    pub fn raw_at(text: impl Into<Arc<str>>, import_root: PathBuf) -> Self {
+        let text = text.into();
+        let line_starts = Self::build_line_starts(&text);
+        Self {
+            kind: SourceKind::String {
+                import_root: Some(import_root),
+            },
             text,
             line_starts,
         }
@@ -104,7 +126,7 @@ impl Source {
     /// readable rather than specific.
     pub fn name(&self) -> &str {
         match &self.kind {
-            SourceKind::String => "<source>",
+            SourceKind::String { .. } => "<source>",
             SourceKind::File { name, .. } => name,
         }
     }
@@ -114,7 +136,7 @@ impl Source {
     /// Return `None` if the source isn't a file.
     pub fn path(&self) -> Option<&Path> {
         match &self.kind {
-            SourceKind::String => None,
+            SourceKind::String { .. } => None,
             SourceKind::File { path, .. } => Some(path),
         }
     }
@@ -123,14 +145,10 @@ impl Source {
     ///
     /// For file sources, this is the source's parent directory. For raw
     /// sources, it's the current working directory.
-    pub fn import_root(&self) -> PathBuf {
+    pub fn import_root(&self) -> Option<PathBuf> {
         match &self.kind {
-            SourceKind::String => {
-                env::current_dir().expect("TODO handle error")
-            }
-            SourceKind::File { path, .. } => {
-                path.parent().expect("TODO handle error").to_owned()
-            }
+            SourceKind::String { import_root } => import_root.clone(),
+            SourceKind::File { path, .. } => path.parent().map(Path::to_owned),
         }
     }
 
@@ -207,7 +225,13 @@ impl From<String> for Source {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SourceKind {
     /// Source code from a string
-    String,
+    String {
+        /// Path to which imports are relative
+        ///
+        /// If `None` (the default), local imports are disallowed in this
+        /// source.
+        import_root: Option<PathBuf>,
+    },
     /// Source code loaded from a file
     File {
         /// Descriptive name derived from the path

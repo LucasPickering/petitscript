@@ -114,14 +114,14 @@ fn get_psm_output(
 ) -> io::Result<Box<dyn Write>> {
     if let Some(output) = output {
         // If output is a directory, infer the file name
-        let output = if fs::metadata(&output)?.is_dir()
+        let path = if fs::metadata(&output).is_ok_and(|meta| meta.is_dir())
             && let Some(stem) = input.file_stem().and_then(OsStr::to_str)
         {
             output.join(format!("{stem}.{ASSEMBLY_EXTENSION}"))
         } else {
             output
         };
-        Ok(Box::new(File::create(output)?))
+        Ok(Box::new(File::create(path)?))
     } else {
         Ok(Box::new(io::stdout()))
     }

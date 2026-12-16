@@ -88,6 +88,19 @@ impl Function {
     }
 }
 
+#[cfg(feature = "unstable-debug")]
+impl Function {
+    /// Get the closures's captured values
+    ///
+    /// Return `None` for native/bound functions.
+    pub fn captures(&self) -> Option<&[NamedValue]> {
+        match &*self.0 {
+            FunctionInner::User { captures, .. } => Some(captures),
+            FunctionInner::Native { .. } | FunctionInner::Bound { .. } => None,
+        }
+    }
+}
+
 impl Display for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = match self.inner() {

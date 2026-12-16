@@ -21,8 +21,8 @@ use dap::{
 };
 use petitscript::{
     Engine, Exports, Program, Source, Value,
-    debug::{InstructionPointer, NamedValue, SourceId, VirtualMachine},
-    value::Number,
+    debug::{InstructionPointer, SourceId, VirtualMachine},
+    value::{Array, Function, Number, Object},
 };
 use std::{
     collections::HashMap,
@@ -488,65 +488,151 @@ impl Debuggee {
     }
 
     /// Load a variable set
-    fn variables(&self, arguments: &VariablesArguments) -> VariablesResponse {
-        fn value_to_variable(name: String, value: Value) -> Variable {
-            Variable {
-                name,
-                value: format!("{value}"),
-                type_field: Some(value.type_().to_string()),
-                // TODO allow digging into arrays/objects
-                ..Default::default()
-            }
-        }
-
-        fn values_to_variables(values: &[NamedValue]) -> Vec<Variable> {
-            values
-                .iter()
-                .map(|value| {
-                    value_to_variable(
-                        value.identifier.to_string(),
-                        value.value.clone(),
-                    )
-                })
-                .collect()
-        }
-
+    fn variables(
+        &mut self,
+        arguments: &VariablesArguments,
+    ) -> VariablesResponse {
         // TODO check other args: filter/start/count/format
         let variables = self
             .suspension
             .variables
             .get(&arguments.variables_reference)
+            .cloned()
             .map(|pointer| match pointer {
+                VariablesPointer::Array(array) => to_variables(
+                    &mut self.suspension,
+                    array
+                        .iter()
+                        .enumerate()
+                        .map(|(i, element)| (i.to_string(), element)),
+                ),
                 VariablesPointer::Captures { frame_id } => {
-                    let values = self
+                    // Captures accessible on a frame
+                    let captures = self
                         .vm
                         .frame_captures(frame_id.to_index())
                         .unwrap_or_default();
-                    values_to_variables(values)
+                    to_variables(
+                        &mut self.suspension,
+                        captures.iter().map(|value| {
+                            (value.identifier.to_string(), &value.value)
+                        }),
+                    )
+                }
+                VariablesPointer::Function(function) => {
+                    // Captures accessible on a function value
+                    let captures = function.captures().unwrap_or_default();
+                    to_variables(
+                        &mut self.suspension,
+                        captures.iter().map(|value| {
+                            (value.identifier.to_string(), &value.value)
+                        }),
+                    )
                 }
                 VariablesPointer::Locals { frame_id } => {
-                    let values = self.vm.frame_locals(frame_id.to_index());
-                    values_to_variables(values)
+                    let locals = self.vm.frame_locals(frame_id.to_index());
+                    to_variables(
+                        &mut self.suspension,
+                        locals.iter().map(|value| {
+                            (value.identifier.to_string(), &value.value)
+                        }),
+                    )
                 }
-                VariablesPointer::Temps => self
-                    .vm
-                    .temps()
-                    .iter()
-                    .rev() // Put the top value first
-                    .enumerate()
-                    .map(|(i, value)| {
-                        let name = if i == 0 {
-                            "active".into()
-                        } else {
-                            format!("-{i}")
-                        };
-                        value_to_variable(name, value.clone())
-                    })
-                    .collect(),
+                VariablesPointer::Object(object) => to_variables(
+                    &mut self.suspension,
+                    object.iter().map(|(name, value)| (name.clone(), value)),
+                ),
+                VariablesPointer::Temps => to_variables(
+                    &mut self.suspension,
+                    self.vm
+                        .temps()
+                        .iter()
+                        .rev() // Put the top value first
+                        .enumerate()
+                        .map(|(i, value)| {
+                            let name = if i == 0 {
+                                "active".into()
+                            } else {
+                                format!("-{i}")
+                            };
+                            (name, value)
+                        }),
+                ),
             })
             .unwrap_or_default();
         VariablesResponse { variables }
     }
+}
+
+/// Map a single value to a debug variable
+///
+/// If the value is inspectable, insert it into the variables reference map.
+fn value_to_variable(
+    suspension: &mut Suspension,
+    name: String,
+    value: &Value,
+) -> Variable {
+    let value_string = format!("{value}");
+    let type_field = Some(value.type_().to_string());
+
+    // Some value types are drillable
+    match value {
+        Value::Array(array) => {
+            let variables_reference = suspension
+                .insert_variables(VariablesPointer::Array(array.clone()));
+            Variable {
+                name,
+                value: value_string,
+                type_field,
+                variables_reference,
+                indexed_variables: Some(array.len() as i64),
+                ..Default::default()
+            }
+        }
+        Value::Object(object) => {
+            let variables_reference = suspension
+                .insert_variables(VariablesPointer::Object(object.clone()));
+            Variable {
+                name,
+                value: value_string,
+                type_field,
+                variables_reference,
+                named_variables: Some(object.len() as i64),
+                ..Default::default()
+            }
+        }
+        // Only user functions can be inspected
+        Value::Function(function)
+            if let Some(captures) = function.captures() =>
+        {
+            let variables_reference = suspension
+                .insert_variables(VariablesPointer::Function(function.clone()));
+            Variable {
+                name,
+                value: value_string,
+                type_field,
+                variables_reference,
+                named_variables: Some(captures.len() as i64),
+                ..Default::default()
+            }
+        }
+        _ => Variable {
+            name,
+            value: value_string,
+            type_field,
+            ..Default::default()
+        },
+    }
+}
+
+/// Map a list of named values to debug variables
+fn to_variables<'a>(
+    suspension: &mut Suspension,
+    values: impl Iterator<Item = (String, &'a Value)>,
+) -> Vec<Variable> {
+    values
+        .map(|(name, value)| value_to_variable(suspension, name, value))
+        .collect()
 }
 
 /// State that gets invalidated whenever the VM unpauses
@@ -555,8 +641,10 @@ struct Suspension {
     /// All accessed variable sets, across all frames/scopes
     ///
     /// When a variable set is referenced for the first time in a response, it
-    /// gets a unique ID and the pointer to the set is stored here. The pointer
-    /// is "dereferenced" when the set is requested.
+    /// gets a unique ID and the pointer to the set is stored here. When
+    /// possible, a cheap ID is stored and "derefenced" when the variable
+    /// set is requested. For inspectable values (objects, etc.) though,
+    /// it's easiest to just store the whole value. Reference counting!!
     variables: HashMap<i64, VariablesPointer>,
 }
 
@@ -586,15 +674,21 @@ impl Suspension {
 /// A key pointing to a specific set of variables
 ///
 /// This is a descriptor for how to fetch the variables from the VM state.
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum VariablesPointer {
+    /// Get the elements of an array
+    Array(Array),
     /// Closure captures for a function frame
     ///
     /// The frame *should* point to a function frame, but if it points to a
     /// module frame the captures will just be empty.
     Captures { frame_id: FrameId },
+    /// Get the closures of a function on the stack
+    Function(Function),
     /// Locals for a stack frame (includes arguments)
     Locals { frame_id: FrameId },
+    /// Get the properties of an object
+    Object(Object),
     /// Temps for *all* frames
     ///
     /// The VM doesn't delineate temps by VM. Maybe worth doing...

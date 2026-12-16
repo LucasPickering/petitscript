@@ -136,7 +136,6 @@ impl FunctionDefinition {
             name: None,
             parameters: FunctionParameters::new(parameters),
             body: FunctionBody::Block(Block::new(statements)),
-            captures: Default::default(),
         }
     }
 
@@ -149,7 +148,6 @@ impl FunctionDefinition {
             name: None,
             parameters: FunctionParameters::new(parameters),
             body: FunctionBody::Block(Block::new([(); 0])),
-            captures: Default::default(),
         }
     }
 
@@ -166,7 +164,6 @@ impl FunctionDefinition {
             name: None,
             parameters: FunctionParameters::new(parameters),
             body: FunctionBody::Expression(Box::new(expression.into_expr())),
-            captures: Default::default(),
         }
     }
 
@@ -176,24 +173,8 @@ impl FunctionDefinition {
     /// the AST is being used for test assertions. Normally this is done
     /// automatically during the "label" step of the compiler.
     #[must_use]
-    #[cfg(test)]
     pub fn with_name(mut self, name: impl Into<Identifier>) -> Self {
         self.name = Some(name.into());
-        self
-    }
-
-    /// Define what identifiers should be captured by this function
-    ///
-    /// This does not affect code generation at all and is only helpful if the
-    /// AST is being used for test assertions. Normally this is done
-    /// automatically during the "capture" step of the compiler.
-    #[must_use]
-    #[cfg(test)]
-    pub fn with_captures(
-        mut self,
-        captures: impl IntoIterator<Item = &'static str>,
-    ) -> Self {
-        self.captures = captures.into_iter().map(Identifier::from).collect();
         self
     }
 }

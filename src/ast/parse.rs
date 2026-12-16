@@ -9,7 +9,7 @@ mod transform;
 
 use crate::{
     Source,
-    ast::{Ast, Module, NodeId, annotate},
+    ast::{Ast, Module, NodeId},
     error::{ParseError, ParseErrorKind, ParseErrors},
     source::{SourceId, SourceTable, Span, SpanTable},
     util::Id,
@@ -41,16 +41,13 @@ pub fn parse(source: Source) -> Result<Ast, ParseErrors> {
 
     // If any errors occurred, the returned module is invalid
     let context = context.check_errors()?;
-    let mut ast = Ast {
+    Ok(Ast {
         modules,
         root_module_id,
         sources: context.sources,
         spans: context.spans,
         _private: (),
-    };
-    // Apply annotations now so we can't forget later.
-    annotate::annotate(ast.modules.values_mut());
-    Ok(ast)
+    })
 }
 
 /// Helper for parsing a single module

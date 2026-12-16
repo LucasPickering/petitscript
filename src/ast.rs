@@ -1,8 +1,6 @@
 //! [Abstract Syntax Tree](https://w.wiki/6jCi) types of PetitScript
 //!
 //! These define all the possible components of a valid PetitScript program.
-//! Because PetitScript is implemented as a tree-walking interpreter, these
-//! types also compose into executable PS programs.
 //!
 //! This AST is as simple as possible. Any unsupported JS/TS elements are
 //! eliminated by the parser, and many other components are simplified from the
@@ -116,11 +114,9 @@
 //! assert_eq!(exports, Exports::new(Some(6), [("x", 3)]));
 //! ```
 
-mod annotate;
 mod build;
 mod display;
 mod parse;
-mod walk;
 
 pub use crate::name::Identifier; // Re-export because it fits here
 pub use build::{IntoExpression, IntoNode, IntoStatement};
@@ -143,8 +139,8 @@ use std::{
 
 /// Parsed abstract syntax tree
 ///
-/// This is an intermediate AST that has been parsed (or constructed),
-/// annotated, and is ready for compilation.
+/// This is an intermediate AST that has been parsed (or constructed) and is
+/// ready for compilation.
 #[derive(Debug)]
 pub(crate) struct Ast {
     /// Parsed local modules
@@ -169,7 +165,7 @@ pub(crate) struct Ast {
     /// Prevent external construction
     ///
     /// It's very important an AST is only constructed via its own methods, to
-    /// enforce it's parsed and annotated correctly.
+    /// enforce it's parsed correctly.
     _private: (),
 }
 
@@ -179,11 +175,7 @@ impl Ast {
     /// This is helpful for environments where an AST is constructed rather
     /// than by parsing source code. The returned program can be compiled with
     /// [`Program::compile`](crate::Program::compile).
-    ///
-    /// This annotates the given module to prepare it for compilation, but does
-    /// not compile to source code. The annotation step is infallible.
-    pub fn build(mut module: Module) -> Self {
-        annotate::annotate([&mut module]); // Important!
+    pub fn build(module: Module) -> Self {
         let root_module_id = ModuleId::Constructed;
         Ast {
             modules: IndexMap::from_iter([(root_module_id, module)]),
@@ -351,14 +343,6 @@ pub struct FunctionDefinition {
     pub parameters: FunctionParameters,
     /// Expression or block of statements
     pub body: FunctionBody,
-    /// All the identifiers this function captures from its parent scope
-    ///
-    /// This only includes identifiers that are actually present in the parent
-    /// scope. References in the function parameters/body that don't exist
-    /// anywhere in scope can't be captured and therefore won't appear here.
-    /// They will either be provided by the global scope or trigger a runtime
-    /// error.
-    pub captures: Box<[Identifier]>,
 }
 
 impl Node for FunctionDefinition {
@@ -1283,8 +1267,7 @@ impl<T: Node> Node for Box<T> {
 mod tests {
     use super::*;
     use crate::ast::{
-        Declaration, FunctionCall, FunctionParameter, ImportDeclaration,
-        IntoExpression, IntoStatement, Module, NodeId, ObjectLiteral, parse,
+        Declaration, FunctionParameter, Module, NodeId, ObjectLiteral, parse,
     };
     use pretty_assertions::assert_eq;
 
@@ -1336,79 +1319,6 @@ mod tests {
             expected_statement_1,
             expected_statement_2,
             expected_statement_3,
-        ]);
-        NodeId::with_all_equal(|| assert_eq!(module, expected));
-    }
-
-    /// Test closure capturing
-    #[test]
-    fn function_capture() {
-        // Parsing applies annotation so we don't need to call it manually
-        let module = parse_module(
-            "
-            import { add } from 'math';
-
-            const log = (e) => {
-                console.log(e);
-            };
-
-            const x = 2;
-            const f = () => {
-                const y = 3;
-                return (z) => {
-                    log(add(x, y, z))
-                };
-            };
-            ",
-        );
-
-        let expected = Module::new([
-            ImportDeclaration::native(None::<Identifier>, ["add"], "math")
-                .into_stmt(),
-            Declaration::new(
-                "log",
-                FunctionDefinition::block(
-                    [FunctionParameter::identifier("e")],
-                    [FunctionCall::new(
-                        Expression::reference("console").property("log"),
-                        [Expression::reference("e")],
-                    )],
-                )
-                .with_name("log"),
-            )
-            .into_stmt(),
-            Declaration::new("x", 2).into_stmt(),
-            Declaration::new(
-                "f",
-                FunctionDefinition::block(
-                    [],
-                    [
-                        Declaration::new("y", 3).into_stmt(),
-                        FunctionDefinition::block(
-                            [FunctionParameter::identifier("z")],
-                            [FunctionCall::named(
-                                "log",
-                                [FunctionCall::named(
-                                    "add",
-                                    [
-                                        Expression::reference("x"),
-                                        Expression::reference("y"),
-                                        Expression::reference("z"),
-                                    ],
-                                )],
-                            )],
-                        )
-                        // `console` isn't captured because it isn't declared
-                        // in any parent scope
-                        .with_captures(["log", "add", "x", "y"])
-                        .into_expr()
-                        .return_(),
-                    ],
-                )
-                .with_name("f")
-                .with_captures(["log", "add", "x"]),
-            )
-            .into_stmt(),
         ]);
         NodeId::with_all_equal(|| assert_eq!(module, expected));
     }

@@ -990,8 +990,6 @@ impl Transform for oxc::Function<'_> {
             parameters,
             body,
             name: Some(name),
-            // Captures are populated downstream in the compiler
-            captures: [].into(),
         };
         let init = Expression {
             id: context.id_from(&function),
@@ -1038,7 +1036,6 @@ impl Transform for oxc::ArrowFunctionExpression<'_> {
             name: None,
             parameters,
             body,
-            captures: [].into(), // Will be filled out later in the pipeline
         })
     }
 }

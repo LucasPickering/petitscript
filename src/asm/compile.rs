@@ -1131,10 +1131,10 @@ impl Compile for FunctionParameters {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        // Args are passed as locals on the new frame: bind them
+        // Args are passed as temps: bind them as locals
         for parameter in &self.parameters {
+            compiler.compile_init(parameter.init.as_deref());
             compiler.compile(&parameter.binding);
-            // TODO how handle init expression?
         }
         if let Some(rest) = &self.rest {
             compiler.compile(&rest.binding);

@@ -1072,9 +1072,6 @@ impl Compile for FunctionCall {
         &'ast self,
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
-        // Load the function pointer into the active slot
-        compiler.compile(&self.function);
-
         // If optional and fn is nullish, we'll skip the arg eval/call
         let jump_patch = if self.optional {
             Some(compiler.push_jump(JumpCondition::Nullish, false))
@@ -1082,7 +1079,7 @@ impl Compile for FunctionCall {
             None
         };
 
-        // Push arguments onto the stack, after the loaded function
+        // Push arguments onto the stack
         //
         // The argument list may have fewer/more args than the function has
         // parameters. We need to evaluate all args regardless of arity. Extra
@@ -1096,6 +1093,10 @@ impl Compile for FunctionCall {
                 .map(|argument| (&*argument.expression, argument.spread)),
             compiler,
         );
+
+        // Load the function pointer after the args
+        compiler.compile(&self.function);
+
         compiler.push(InstructionKind::Call);
 
         // Backpatch the jump offset

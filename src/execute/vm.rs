@@ -17,9 +17,8 @@
 use crate::{
     Exports, Value, World,
     asm::{
-        ChunkId, CompiledFunction, FunctionId, ImportModule, Instruction,
-        InstructionKind, InstructionPointer, JumpCondition, ModuleId,
-        Reference, Slot,
+        ChunkId, FunctionId, ImportModule, Instruction, InstructionKind,
+        InstructionPointer, JumpCondition, ModuleId, Reference, Slot,
     },
     ast::{BinaryOperator, Identifier, Literal, UnaryOperator},
     error::{
@@ -350,6 +349,9 @@ impl VirtualMachineState {
             InstructionKind::UnaryOperation(operator) => {
                 self.unary_operator(*operator)?;
             }
+            InstructionKind::UnpackArray { len, rest } => {
+                self.unpack_array(*len, *rest)?;
+            }
         }
         Ok(())
     }
@@ -420,61 +422,34 @@ impl VirtualMachineState {
     ///
     /// The args should be the active value with the function right under that.
     fn call(&mut self, world: &World) -> RuntimeResult<()> {
-        // TODO it's an internal error if this isn't an array - panic?
-        let arguments = Vec::from_iter(self.pop_temp()?.try_into_array()?);
         let function = self.pop_temp()?.try_into_function()?;
         match function.inner() {
             FunctionInner::User { .. } => todo!(),
             FunctionInner::UserVm { id, captures, .. } => {
+                // Push a stack frame and unpack the args into it
                 let function = world.program.function(*id);
-                self.call_user(function, captures.clone(), arguments);
+                self.push_stack_frame(
+                    function.id.into(),
+                    Some(captures.clone()),
+                );
+                self.unpack_array(function.arity, function.rest)?;
             }
             // TODO make sure these are traced
             FunctionInner::Native { function, .. } => {
+                let arguments = self.pop_temp()?.try_into_array()?.into_vec();
                 let return_value = function.call(world, arguments)?;
                 self.push_temp(return_value);
             }
             FunctionInner::Bound {
                 function, receiver, ..
             } => {
+                let arguments = self.pop_temp()?.try_into_array()?.into_vec();
                 let return_value =
                     function.call(world, Value::clone(receiver), arguments)?;
                 self.push_temp(return_value);
             }
         }
         Ok(())
-    }
-
-    /// Call a user function
-    ///
-    /// This pushes a new stack frame and unpacks the args into it. It does
-    /// not actually execute any function code, it just points the instruction
-    /// counter to it.
-    fn call_user(
-        &mut self,
-        function: &CompiledFunction,
-        captures: Captures2,
-        mut arguments: Vec<Value>,
-    ) {
-        self.push_stack_frame(function.id.into(), Some(captures));
-
-        // If we're short, pad with undefined
-        if arguments.len() < function.arity {
-            arguments.resize(function.arity, Value::Undefined);
-        }
-
-        if function.rest {
-            // If there's a ...rest arg, collect all trailing args into an
-            // array. function.arity does NOT include the ...rest arg
-            let rest: Array = arguments.drain(function.arity..).collect();
-            arguments.push(rest.into());
-        } else {
-            arguments.truncate(function.arity); // Toss the extras
-        }
-
-        // Unpack the arguments into the temp stack in reverse order, so the
-        // first arg is on top. The function will bind them left-to-right.
-        self.temp_stack.extend(arguments.into_iter().rev());
     }
 
     /// Move the active value to the top of the local stack
@@ -955,6 +930,38 @@ impl VirtualMachineState {
             UnaryOperator::Typeof => operand.type_().to_string().into(),
         };
         self.push_temp(output);
+        Ok(())
+    }
+
+    /// Pop an array from the active place and push its elements back to the
+    /// temp stack
+    ///
+    /// Pushes exactly `len` values (`len+1` if `rest=true`). If there are
+    /// `<len` values in the array, the missing values will be replaced with
+    /// `undefined`. If `rest=true`, extra values will be collected into an
+    /// array and pushed first. Otherwise, they're tossed.
+    ///
+    /// The values are pushed back in *reverse* order, so `element_0` is on top,
+    /// `element_1` below that, etc.
+    fn unpack_array(&mut self, len: usize, rest: bool) -> RuntimeResult<()> {
+        let mut values = self.pop_temp()?.try_into_array()?.into_vec();
+
+        // If we're short, pad with undefined
+        if values.len() < len {
+            values.resize(len, Value::Undefined);
+        }
+
+        if rest {
+            // If there's a ...rest, collect all trailing args into an
+            // array. len does NOT include the ...rest
+            let rest: Array = values.drain(len..).collect();
+            values.push(rest.into());
+        } else {
+            values.truncate(len); // Toss the extras
+        }
+
+        // Unpack back in reverse order, so the first value is on top
+        self.temp_stack.extend(values.into_iter().rev());
         Ok(())
     }
 }

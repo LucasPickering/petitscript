@@ -422,15 +422,15 @@ pub(crate) enum InstructionKind {
 
     /// Push a new call frame and invoke a function
     ///
-    /// Expects the arguments in an array in the active place, and the function
-    /// in the place below that..
+    /// Expects the function in the active place, and the arguments in an array
+    /// in the place below that.
     ///
     /// Upon return to the call site, the active slot will hold the return value
     /// of the function.
     ///
     /// # Temps
     ///
-    /// Before: `[arguments, function (function)]`
+    /// Before: `[function (function), arguments]`
     /// After: `[argument_0, ..., argument_n]`
     Call,
 
@@ -690,6 +690,14 @@ pub(crate) enum InstructionKind {
     /// Before: `[operand]`
     /// After: `[outcome]`
     UnaryOperation(UnaryOperator),
+
+    /// TODO
+    UnpackArray {
+        /// TODO
+        len: usize,
+        /// TODO
+        rest: bool,
+    },
 }
 
 /// Pointer to an instruction in a specific chunk

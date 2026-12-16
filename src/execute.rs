@@ -109,7 +109,7 @@ impl World {
 
     /// Spawn a new [`VirtualMachine`] to execute this program
     pub fn spawn(&self) -> VirtualMachine {
-        VirtualMachine::new(self.clone())
+        VirtualMachine::module(self.clone())
     }
 
     /// Execute the loaded program and return its exported values
@@ -135,12 +135,11 @@ impl World {
     /// possible errors.
     pub fn call(
         &self,
-        function: &Function,
+        function: Function,
         arguments: impl IntoIterator<Item = impl Into<Value>>,
     ) -> Result<Value, RuntimeError> {
-        let vm = self.spawn();
         let arguments: Vec<_> = arguments.into_iter().map(Into::into).collect();
-        vm.call(function, arguments)
+        VirtualMachine::call(self.clone(), function, arguments)
     }
 
     /// Look up a native module by name
@@ -486,8 +485,8 @@ export const z = x * y;";
         let local = local.try_into_function().unwrap();
         let native = native.try_into_function().unwrap();
         let bound = bound.try_into_function().unwrap();
-        assert_eq!(world.call(&local, [1, 2, 3]).unwrap(), [1, 2, 3].into());
-        assert_eq!(world.call(&native, [1]).unwrap(), true.into());
-        assert_eq!(world.call(&bound, [] as [Value; 0]).unwrap(), "hi".into());
+        assert_eq!(world.call(local, [1, 2, 3]).unwrap(), [1, 2, 3].into());
+        assert_eq!(world.call(native, [1]).unwrap(), true.into());
+        assert_eq!(world.call(bound, [] as [Value; 0]).unwrap(), "hi".into());
     }
 }

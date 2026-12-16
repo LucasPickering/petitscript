@@ -46,22 +46,27 @@ pub struct VirtualMachine {
 }
 
 impl VirtualMachine {
-    /// Spawn a new virtual machine that can execute the given world's program
-    pub(crate) fn new(world: World) -> Self {
+    /// Create a new uninitialized VM
+    pub(crate) fn new(world: World) -> VirtualMachine {
         Self {
             state: VirtualMachineState::new(),
             world,
         }
     }
 
+    /// Spawn a new virtual machine to execute the program's root module
+    pub(crate) fn module(world: World) -> Self {
+        let mut vm = Self::new(world);
+        // Prime it with the root module
+        let root_module_id = vm.world.program.root_module_id();
+        vm.state.push_stack_frame(root_module_id.into(), None);
+        vm
+    }
+
     /// Execute the VM from the root module entrypoint to completion
     ///
     /// Return the exports from the root module.
     pub(crate) fn run(mut self) -> Result<Exports, RuntimeError> {
-        let root_module_id = self.world.program.root_module_id();
-        // Prime it with the root module
-        self.state.push_stack_frame(root_module_id.into(), None);
-
         self.execute_all()?;
         let exports = self
             .state
@@ -71,23 +76,27 @@ impl VirtualMachine {
         Ok(exports)
     }
 
-    /// Call the given function in this VM
+    /// Call the given function in a new VM
     ///
     /// Return the function's return value. This requires that the function was
-    /// created in the same world as this VM.
+    /// created in the given world.
     pub(crate) fn call(
-        mut self,
-        function: &Function,
+        world: World,
+        function: Function,
         arguments: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
-        // Prep the stack with the function call. If the function is native,
-        // the call stack will still be empty so the execute_all() does nothing.
-        self.state
-            .call(&self.world, function, arguments)
-            .map_err(|error| self.map_error(error))?;
-        self.execute_all()?;
+        let mut vm = Self::new(world);
+
+        // Prime the VM for this function call
+        vm.state.push_temp(arguments.into());
+        vm.state.push_temp(function.into());
+
+        vm.state
+            .call(&vm.world)
+            .map_err(|error| vm.map_error(error))?;
+        vm.execute_all()?;
         // Return value is sitting on the temp stack
-        self.state.pop_temp().map_err(|error| self.map_error(error))
+        vm.state.pop_temp().map_err(|error| vm.map_error(error))
     }
 
     /// Execute to termination
@@ -322,11 +331,7 @@ impl VirtualMachineState {
             InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator)?;
             }
-            InstructionKind::Call => {
-                let function = self.pop_temp()?.try_into_function()?;
-                let arguments = self.pop_temp()?.try_into_array()?.into_vec();
-                self.call(world, &function, arguments)?;
-            }
+            InstructionKind::Call => self.call(world)?,
             InstructionKind::Declare => self.declare()?,
             InstructionKind::ExportDefault => self.export_default()?,
             InstructionKind::ExportNamed {
@@ -459,16 +464,14 @@ impl VirtualMachineState {
 
     /// Initialize invocation of a function
     ///
-    /// This safe to call while the VM is uninitialized. For user functions, it
-    /// will prep the call stack without running any of the function's code.
-    /// For native/bound functions, it will just call the function and push its
-    /// return value to the temp stack.
-    fn call(
-        &mut self,
-        world: &World,
-        function: &Function,
-        arguments: Vec<Value>,
-    ) -> RuntimeResult<()> {
+    /// This pops the function and arguments off the temp stack. If it's a user
+    /// function, this will push a stack frame to jump to that function. This
+    /// will not actually execute the body of that function! If it's a native
+    /// function, just call it. Either way, the return value will be in the
+    /// active place after the call.
+    fn call(&mut self, world: &World) -> RuntimeResult<()> {
+        let function = self.pop_temp()?.try_into_function()?;
+        let arguments = self.pop_temp()?.try_into_array()?.into_vec();
         match function.inner() {
             FunctionInner::User { id, captures, .. } => {
                 // Push a stack frame and unpack the args into it

@@ -84,7 +84,7 @@
 //! let world = engine.instantiate(program);
 //! let exports = world.run().unwrap();
 //! // Grab the exported function
-//! let Value::Function(f) = &exports.named["f"] else {
+//! let [Value::Function(f)] = exports.into_named(["f"]) else {
 //!     panic!("expected function!")
 //! };
 //! assert_eq!(f.to_string(), "[Function `f` (user)]");

@@ -227,6 +227,7 @@ impl StdError for ParseError {
 /// source context. This also includes compilation errors (converting AST to
 /// instructions).
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ParseErrorKind {
     /// Imported an absolute path: `import ... from '/data/lib.js'`
     #[error(
@@ -649,22 +650,8 @@ impl StdError for RuntimeError {
 /// This is contained by [`RuntimeError`], which carries the error along with
 /// its stack trace.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum RuntimeErrorKind {
-    // TODO remove
-    /// Attempted to export the same name twice
-    #[error("`{name}` is already exported")]
-    AlreadyExported { name: String },
-
-    // TODO remove
-    /// Attempted to export from within a subscope
-    #[error("`export` can only be used at the top level of a module")]
-    IllegalExport,
-
-    // TODO remove
-    /// Attempted to return while not in a function
-    #[error("`return` can only be used in a function")]
-    IllegalReturn,
-
     /// Internal error in the PetitScript virtual machine
     #[error(transparent)]
     Internal(#[from] InternalError),

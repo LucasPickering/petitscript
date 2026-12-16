@@ -18,7 +18,8 @@ use crate::{
     Exports, Value, World,
     asm::{
         ChunkId, FunctionId, ImportModule, Instruction, InstructionKind,
-        InstructionPointer, JumpCondition, ModuleId, Reference, Slot,
+        InstructionPointer, JumpCondition, ModuleId, NamedValue, Reference,
+        Slot,
     },
     ast::{BinaryOperator, Identifier, Literal, UnaryOperator},
     error::{
@@ -155,10 +156,19 @@ impl VirtualMachine {
         Some(frame.instruction_pointer)
     }
 
+    /// Get captured values for a function frame
+    ///
+    /// Return `None` if the frame doesn't exist or belongs to a module.
+    pub fn frame_captures(&self, frame_index: usize) -> Option<&[NamedValue]> {
+        let VirtualMachineState { call_stack, .. } = &self.state;
+        let frame = call_stack.get(frame_index)?;
+        frame.captures.as_deref()
+    }
+
     /// Get all locals in a specific stack frame
     ///
     /// Locals include function arguments.
-    pub fn frame_locals(&self, frame_index: usize) -> &[Value] {
+    pub fn frame_locals(&self, frame_index: usize) -> &[NamedValue] {
         let VirtualMachineState {
             call_stack,
             local_stack: value_stack,
@@ -233,7 +243,10 @@ struct VirtualMachineState {
     /// each [`StackFrame`]. However, unlike the native stack that stores frame
     /// delineation information inline, this VM stores it separately in the
     /// `call_stack`.
-    local_stack: Vec<Value>,
+    ///
+    /// Each local includes the identifier it's bound to. This is just for
+    /// debuggery; it's not used for value resolution.
+    local_stack: Vec<NamedValue>,
     /// Stack of temporaries used for instruction operands
     ///
     /// The top place in the stack is called the "active place" and the value
@@ -332,7 +345,9 @@ impl VirtualMachineState {
                 self.binary_operator(*operator)?;
             }
             InstructionKind::Call => self.call(world)?,
-            InstructionKind::Declare => self.declare()?,
+            InstructionKind::Declare(identifier) => {
+                self.declare(identifier.clone())?;
+            }
             InstructionKind::ExportDefault => self.export_default()?,
             InstructionKind::ExportNamed {
                 identifier: name,
@@ -500,9 +515,17 @@ impl VirtualMachineState {
     }
 
     /// Move the active value to the top of the local stack
-    fn declare(&mut self) -> RuntimeResult<()> {
+    fn declare(&mut self, identifier: Identifier) -> RuntimeResult<()> {
         let value = self.pop_temp()?;
-        self.local_stack.push(value);
+        // The identifier is useless outside of debug mode, so don't waste the
+        // stack space on it.
+        #[cfg(not(feature = "unstable-debug"))] // Prevent unused warning
+        let _ = identifier;
+        self.local_stack.push(NamedValue {
+            #[cfg(feature = "unstable-debug")]
+            identifier,
+            value,
+        });
         Ok(())
     }
 
@@ -521,7 +544,7 @@ impl VirtualMachineState {
         slot: Slot,
     ) -> RuntimeResult<()> {
         // Compiler disallows duplicate exports, so no need to check
-        let value = self.local(self.active_frame()?, slot)?.clone();
+        let value = self.local(self.active_frame()?, slot)?.value.clone();
         self.active_exports_mut()?
             .named
             .insert(identifier.into(), value);
@@ -583,8 +606,9 @@ impl VirtualMachineState {
                             "frame {frame_index} out of bounds"
                         ))
                     })?;
-                let local = self.local(frame, capture_slot.slot)?;
-                Ok(local.clone())
+                // By definition, the capture has the same identifier as the
+                // corresponding local.
+                self.local(frame, capture_slot.slot).cloned()
             })
             .collect::<RuntimeResult<_>>()?;
 
@@ -610,9 +634,9 @@ impl VirtualMachineState {
 
     /// Import values from a module's exports
     ///
-    /// The values will be pushed onto the stack, starting with the default.
-    /// The module **must** have been loaded already by a separate instruction.
-    /// See [`InstructionKind::Import`] to explain the params.
+    /// The values will be pushed onto the temp stack, starting with the
+    /// default. The module **must** have been loaded already by a separate
+    /// instruction. See [`InstructionKind::Import`] to explain the params.
     fn import(
         &mut self,
         world: &World,
@@ -649,7 +673,7 @@ impl VirtualMachineState {
             values.push(value.clone());
         }
 
-        self.local_stack.extend(values);
+        self.temp_stack.extend(values);
 
         Ok(())
     }
@@ -703,9 +727,14 @@ impl VirtualMachineState {
     /// # Errors
     ///
     /// Error if the slot is not on the stack.
-    fn local(&self, frame: &StackFrame, slot: Slot) -> RuntimeResult<&Value> {
+    fn local(
+        &self,
+        frame: &StackFrame,
+        slot: Slot,
+    ) -> RuntimeResult<&NamedValue> {
         // Slots are relative to the current frame
-        self.local_stack
+        let local = self
+            .local_stack
             .get(frame.local_start + slot.0)
             .ok_or_else(|| {
                 let stack_len = self.local_stack.len();
@@ -714,8 +743,8 @@ impl VirtualMachineState {
                     frame_len={frame_len}, stack_len={stack_len}",
                     frame_len = stack_len - frame.local_start,
                 ))
-                .into()
-            })
+            })?;
+        Ok(local)
     }
 
     /// Pop a fixed number of values off the top of the stack and collect them
@@ -894,7 +923,7 @@ impl VirtualMachineState {
         captures: Option<Captures>,
     ) {
         self.call_stack.push(StackFrame {
-            captures: captures.unwrap_or_default(),
+            captures,
             instruction_pointer: InstructionPointer::new(chunk_id),
             local_start: self.local_stack.len(),
         });
@@ -918,13 +947,20 @@ impl VirtualMachineState {
         match reference {
             Reference::Capture(index) => {
                 // Captures are stored in the function object, not the stack
-                self.active_frame()?.captures.get(*index).ok_or_else(|| {
+                let frame = self.active_frame()?;
+                let captures = frame.captures.as_ref().ok_or_else(|| {
+                    InternalError::new("frame does not have captures")
+                })?;
+                let named = captures.get(*index).ok_or_else(|| {
                     InternalError::new(format!("capture {index} out of bounds"))
-                        .into()
-                })
+                })?;
+                Ok(&named.value)
             }
             Reference::Global(identifier) => self.global(world, identifier),
-            Reference::Local(slot) => self.local(self.active_frame()?, *slot),
+            Reference::Local(slot) => {
+                let local = self.local(self.active_frame()?, *slot)?;
+                Ok(&local.value)
+            }
         }
     }
 
@@ -1075,8 +1111,8 @@ impl VirtualMachineState {
 struct StackFrame {
     /// Captured values in a closure
     ///
-    /// Capture values are stored separately from locals. Empty for modules.
-    captures: Captures,
+    /// Capture values are stored separately from locals. `None` for modules.
+    captures: Option<Captures>,
     /// Execution location within this chunk
     ///
     /// This serves as the instruction pointer for the VM. **There is no global

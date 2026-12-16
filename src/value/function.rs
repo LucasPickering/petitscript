@@ -1,6 +1,6 @@
 use crate::{
     World,
-    asm::FunctionId,
+    asm::{FunctionId, NamedValue},
     error::RuntimeErrorKind,
     value::{FromPetit, IntoPetit, Value},
 };
@@ -134,9 +134,8 @@ pub(crate) enum FunctionInner {
         /// only be captured once each.
         ///
         /// In this example, `captures` will be `[1, 2]`. When this function is
-        /// called, the runtime will unpack the captures onto the stack
-        /// *before* the function parameters, allowing them to be referenced
-        /// within parameter's init expressions.
+        /// called, the runtime will copy the captures into the stack frame
+        /// to make them easily referenced from the function parameters/body.
         ///
         /// ```notrust
         /// const a = 1;
@@ -195,8 +194,10 @@ pub(crate) enum FunctionInner {
 /// List of values captured in a closure
 ///
 /// Like all values, this is list is immutable. The `Arc<[Value]>` makes it
-/// smaller and cheaper to clone than a `Vec`.
-pub type Captures = Arc<[Value]>;
+/// smaller and cheaper to clone than a `Vec`. Each capture stores its bound
+/// identifier as well as value. The identifier is *not* used for resolution at
+/// all, just debugging.
+pub type Captures = Arc<[NamedValue]>;
 
 /// Function defined in Rust to be called from PetitScript
 #[derive(Clone)]

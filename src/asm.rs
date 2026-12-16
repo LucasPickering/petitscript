@@ -16,7 +16,7 @@ mod format;
 pub use format::{AssemblyError, AssemblyErrorKind};
 
 use crate::{
-    NativeModuleName, Source,
+    NativeModuleName, Source, Value,
     ast::{
         Ast, BinaryOperator, Identifier, Literal, Module, NodeId, UnaryOperator,
     },
@@ -443,7 +443,13 @@ pub(crate) enum InstructionKind {
     /// Before: `[value]`
     ///
     /// After: `[]`
-    Declare,
+    Declare(
+        /// Identifier bound to the local
+        ///
+        /// This is *not* used for value resolution, it's just for debugging.
+        /// Locals are resolved by slot because it's *fast*.
+        Identifier,
+    ),
 
     /// Move the active value to the default export
     ///
@@ -496,7 +502,7 @@ pub(crate) enum InstructionKind {
     /// Error if there are less than `n` locals in the current **stack frame**.
     Free(usize),
 
-    /// Push imported values from a module
+    /// Push imported values from a module to the temp stack
     ///
     /// If the module is local, it **must be loaded** first with
     /// [`Self::LoadLocal`].
@@ -789,6 +795,20 @@ impl AddAssign<i16> for InstructionPointer {
             .checked_add_signed(rhs.into())
             .expect("Out-of-bounds jump");
     }
+}
+
+/// A value bound to a static identifier
+///
+/// The identifier is **never** used for value resolution. It's just for
+/// debugging.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedValue {
+    /// Identifier bound to the value
+    ///
+    /// Only included in debug mode, because it's useless otherwise.
+    #[cfg(feature = "unstable-debug")]
+    pub identifier: Identifier,
+    pub value: Value,
 }
 
 /// Target module for an import statement

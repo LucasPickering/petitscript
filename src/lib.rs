@@ -199,7 +199,9 @@ pub use crate::{
 #[cfg(feature = "unstable-debug")]
 pub mod debug {
     pub use crate::{
-        asm::InstructionPointer, execute::vm::VirtualMachine, source::SourceId,
+        asm::{InstructionPointer, NamedValue},
+        execute::vm::VirtualMachine,
+        source::SourceId,
     };
 }
 

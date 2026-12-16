@@ -21,7 +21,7 @@ use dap::{
 };
 use petitscript::{
     Engine, Exports, Program, Source, Value,
-    debug::{InstructionPointer, SourceId, VirtualMachine},
+    debug::{InstructionPointer, NamedValue, SourceId, VirtualMachine},
     value::Number,
 };
 use std::{
@@ -404,17 +404,27 @@ impl Debuggee {
     /// Get scopes for a frame
     fn scopes(&mut self, arguments: &ScopesArguments) -> ScopesResponse {
         let frame_id: FrameId = arguments.frame_id.into();
+        let frame_index = frame_id.to_index();
+        let captures = self.vm.frame_captures(frame_index);
+        let locals = self.vm.frame_locals(frame_index);
 
         let scopes = vec![
+            Scope {
+                name: "Captures".into(),
+                presentation_hint: Some(ScopePresentationhint::Locals),
+                variables_reference: self
+                    .suspension
+                    .insert_variables(VariablesPointer::Captures { frame_id }),
+                named_variables: captures.map(|cap| cap.len() as i64),
+                ..Default::default()
+            },
             Scope {
                 name: "Locals".into(),
                 presentation_hint: Some(ScopePresentationhint::Locals),
                 variables_reference: self
                     .suspension
                     .insert_variables(VariablesPointer::Locals { frame_id }),
-                named_variables: Some(
-                    self.vm.frame_locals(frame_id.to_index()).len() as i64,
-                ),
+                named_variables: Some(locals.len() as i64),
                 ..Default::default()
             },
             Scope {
@@ -479,20 +489,44 @@ impl Debuggee {
 
     /// Load a variable set
     fn variables(&self, arguments: &VariablesArguments) -> VariablesResponse {
+        fn value_to_variable(name: String, value: Value) -> Variable {
+            Variable {
+                name,
+                value: format!("{value}"),
+                type_field: Some(value.type_().to_string()),
+                // TODO allow digging into arrays/objects
+                ..Default::default()
+            }
+        }
+
+        fn values_to_variables(values: &[NamedValue]) -> Vec<Variable> {
+            values
+                .iter()
+                .map(|value| {
+                    value_to_variable(
+                        value.identifier.to_string(),
+                        value.value.clone(),
+                    )
+                })
+                .collect()
+        }
+
         // TODO check other args: filter/start/count/format
         let variables = self
             .suspension
             .variables
             .get(&arguments.variables_reference)
             .map(|pointer| match pointer {
+                VariablesPointer::Captures { frame_id } => {
+                    let values = self
+                        .vm
+                        .frame_captures(frame_id.to_index())
+                        .unwrap_or_default();
+                    values_to_variables(values)
+                }
                 VariablesPointer::Locals { frame_id } => {
                     let values = self.vm.frame_locals(frame_id.to_index());
-                    values
-                        .iter()
-                        .map(|value| {
-                            value_to_variable("TODO".into(), value.clone())
-                        })
-                        .collect()
+                    values_to_variables(values)
                 }
                 VariablesPointer::Temps => self
                     .vm
@@ -515,16 +549,6 @@ impl Debuggee {
     }
 }
 
-fn value_to_variable(name: String, value: Value) -> Variable {
-    Variable {
-        name,
-        value: format!("{value}"),
-        type_field: Some(value.type_().to_string()),
-        // TODO allow digging into arrays/objects
-        ..Default::default()
-    }
-}
-
 /// State that gets invalidated whenever the VM unpauses
 #[derive(Default)]
 struct Suspension {
@@ -542,8 +566,17 @@ impl Suspension {
     /// The variables aren't fetched yet; just the pointer is stored. Return its
     /// unique ID.
     fn insert_variables(&mut self, pointer: VariablesPointer) -> i64 {
+        // If a pointer is already there, just return it. This is icky yucky
+        // O(n) but n is actually really small
+        if let Some(id) = self
+            .variables
+            .iter()
+            .find_map(|(id, p)| (*p == pointer).then_some(*id))
+        {
+            return id;
+        }
+
         // 0 is a special ID, so start at 1
-        // TODO dedupe - don't store the same pointer twice
         let id = (self.variables.len() + 1) as i64;
         self.variables.insert(id, pointer);
         id
@@ -553,7 +586,13 @@ impl Suspension {
 /// A key pointing to a specific set of variables
 ///
 /// This is a descriptor for how to fetch the variables from the VM state.
+#[derive(Copy, Clone, Debug, PartialEq)]
 enum VariablesPointer {
+    /// Closure captures for a function frame
+    ///
+    /// The frame *should* point to a function frame, but if it points to a
+    /// module frame the captures will just be empty.
+    Captures { frame_id: FrameId },
     /// Locals for a stack frame (includes arguments)
     Locals { frame_id: FrameId },
     /// Temps for *all* frames
@@ -567,7 +606,7 @@ enum VariablesPointer {
 /// Each stack frame gets a unique ID *within a single suspension*. This uses
 /// each frame's index within the stack as a unique ID. This works because the
 /// stack can't change during a suspension.
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 struct FrameId(i64);
 
 impl FrameId {

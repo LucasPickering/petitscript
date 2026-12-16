@@ -293,8 +293,8 @@ impl<'ast> Compiler<'ast> {
         &mut self,
         identifier: &IdentifierNode,
     ) -> Result<(), ParseErrorKind> {
-        // If the identifier already exists *at the same scope*, that's illegal
         let state = self.unit_state_mut();
+        // If the identifier already exists *at the same scope*, that's illegal
         if state.locals.iter().any(|l| {
             l.identifier == identifier.identifier
                 && l.scope == state.current_scope
@@ -307,6 +307,8 @@ impl<'ast> Compiler<'ast> {
                 identifier: identifier.identifier.clone(),
                 scope: state.current_scope,
             });
+            // Move the temp to the local stack
+            self.push(InstructionKind::Declare(identifier.identifier.clone()));
             Ok(())
         }
     }
@@ -806,8 +808,6 @@ impl Compile for Binding {
         match &self.kind {
             BindingKind::Identifier(identifier) => {
                 compiler.declare(identifier)?;
-                // Move the temp to the local stack
-                compiler.push(InstructionKind::Declare);
                 Ok(())
             }
             BindingKind::Array { elements, rest } => {
@@ -1373,8 +1373,8 @@ impl Compile for ImportDeclaration {
                 .collect(),
         });
 
-        // Import instruction above pushed the imported values, now we can bind
-        // them
+        // Import instruction above pushed the imported values to the temps,
+        // now we can bind them to locals
         if let Some(default) = &self.default {
             // Default always first
             compiler.declare(default)?;

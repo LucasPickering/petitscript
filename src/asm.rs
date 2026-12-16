@@ -586,6 +586,8 @@ pub(crate) enum InstructionKind {
     /// Always pops exactly `len` elements from the stack. Panics if not enough
     /// values are available.
     ///
+    /// This is the inverse of [`Self::UnpackArray`].
+    ///
     /// # Temps
     ///
     /// Before: `[element_n, ..., element_0]`
@@ -691,11 +693,26 @@ pub(crate) enum InstructionKind {
     /// After: `[outcome]`
     UnaryOperation(UnaryOperator),
 
-    /// TODO
+    /// Pop the array in the active place and push it back as separate elements
+    ///
+    /// Always pushes exactly `len` elements to the stack (`len+1` if
+    /// `rest=true`). Panics if not enough values are available. The first
+    /// element of the array will end up at the **top** of the stack.
+    ///
+    /// This is the inverse of [`Self::PackArray`].
+    ///
+    /// # Temps
+    ///
+    /// Before: `[[element_0, ..., element_n]]`
+    /// After: `[element_0, ..., element_n]`
     UnpackArray {
-        /// TODO
+        /// Number of elements to pull from the array
+        ///
+        /// The rest of the elements past `len` will be tossed (unless
+        /// `rest=true`).
         len: usize,
-        /// TODO
+        /// If `true`, collect all extra elements and push them as an
+        /// additional array at the *bottom*
         rest: bool,
     },
 }
@@ -756,6 +773,8 @@ pub(crate) enum ImportModule {
 pub enum JumpCondition {
     /// Jump unconditionally
     None,
+    /// Value is *not* `undefined`
+    Defined,
     /// Value is *not* `null` or `undefined`
     Definedish,
     /// Value is falsy

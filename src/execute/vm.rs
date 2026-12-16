@@ -655,6 +655,7 @@ impl VirtualMachineState {
         };
         let do_it = match condition {
             JumpCondition::None => true,
+            JumpCondition::Defined => value != &Value::Undefined,
             JumpCondition::Definedish => !value.is_nullish(),
             JumpCondition::Falsy => !value.to_bool(),
             JumpCondition::Nullish => value.is_nullish(),
@@ -1042,8 +1043,24 @@ mod tests {
         assert_eq!(exports.default.unwrap(), expected.into());
     }
 
-    /// Test statement execution evaluation
+    /// Test statement execution
     #[test_case("const x = 3; export default x;", 3; "declaration")]
+    #[test_case(
+        "const [a, b, , ...rest] = [1, 2, 3, 4, 5]; export default { a, b, rest };",
+        [("a", Value::from(1)), ("b", 2.into()), ("rest", [4, 5].into())];
+        "array binding"
+    )]
+    #[test_case(
+        // init expression applies if the undefined is explicit or implied
+        "const [a=1, b=2, c] = [undefined]; export default { a, b, c };",
+        [("a", 1.into()), ("b", 2.into()), ("c", Value::Undefined)];
+        "array binding short"
+    )]
+    #[test_case(
+        "const [a, b] = [1, 2, 3]; export default { a, b };",
+        [("a", 1), ("b", 2)];
+        "array binding long"
+    )]
     fn statement(source: &str, expected: impl Into<Value>) {
         let program = Program::parse(source).unwrap();
         let world = ENGINE.instantiate(program);

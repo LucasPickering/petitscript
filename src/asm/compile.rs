@@ -8,15 +8,16 @@ use crate::{
         Reference, Slot,
     },
     ast::{
-        ArrayLiteral, BinaryOperation, Binding, BindingKind, Block,
-        Declaration, ExportDeclaration, ExportDeclarationKind, Expression,
-        ExpressionKind, FunctionBody, FunctionCall, FunctionDefinition,
-        FunctionParameters, Identifier, IdentifierNode, If, ImportDeclaration,
-        ImportModuleKind, Literal, LogicalOperation, LogicalOperator, Module,
-        Node, NodeId, ObjectLiteral, ObjectProperty, ObjectPropertyKind,
-        PropertyAccess, PropertyName, PropertyNameKind, Statement,
-        StatementKind, TemplateChunk, TemplateChunkKind, TemplateLiteral,
-        TernaryConditional, UnaryOperation, Variable,
+        ArrayLiteral, ArrayPatternElement, ArrayPatternElementKind,
+        BinaryOperation, Binding, BindingKind, Block, Declaration,
+        ExportDeclaration, ExportDeclarationKind, Expression, ExpressionKind,
+        FunctionBody, FunctionCall, FunctionDefinition, FunctionParameters,
+        Identifier, IdentifierNode, If, ImportDeclaration, ImportModuleKind,
+        Literal, LogicalOperation, LogicalOperator, Module, Node, NodeId,
+        ObjectLiteral, ObjectProperty, ObjectPropertyKind, PropertyAccess,
+        PropertyName, PropertyNameKind, Statement, StatementKind,
+        TemplateChunk, TemplateChunkKind, TemplateLiteral, TernaryConditional,
+        UnaryOperation, Variable,
     },
     error::{ParseError, ParseErrorKind, ParseErrors},
     util::Id,
@@ -762,8 +763,52 @@ impl Compile for Binding {
                 Ok(())
             }
             BindingKind::Object { .. } => todo!("object binding"),
-            BindingKind::Array { .. } => todo!("array binding"),
+            BindingKind::Array { elements, rest } => {
+                // The value should be an array; unpack it onto the stack
+                compiler.push(InstructionKind::UnpackArray {
+                    len: elements.len(),
+                    rest: rest.is_some(),
+                });
+
+                // Now we can bind. UnpackArray handles truncation/padding
+                // based on the length, and collects extra elements for ...rest
+                for element in elements {
+                    compiler.compile(element);
+                }
+                if let Some(rest) = rest {
+                    compiler.compile(rest);
+                }
+
+                Ok(())
+            }
         }
+    }
+}
+
+impl Compile for ArrayPatternElement {
+    fn compile<'ast>(
+        &'ast self,
+        compiler: &mut Compiler<'ast>,
+    ) -> Result<(), ParseErrorKind> {
+        match &self.kind {
+            ArrayPatternElementKind::Identifier { binding, init } => {
+                // Before binding the value, check if undefined needs to be
+                // replaced by the init value
+                if let Some(init) = init {
+                    let patch =
+                        compiler.push_jump(JumpCondition::Defined, false);
+                    compiler.push(InstructionKind::PopTemp);
+                    compiler.compile(init);
+                    compiler.backpatch_jump(patch);
+                }
+                compiler.compile(binding);
+            }
+            ArrayPatternElementKind::Skip => {
+                // Toss the value
+                compiler.push(InstructionKind::PopTemp);
+            }
+        }
+        Ok(())
     }
 }
 

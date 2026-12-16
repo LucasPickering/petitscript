@@ -402,7 +402,7 @@ impl<'ast> Compiler<'ast> {
             id,
             parent: Parent {
                 id: unit.chunk_id(),
-                local_cutoff: unit.state().locals.len(),
+                scope: unit.state().current_scope,
             },
             definition,
         });
@@ -457,7 +457,7 @@ impl<'ast> Compiler<'ast> {
             .unwrap_or_else(|| panic!("Uncompiled parent {:?}", parent.id));
 
         // First, check our local scope
-        unit.local(identifier, Some(parent.local_cutoff))
+        unit.local(identifier, Some(parent.scope))
             .map(|slot| CaptureSlot {
                 frame_offset: 1, // Start at 1 since this is already a parent
                 slot,
@@ -569,15 +569,16 @@ impl CompilationUnit {
     fn local(
         &self,
         identifier: &Identifier,
-        cutoff: Option<usize>,
+        max_scope: Option<u16>,
     ) -> Option<Slot> {
         let state = self.state();
-        let locals = cutoff
-            .map(|cutoff| &state.locals[..cutoff])
-            .unwrap_or(&state.locals);
-        locals
+        state
+            .locals
             .iter()
-            .rposition(|local| &local.identifier == identifier)
+            .rposition(|local| {
+                &local.identifier == identifier
+                    && max_scope.is_none_or(|ms| local.scope <= ms)
+            })
             .map(Slot)
     }
 
@@ -642,20 +643,11 @@ struct CompilationUnitState {
 struct Parent {
     /// ID of the parent in the pool of compiled units
     id: ChunkId,
-    /// Number of locals available from the parent to the child
+    /// Scope level within the parent at which the child function is declared
     ///
-    /// This is the index of the first local *not* available to the child.
-    ///
-    /// ```js
-    /// const x = 3;
-    /// const y = 4;
-    /// const f = () => x + y;
-    /// const z = 3;
-    /// ```
-    ///
-    /// In this case, the cutoff will be `2`, meaning only `x` and `y` are
-    /// available to `f`.
-    local_cutoff: usize,
+    /// The child has access to *all* locals at this scope and below, even if
+    /// they're declared lexically after the child. This enables recursion.
+    scope: u16,
 }
 
 /// One locally declared variable

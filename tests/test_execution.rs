@@ -39,8 +39,8 @@ thread_local! {
 #[test_case("parameterScope.js"; "parameter_scope")]
 #[test_case("propertyAccess.js"; "property_access")]
 #[test_case("prototype.js"; "prototype")]
+#[test_case("recursion.js"; "recursion")]
 #[test_case("template.js"; "template")]
-// #[test_case("recursion.js", [("direct", 0), ("mutual", 0)]; "recursion")]
 #[test_case("varargs.js"; "varargs")]
 fn execution(file_name: &'static str) {
     let exports = make_world(format!("tests/ps/{file_name}"))

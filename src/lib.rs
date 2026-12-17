@@ -194,9 +194,9 @@ pub use crate::{
     source::Source,
 };
 
-// TODO hide in docs
 /// Debug-only exports
 #[cfg(feature = "unstable-debug")]
+#[doc(hidden)]
 pub mod debug {
     pub use crate::{
         asm::{InstructionPointer, NamedValue},

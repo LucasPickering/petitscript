@@ -87,6 +87,7 @@ impl Function {
 }
 
 #[cfg(feature = "unstable-debug")]
+#[doc(hidden)]
 impl Function {
     /// Get the closures's captured values
     ///

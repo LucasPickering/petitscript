@@ -16,6 +16,7 @@ use std::{
 use winnow::error::ContextError;
 
 #[cfg(feature = "unstable-asm")]
+#[doc(hidden)]
 pub use crate::asm::{AssemblyError, AssemblyErrorKind};
 
 /// Any error that can occur within PetitScript
@@ -34,6 +35,7 @@ pub use crate::asm::{AssemblyError, AssemblyErrorKind};
 pub enum Error {
     /// Error parsing assembly code
     #[cfg(feature = "unstable-asm")]
+    #[doc(hidden)]
     #[error(transparent)]
     Assembly(#[from] AssemblyError),
 

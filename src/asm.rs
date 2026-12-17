@@ -117,20 +117,6 @@ impl Program {
         compile::compile(ast)
     }
 
-    /// Parse *assembly* code into an executable program
-    ///
-    /// Assembly code is not compiled, only parsed. The assembly code maps 1:1
-    /// to the instructions executed at runtime.
-    ///
-    /// Assembly code is not intended to be handwritten. It can be generated
-    /// by printing a previously compiled program. This is useful primarily for
-    /// debugging the PetitScript runtime. PetitScript assembly files use the
-    /// extension `.psm`.
-    #[cfg(feature = "unstable-asm")] // TODO hide in docs
-    pub fn parse_asm(source: impl Into<Source>) -> Result<Self, AssemblyError> {
-        format::parse(source.into())
-    }
-
     /// Get a compiled function by ID
     ///
     /// # Panics
@@ -205,7 +191,21 @@ impl Program {
 }
 
 #[cfg(feature = "unstable-asm")]
+#[doc(hidden)]
 impl Program {
+    /// Parse *assembly* code into an executable program
+    ///
+    /// Assembly code is not compiled, only parsed. The assembly code maps 1:1
+    /// to the instructions executed at runtime.
+    ///
+    /// Assembly code is not intended to be handwritten. It can be generated
+    /// by printing a previously compiled program. This is useful primarily for
+    /// debugging the PetitScript runtime. PetitScript assembly files use the
+    /// extension `.psm`.
+    pub fn parse_asm(source: impl Into<Source>) -> Result<Self, AssemblyError> {
+        format::parse(source.into())
+    }
+
     /// Get the source text that generated a specific AST node
     pub(crate) fn node_text(&self, id: NodeId) -> Option<&str> {
         let span = self.spans.get(id)?;
@@ -214,6 +214,7 @@ impl Program {
 }
 
 #[cfg(feature = "unstable-debug")]
+#[doc(hidden)]
 impl Program {
     /// Get a pointer to the instruction at the given source/line
     ///

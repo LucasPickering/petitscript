@@ -38,6 +38,7 @@ use std::{
     mem,
 };
 
+#[doc(hidden)]
 impl Display for Program {
     /// Format a program as assembly code
     ///

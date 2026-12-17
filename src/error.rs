@@ -32,6 +32,7 @@ pub use crate::asm::{AssemblyError, AssemblyErrorKind};
 /// - [`Error::Parse`]: Error while parsing/compiling a program
 /// - [`Error::Runtime`]: Error while executing a program
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     /// Error parsing assembly code
     #[cfg(feature = "unstable-asm")]
@@ -197,6 +198,7 @@ impl Display for ParseErrors {
 /// This is typically contained within [`ParseErrors`], which aggregates all the
 /// errors for a single parsing run.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ParseError {
     /// What bad thing happen
     pub error: ParseErrorKind,
@@ -314,6 +316,7 @@ pub enum ParseErrorKind {
 /// Error while loading source code from a file
 #[derive(Debug, thiserror::Error)]
 #[error("reading source code from {}", self.path.display())]
+#[non_exhaustive]
 pub struct SourceError {
     /// Path to the file being loaded
     pub path: PathBuf,
@@ -332,6 +335,7 @@ pub struct SourceError {
 /// ours. For syntax that's possible to construct but semantically invalid in
 /// ECMAScript, do *not* use this type.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Unsupported {
     /// `function()` (without identifier)
     AnonymousFunction,
@@ -744,6 +748,7 @@ impl RuntimeErrorKind {
     // TODO include bug report link
     "internal error: {message}"
 )]
+#[non_exhaustive]
 pub struct InternalError {
     pub message: String,
 }
@@ -801,6 +806,7 @@ impl FromIterator<StackTraceFrame> for StackTrace {
 
 /// One frame in a stack trace
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct StackTraceFrame {
     /// Index of this frame within the stack
     ///
@@ -821,6 +827,7 @@ pub struct StackTraceFrame {
 
 /// An error that can occur while converting to/from [`Value`]
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ValueError {
     /// A custom error message for deserialization
     #[cfg(feature = "serde")]
@@ -883,6 +890,7 @@ impl ValueError {
     "invalid identifier `{identifier}`; must be non-empty; contain only `a-z`, \
     `A-Z`, `0-9`, `_`, or `$`; and not start with a digit"
 )]
+#[non_exhaustive]
 pub struct IdentifierError {
     pub identifier: String,
 }
@@ -893,6 +901,7 @@ pub struct IdentifierError {
     "invalid module name `{name}`; module names must be non-empty and contain \
     only `a-z`, `A-Z`, `0-9`, `-`, or `_`"
 )]
+#[non_exhaustive]
 pub struct ModuleNameError {
     pub name: String,
 }
@@ -902,6 +911,7 @@ pub struct ModuleNameError {
 /// See [`World::app_data`](crate::World::app_data).
 #[derive(Debug, thiserror::Error)]
 #[error("no app data of type `{type_name}` is registered")]
+#[non_exhaustive]
 pub struct UnknownAppData {
     pub type_name: &'static str,
 }
@@ -911,6 +921,7 @@ pub struct UnknownAppData {
 /// See [`World::app_data`](crate::World::app_data).
 #[derive(Debug, thiserror::Error)]
 #[error("multiple app data values of type `{type_name}` were registered")]
+#[non_exhaustive]
 pub struct DuplicateAppData {
     pub type_name: &'static str,
 }

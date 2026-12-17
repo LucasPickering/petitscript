@@ -38,6 +38,7 @@ use std::{
 /// Values are reference-counted, which means they are immutable and can be
 /// cheaply cloned and shared.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub enum Value {
     /// The empty value
     ///
@@ -509,6 +510,7 @@ impl<T: Into<Value>> From<IndexMap<&str, T>> for Value {
 
 /// Possible types for a [`Value`]
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+#[non_exhaustive]
 pub enum ValueType {
     Undefined,
     Null,

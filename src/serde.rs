@@ -125,7 +125,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 
 /// Serialize an instance of type `T` into a PetitScript value
 pub fn to_value<T: Serialize>(data: &T) -> Result<Value, ValueError> {
-    data.serialize(Serializer)
+    data.serialize(Serializer::new())
 }
 
 /// Deserialize an instance of type `T` from a PetitScript value

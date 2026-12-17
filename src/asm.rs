@@ -803,6 +803,7 @@ impl AddAssign<i16> for InstructionPointer {
 /// The identifier is **never** used for value resolution. It's just for
 /// debugging.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct NamedValue {
     /// Identifier bound to the value
     ///

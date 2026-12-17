@@ -380,6 +380,7 @@ impl StdError for AssemblyError {
 
 /// Error parsing PetitScript assembly code
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum AssemblyErrorKind {
     /// Program has no chunks
     #[error("empty program")]

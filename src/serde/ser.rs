@@ -16,7 +16,16 @@ impl ser::Error for ValueError {
 
 /// Serialize any type that implements [`Serialize`](serde::Serialize) into a
 /// [`Value`]
-pub struct Serializer;
+#[non_exhaustive]
+#[derive(Default)]
+pub struct Serializer {}
+
+impl Serializer {
+    /// Create a new serializer
+    pub fn new() -> Self {
+        Self {}
+    }
+}
 
 /// Serialize a `T` into `Value` using its `From<T>` impl
 macro_rules! serialize_into {
@@ -234,7 +243,7 @@ impl SerializeSeq {
     where
         T: ?Sized + ser::Serialize,
     {
-        let value = value.serialize(Serializer)?;
+        let value = value.serialize(Serializer {})?;
         self.values.push(value);
         Ok(())
     }
@@ -317,7 +326,7 @@ impl ser::SerializeMap for SerializeMap {
         T: ?Sized + ser::Serialize,
     {
         // Keys must be strings
-        let key = key.serialize(Serializer)?.try_into_string()?;
+        let key = key.serialize(Serializer::new())?.try_into_string()?;
         self.next_key = Some(key.into());
         Ok(())
     }
@@ -327,7 +336,7 @@ impl ser::SerializeMap for SerializeMap {
         T: ?Sized + ser::Serialize,
     {
         let key = self.next_key.take().expect("TODO");
-        let value = value.serialize(Serializer)?;
+        let value = value.serialize(Serializer::new())?;
         self.map.insert(key, value);
         Ok(())
     }
@@ -351,7 +360,7 @@ impl ser::SerializeStruct for SerializeMap {
         T: ?Sized + ser::Serialize,
     {
         // Serialize the inner &T to Value
-        let value = value.serialize(Serializer)?;
+        let value = value.serialize(Serializer::new())?;
         self.map.insert(key.to_owned(), value);
         Ok(())
     }

@@ -82,11 +82,7 @@ impl From<String> for PetitString {
 
 impl From<PetitString> for String {
     fn from(string: PetitString) -> Self {
-        // It'd be nice to be able to reuse the allocated string if we own the
-        // last copy of the wrapping Arc, but I can't find a way to do that
-        // since str is unsized, so we have to clone all the data
-        // TODO take another stab at this
-        string.as_str().to_owned()
+        Arc::unwrap_or_clone(string.0)
     }
 }
 

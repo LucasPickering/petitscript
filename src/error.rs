@@ -18,8 +18,6 @@ use winnow::error::ContextError;
 #[cfg(feature = "unstable-asm")]
 pub use crate::asm::{AssemblyError, AssemblyErrorKind};
 
-// TODO consistent capitalization in errors. Probably should all be lower case
-
 /// Any error that can occur within PetitScript
 ///
 /// This is a catch-all container for all error types. It's never returned
@@ -244,7 +242,7 @@ pub enum ParseErrorKind {
     DuplicateBinding { identifier: Identifier },
 
     /// Two default exports in the same module
-    #[error("Module already has a default export")]
+    #[error("module already has a default export")]
     DuplicateExportDefault,
 
     /// Attempted to export from within a subscope
@@ -430,7 +428,7 @@ impl Display for Unsupported {
             Self::AnonymousFunction => (
                 "anonymous `function`",
                 Some(
-                    "Functions declared with `function` must have a name. \
+                    "functions declared with `function` must have a name. \
                     Use `=>` for anonymous functions",
                 ),
             ),
@@ -481,11 +479,11 @@ impl Display for Unsupported {
                 Some("import renames must be identifiers"),
             ),
             Self::ImportMeta => ("`import.meta`", None),
-            Self::In => ("`in`", Some("Use Object.hasOwn()")),
+            Self::In => ("`in`", Some("use Object.hasOwn()")),
             Self::Instanceof => {
                 ("`instanceof`", Some("use `typeof ... === ...`"))
             }
-            Self::Jsx => ("JSX", Some("This isn't React...")),
+            Self::Jsx => ("JSX", Some("this isn't React...")),
             Self::Label => ("label", None),
             // TODO link to a page on recursion
             Self::Loop => ("loop", Some("use recursion instead")),
@@ -666,7 +664,7 @@ pub enum RuntimeErrorKind {
     Other(Box<dyn StdError + Send + Sync>),
 
     /// Attempted to get a property of `null` or `undefined`
-    #[error("Cannot read properties of `{value}` (property \"{property}\")")]
+    #[error("cannot read properties of `{value}` (property \"{property}\")")]
     Property {
         /// Value being targeted (`null` or `undefined`)
         value: Box<Value>,
@@ -687,7 +685,7 @@ pub enum RuntimeErrorKind {
 
     /// Attempt to import a name that a module doesn't export
     #[error(
-        "Module does not provide an export with the name `{}`",
+        "module does not provide an export with the name `{}`",
         identifier.as_ref().map(Identifier::as_str).unwrap_or("default")
     )]
     UnknownImport {
@@ -697,7 +695,7 @@ pub enum RuntimeErrorKind {
 
     /// Attempt to import from a module that doesn't exist
     #[error(
-        "Unknown module `{name}`. Native modules must be registered \
+        "unknown module `{name}`. Native modules must be registered \
                 with the engine. If you meant to import from a local file, \
                 try `./{name}`"
     )]
@@ -742,7 +740,7 @@ impl RuntimeErrorKind {
 #[derive(Debug, thiserror::Error)]
 #[error(
     // TODO include bug report link
-    "Internal error: {message}"
+    "internal error: {message}"
 )]
 pub struct InternalError {
     pub message: String,
@@ -773,7 +771,7 @@ impl StackTrace {
 
     /// Get the last (most recent) frame on the stack
     pub fn last(&self) -> &StackTraceFrame {
-        self.0.last().expect("Stack trace cannot be empty")
+        self.0.last().expect("stack trace cannot be empty")
     }
 
     /// Get an iterator over the frames of this stack
@@ -835,7 +833,7 @@ pub enum ValueError {
     /// into another data type.
     #[cfg(feature = "serde")]
     #[error(
-        "Invalid function serialization/deserialization. PetitScript functions \
+        "invalid function serialization/deserialization. PetitScript functions \
         can only be serialized into and deserialized from petitscript::Value. \
         Other data formats are not supported."
     )]
@@ -847,7 +845,7 @@ pub enum ValueError {
 
     /// Error converting [`Number`] to a specific number type. Could be a
     /// mismatch (float -> int or vice versa), or a value out of range
-    #[error("Cannot convert number {number} to {expected}: {description}")]
+    #[error("cannot convert number {number} to {expected}: {description}")]
     Number {
         expected: &'static str,
         number: Number,
@@ -861,7 +859,7 @@ pub enum ValueError {
     /// An operation required a specific type (or types), but received a value
     /// of an unsupported type. This commonly occurs during type downcasting,
     /// e.g. [`Value`] to [`Number`].
-    #[error("Type error: expected {expected}, received {actual}")]
+    #[error("type error: expected {expected}, received {actual}")]
     Type {
         expected: ValueType,
         actual: ValueType,

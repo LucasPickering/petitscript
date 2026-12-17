@@ -316,8 +316,6 @@ impl Transform for oxc::ImportDeclaration<'_> {
         &self,
         context: &mut ParseContext,
     ) -> Result<Self::Output, Reg> {
-        // TODO only allow imports at top level
-
         // There can only be zero or one default per import statement, plus any
         // number of named imports
         let mut default: Option<IdentifierNode> = None;
@@ -352,7 +350,6 @@ impl Transform for oxc::ImportDeclaration<'_> {
                     specifier,
                 ) => {
                     let identifier = specifier.local.transform(context)?;
-                    // TODO handle error if there's already a default import
                     default.replace(identifier);
                 }
             }
@@ -857,7 +854,7 @@ impl Transform for ArrayPatternBinding<'_> {
     }
 }
 
-/// TODO explain difference from IdentifierName/IdentifierReference
+/// Identifier in a binding, e.g. the `x` in `const x = 3;`
 impl Transform for oxc::BindingIdentifier<'_> {
     type Output = IdentifierNode;
 

@@ -19,8 +19,6 @@ pub struct Function(
 
 impl Function {
     /// Placeholder name for anonymous functions
-    ///
-    /// TODO make this private once old executor is deleted (or inline it)
     pub(crate) const ANONYMOUS: &str = "<anonymous>";
 
     /// Create a new function

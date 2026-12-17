@@ -159,9 +159,9 @@ impl World {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Exports {
     /// Default exported value
-    pub default: Option<Value>,
+    default: Option<Value>,
     /// Named exported values
-    pub named: IndexMap<String, Value>,
+    named: IndexMap<String, Value>,
 }
 
 impl Exports {
@@ -197,10 +197,15 @@ impl Exports {
         Self::new(None::<Value>, exports)
     }
 
+    /// Get the default export
+    pub fn get_default(&self) -> Option<&Value> {
+        self.default.as_ref()
+    }
+
     /// Get a named export
     ///
     /// Return `None` if the name isn't exported.
-    pub fn get(&self, name: &str) -> Option<&Value> {
+    pub fn get_named(&self, name: &str) -> Option<&Value> {
         self.named.get(name)
     }
 
@@ -209,12 +214,49 @@ impl Exports {
     /// If the name isn't exported, the value will be treated as
     /// [`Value::Undefined`]. Return `Err` if the deserialization fails.
     #[cfg(feature = "serde")]
-    pub fn get_deserialize<'de, T>(&self, name: &str) -> Result<T, ValueError>
+    pub fn get_named_deserialize<'de, T>(
+        &self,
+        name: &str,
+    ) -> Result<T, ValueError>
     where
         T: serde::Deserialize<'de>,
     {
         let value = self.named.get(name).cloned().unwrap_or(Value::Undefined);
         crate::serde::from_value(value)
+    }
+
+    /// Consume the `Exports`, returning the `(default, named)` exports
+    pub fn into_exports(self) -> (Option<Value>, IndexMap<String, Value>) {
+        (self.default, self.named)
+    }
+
+    /// Consume the `Exports`, returning the default export
+    pub fn into_default(self) -> Option<Value> {
+        self.default
+    }
+
+    /// Consume the `Exports`, returning an array of named exports
+    ///
+    /// The returned values correspond to a given list of static names.
+    ///
+    /// ```
+    /// # use petitscript::Exports;
+    /// let exports = Exports::new_named([("a", 1), ("b", 2), ("c", 3)]);
+    /// assert_eq!(exports.into_named(["a", "c"]), [1.into(), 3.into()]);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panic if any of the given names are not in the exports.
+    pub fn into_named<const N: usize>(
+        mut self,
+        names: [&str; N],
+    ) -> [Value; N] {
+        names.map(|name| {
+            self.named
+                .swap_remove(name)
+                .unwrap_or_else(|| panic!("unknown export `{name}`"))
+        })
     }
 
     /// Create a native function and export it with the given name
@@ -305,22 +347,6 @@ impl Exports {
         let name = name.into();
         self.named
             .insert(name.clone(), Function::native(name, function).into());
-    }
-
-    /// TODO
-    ///
-    /// # Panics
-    ///
-    /// Panic if any of the given names are not in the exports.
-    pub fn into_named<const N: usize>(
-        mut self,
-        names: [&str; N],
-    ) -> [Value; N] {
-        names.map(|name| {
-            self.named
-                .swap_remove(name)
-                .unwrap_or_else(|| panic!("unknown export `{name}`"))
-        })
     }
 }
 

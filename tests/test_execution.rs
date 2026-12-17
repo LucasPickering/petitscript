@@ -42,10 +42,9 @@ static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
 fn execution(file_name: &'static str) {
     let exports = execute(format!("tests/ps/{file_name}"))
         .unwrap_or_else(|error| panic!("{error:#}"));
-    let actual = exports.default.as_ref().expect("Expected default export");
+    let actual = exports.get_default().expect("Expected default export");
     let expected = exports
-        .named
-        .get("expected")
+        .get_named("expected")
         .expect("Expected `expected` export");
     assert_eq!(actual, expected);
 }

@@ -3,7 +3,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
     thread,
 };
-use tracing::level_filters::LevelFilter;
+use tracing::{info_span, level_filters::LevelFilter};
 use tracing_subscriber::{
     filter::Targets, fmt::format::FmtSpan, layer::SubscriberExt,
     util::SubscriberInitExt,
@@ -31,8 +31,17 @@ pub fn spawn_thread(
     name: impl Into<String>,
     f: impl 'static + FnOnce() + Send,
 ) {
-    // TODO add a tracing span for each spawned thread
-    thread::Builder::new().name(name.into()).spawn(f).unwrap();
+    let name = name.into();
+    // Create a span outside the thread so it descends from the current thread.
+    // Moving it into the thread will carry the hierarchy.
+    let span = info_span!("", thread = name).or_current();
+    thread::Builder::new()
+        .name(name)
+        .spawn(move || {
+            let _entered = span.entered();
+            f();
+        })
+        .unwrap();
 }
 
 /// Mutex that doesn't poison

@@ -11,7 +11,7 @@ use dap::{
     errors::ServerError,
     events::Event,
     requests::{Command, Request},
-    responses::{Response, ResponseBody, ResponseMessage},
+    responses::ResponseBody,
     types::Capabilities,
 };
 use std::{
@@ -60,10 +60,9 @@ fn debug(host: String, port: u16) {
     // Spawn each client on a thread so we can handle multiple at once
     for incoming in listener.incoming() {
         let stream = incoming.unwrap();
-        // TODO make sure this span is inherited by child threads?
         let peer_addr = stream.peer_addr().unwrap();
-        util::spawn_thread(format!("session {peer_addr}"), move || {
-            let _enter = info_span!("", client = %peer_addr).entered();
+        util::spawn_thread("session", move || {
+            let _entered = info_span!("", client = %peer_addr).entered();
             info!("Connected");
             DapSession::run(stream);
         });
@@ -117,22 +116,13 @@ impl DapSession {
                 Ok(Some(request)) => {
                     // Attach the request ID to inner traces
                     let request_seq = request.seq;
-                    let _enter = info_span!("request", request_seq).entered();
-                    match self.handle_request(request) {
+                    let _entered = info_span!("request", request_seq).entered();
+                    match self.handle_request(request.clone()) {
                         Ok(ControlFlow::Continue(())) => {}
                         Ok(ControlFlow::Break(())) => break,
                         Err(error) => {
-                            // TODO include request in error message
-                            error!(%error, "Error handling request");
-                            let response = Response {
-                                request_seq,
-                                success: false,
-                                message: Some(ResponseMessage::Error(
-                                    error.to_string(),
-                                )),
-                                body: None,
-                                error: None,
-                            };
+                            error!(%error, ?request, "Error handling request");
+                            let response = request.error(&error.to_string());
                             if let Err(error) = self.output.respond(response) {
                                 // oopsies...
                                 error!(%error, "Error sending error response");

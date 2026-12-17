@@ -56,7 +56,10 @@ pub type DebuggeeMutex = Arc<UnpoisonedMutex<Debuggee>>;
 /// thread and the VM thread. All state management that relies on the debuggee
 /// existing (which is everything after the session is launched) lives in here.
 pub struct Debuggee {
-    /// TODO
+    /// Places to stop in the code
+    ///
+    /// Each breakpoint gets an ID unique in this session. This lets the
+    /// developer tool modify and deleted breakpoints.
     breakpoints: HashMap<BreakpointId, Breakpoint>,
     /// Track the most recently reported pause/continue status
     ///
@@ -82,7 +85,7 @@ impl Debuggee {
     /// This launches the program in a background thread. It will start paused,
     /// so the VM will be created without being advanced.
     pub fn launch(path: PathBuf) -> Result<DebuggeeMutex, petitscript::Error> {
-        let _span = info_span!("", path = %path.display()).entered();
+        let _entered = info_span!("", path = %path.display()).entered();
         let program = Source::file(path)
             .map_err(petitscript::Error::from)
             .and_then(|source| {

@@ -205,7 +205,7 @@ pub mod debug {
     };
 }
 
-use crate::{execute::GlobalEnvironment, stdlib::stdlib};
+use crate::execute::GlobalEnvironment;
 use std::{collections::HashMap, sync::Arc};
 
 /// Main entrypoint for executing and evaluating PetitScript programs
@@ -311,7 +311,7 @@ impl EngineBuilder {
     #[must_use]
     pub fn with_stdlib(mut self) -> Self {
         // Register the standard library
-        self.globals = stdlib();
+        self.globals = stdlib::stdlib();
         self
     }
 

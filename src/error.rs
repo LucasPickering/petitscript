@@ -875,8 +875,7 @@ impl ValueError {
     }
 }
 
-/// Error while parsing a string to
-/// [`Identifier`](crate::ast::Identifier)
+/// Error while parsing a string to [`Identifier`]
 #[derive(Debug, thiserror::Error)]
 #[error(
     "invalid identifier `{identifier}`; must be non-empty; contain only `a-z`, \

@@ -45,8 +45,7 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
 /// Auto-incremented identifier
 ///
 /// Implementor is a newtype wrapper on an unsigned integer type. Many processes
-/// require unique IDs (e.g. for AST nodes). Implements of this trait can be
-/// auto-generated with [`IdGenerator`].
+/// require unique IDs (e.g. for AST nodes).
 ///
 /// The internal integer type should be as small as possible while still fitting
 /// the highest reasonable ID. In most cases, `u16` is sufficient.

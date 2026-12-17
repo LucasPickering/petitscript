@@ -460,7 +460,7 @@ mod tests {
         // With "buffer" disabled, bytes serialize as an array
         not(feature = "buffer"),
         test_case(
-            Bytes(vec![0u8, 1u8, 2u8]),
+            vec![0u8, 1u8, 2u8],
             Value::Array([0, 1, 2].into());
             "byte array"
         ),

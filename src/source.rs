@@ -215,15 +215,15 @@ impl Source {
     }
 }
 
-/// Convert a `&str` to [`Source::String`]
 impl From<&str> for Source {
+    /// Convert a [`&str`] to a raw string source
     fn from(text: &str) -> Self {
         Self::raw(text)
     }
 }
 
-/// Convert a [`String`] to [`Source::String`]
 impl From<String> for Source {
+    /// Convert a [`String`] to a raw string source
     fn from(text: String) -> Self {
         Self::raw(text)
     }

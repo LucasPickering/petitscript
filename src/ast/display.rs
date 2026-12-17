@@ -18,7 +18,7 @@ use std::{borrow::Cow, fmt};
 
 /// Wrapper around [`fmt::Formatter`] that enables incremented indenting
 ///
-/// This doesn't apply any indenting itself. It just allows [DisplayIndent]
+/// This doesn't apply any indenting itself. It just allows [`DisplayIndent`]
 /// implementations to track and check the indentation level so they can insert
 /// indentation as needed. [`Indent`] does the actual indentation.
 struct Indenter<'a, 'f> {
@@ -50,7 +50,7 @@ impl<'a, 'f> Indenter<'a, 'f> {
     }
 }
 
-/// A variant of [`Display`] that accepts an [`Indenter`]
+/// A variant of `Display` that accepts an [`Indenter`]
 ///
 /// The indenter allows the implementation to increase indentation (when
 /// entering a new block), decrease it (when exiting a block), and insert

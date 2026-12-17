@@ -145,7 +145,7 @@ use std::{
 pub(crate) struct Ast {
     /// Parsed local modules
     ///
-    /// This includes the root module. Use [`self.root_module_id`] (or
+    /// This includes the root module. Use [`Self::root_module_id`] (or
     /// [`Self::root`]) to get it. Generally each module will map to a
     /// source, but constructed modules do not have any sources.
     ///
@@ -174,7 +174,7 @@ impl Ast {
     ///
     /// This is helpful for environments where an AST is constructed rather
     /// than by parsing source code. The returned program can be compiled with
-    /// [`Program::compile`](crate::Program::compile).
+    /// [`Program::compile_ast`](crate::Program::compile_ast).
     pub fn build(module: Module) -> Self {
         let root_module_id = ModuleId::Constructed;
         Ast {
@@ -189,7 +189,7 @@ impl Ast {
     /// Parse some source code into an abstract syntax tree
     ///
     /// The returned program can be compiled with
-    /// [`Program::compile`](crate::Program::compile).
+    /// [`Program::compile_ast`](crate::Program::compile_ast).
     ///
     /// # Errors
     ///

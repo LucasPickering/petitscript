@@ -3,13 +3,12 @@ idiomatic_version_file_enable_tools = ["rust"] # use rust-toolchain.toml
 
 [tasks.ci]
 description = "Run local CI commands"
-env.RUSTDOCFLAGS = "-D warnings"
 run = [
   "cargo test --workspace",
   "cargo test --workspace --all-features",
   "cargo clippy --all-targets --all-features",
   "cargo +nightly fmt -- --check",
-  "cargo doc --no-deps --all-features --document-private-items --workspace",
+  "mise doc-check",
 ]
 
 [tasks.cli]
@@ -39,4 +38,10 @@ tools.watchexec = "2.3.3"
 description = "Build docs"
 env.RUSTDOCFLAGS = "--cfg docsrs"
 run = "cargo +nightly doc -p petitscript --all-features --no-deps"
+sources = ["Cargo.toml", "src/**/*.rs"]
+
+[tasks.doc-check]
+description = "Check docs for warnings/errors"
+env.RUSTDOCFLAGS = "-D warnings"
+run = "cargo doc -p petitscript --all-features --document-private-items --no-deps"
 sources = ["Cargo.toml", "src/**/*.rs"]

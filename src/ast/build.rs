@@ -27,7 +27,7 @@ use std::cell::RefCell;
 /// in that thread. This does mean that identical ASTs generated sequentially on
 /// the same thread will *not* have consistent IDs.
 ///
-/// To ignore IDs on equality checks, see [`NodeId::with_equal_ids`].
+/// To ignore IDs on equality checks, see [`NodeId::with_all_equal`].
 fn next_id() -> NodeId {
     thread_local! {
         static NEXT_NODE_ID: RefCell<NodeId> = RefCell::default();
@@ -748,7 +748,7 @@ impl IntoNode for Identifier {
     }
 }
 
-/// Implement [`IntoNode`] for [`KindedNode`] type aliases
+/// Implement [`IntoNode`] for a type with fields `id` and `kind`
 macro_rules! impl_into_node {
     ($($from:ty => $to:ty,)*) => {
         $(

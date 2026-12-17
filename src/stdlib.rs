@@ -72,7 +72,7 @@ fn console_debug(_: &World, Varargs(values): Varargs) {
 }
 
 /// `JSON` module
-/// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON
+/// <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON>
 pub fn json() -> Object {
     Object::default()
         .insert_fn("parse", json_parse)

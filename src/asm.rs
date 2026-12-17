@@ -336,8 +336,8 @@ impl_id!(FunctionId);
 
 /// A function compiled to its instructions
 ///
-/// A [`FunctionDefinition`] is the parsed AST of a function. This is the
-/// compiled version with executable instructions.
+/// A [`FunctionDefinition`](crate::ast::FunctionDefinition) is the parsed AST
+/// of a function. This is the compiled version with executable instructions.
 #[derive(Debug, PartialEq)]
 pub struct CompiledFunction {
     pub id: FunctionId,

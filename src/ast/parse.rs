@@ -1,4 +1,4 @@
-//! Parse some source code to the PetitScript [ast]
+//! Parse some source code to the PetitScript AST
 //!
 //! This uses [oxc_parser] for the actual parsing, then converts from [oxc_ast]
 //! to the simplified PetitScript AST. Simplifying the AST here makes the

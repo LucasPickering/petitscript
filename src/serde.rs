@@ -104,7 +104,7 @@
 //! let user = from_value::<User>(exports.default.unwrap()).unwrap();
 //! assert_eq!(user.name, "Fred");
 //! // The procedure was deserialized and we can call it
-//! assert_eq!(world.call(&user.procedure, [4]).unwrap(), 8.into());
+//! assert_eq!(world.call(user.procedure, [4]).unwrap(), 8.into());
 //! ```
 //!
 //! This deserialization is implemented using [out-of-band

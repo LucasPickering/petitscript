@@ -317,7 +317,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "lexpr"
 version = "0.3.0"
-source = "git+https://github.com/LucasPickering/lexpr-rs#ed7bbeafc500791548bf074fceaf16885fd9d0b4"
+source = "git+https://github.com/LucasPickering/lexpr-rs#f84fd0969bf1fe49d2f58e74215e4b2ff19b7476"
 dependencies = [
  "itoa",
  "ryu",
@@ -856,7 +856,7 @@ dependencies = [
 [[package]]
 name = "serde-lexpr"
 version = "0.2.0"
-source = "git+https://github.com/LucasPickering/lexpr-rs#ed7bbeafc500791548bf074fceaf16885fd9d0b4"
+source = "git+https://github.com/LucasPickering/lexpr-rs#f84fd0969bf1fe49d2f58e74215e4b2ff19b7476"
 dependencies = [
  "lexpr",
  "serde",

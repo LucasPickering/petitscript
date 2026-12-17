@@ -399,6 +399,16 @@ mod tests {
     #[test_case("1 * 2", 2; "multiply")]
     #[test_case("4 / 2", 2; "divide")]
     #[test_case("15 % 4", 3; "modulus")]
+    // Property access
+    #[test_case("({a:1}).a", 1; "property object")]
+    #[test_case("({a:1})['a']", 1; "property object dynamic")]
+    #[test_case("({}).a", Value::Undefined; "property object missing")]
+    #[test_case("null?.a", Value::Null; "property null optional")]
+    #[test_case("null?.['a']", Value::Null; "property null optional dynamic")]
+    #[test_case("[1,2,3][2]", 3; "property array")]
+    #[test_case("[1,2,3][2.0]", 3; "property array float whole")]
+    #[test_case("[1,2,3][2.1]", Value::Undefined; "property array float fract")]
+    #[test_case("[1,2,3][-2]", Value::Undefined; "property array float negative")]
     fn expression(expression_source: &str, expected: impl Into<Value>) {
         let program =
             Program::parse(format!("export default {expression_source};"))

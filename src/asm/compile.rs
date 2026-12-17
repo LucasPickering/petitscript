@@ -1413,7 +1413,7 @@ mod tests {
     )]
     #[test_case(
         [3.into_expr().export_default(), 3.into_expr().export_default()],
-        "Module already has a default export";
+        "module already has a default export";
         "export default duplicate"
     )]
     // There's no case for duplicate named exports because that hits the

@@ -877,24 +877,38 @@ impl VirtualMachineState {
 
         // First, check for a property directly on the value
         let value = match (&target, &property) {
-            (Value::Undefined | Value::Null, _) if optional => {
-                Some(target.clone())
-            }
             (Value::Undefined | Value::Null, _) => {
-                return Err(RuntimeErrorKind::Property {
-                    value: Box::new(target),
-                    property: Box::new(property),
-                });
-            }
-            // TODO do we need to check whole number floats too?
-            (Value::Array(array), Value::Number(Number::Int(i))) => {
-                // If the index is positive and in the array, get the value
-                if let Ok(i) = usize::try_from(*i) {
-                    array.get(i).cloned()
+                if optional {
+                    Some(target.clone())
                 } else {
-                    None
+                    return Err(RuntimeErrorKind::Property {
+                        value: Box::new(target),
+                        property: Box::new(property),
+                    });
                 }
             }
+
+            // Arrays can be indexed by integers OR whole-number floats
+            (Value::Array(array), Value::Number(n)) => {
+                let index = match *n {
+                    Number::Int(i) => usize::try_from(i).ok(),
+                    // Check that the float is whole and in range before
+                    // converting. Converting will clamp, which would treat a
+                    // negative value as 0.
+                    Number::Float(f) => {
+                        if f.fract() == 0.0
+                            && 0.0 <= f
+                            && f < (array.len() as f64)
+                        {
+                            Some(f as usize)
+                        } else {
+                            None
+                        }
+                    }
+                };
+                index.and_then(|index| array.get(index)).cloned()
+            }
+
             (Value::Object(object), Value::String(key)) => {
                 object.get(key).cloned()
             }

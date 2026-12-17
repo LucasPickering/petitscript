@@ -55,7 +55,7 @@ fn execution(file_name: &'static str) {
 /// Assert the program fails with the given error message.
 #[test_case(
     "importUnknown.js",
-    "Module does not provide an export with the name `unknown`";
+    "module does not provide an export with the name `unknown`";
     "import_unknown"
 )]
 fn error(file_name: &'static str, expected_error: &'static str) {

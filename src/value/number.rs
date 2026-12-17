@@ -6,7 +6,11 @@ use std::{
     str::FromStr,
 };
 
-/// A 64-bit float or 64-bit signed integer. Bit ints are *not* supported.
+/// A 64-bit float or 64-bit signed integer
+///
+/// Big ints are *not* supported. JS treats all numbers as floats, but PS has
+/// native support for integers. This makes serialization/deserialization easier
+/// because it avoids a lot of thorny issues around int<->float conversions.
 #[derive(Copy, Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(untagged))]
@@ -110,7 +114,8 @@ macro_rules! impl_numeric_binary_op {
             fn $func(self, rhs: Self) -> Self::Output {
                 match (self, rhs) {
                     (Number::Int(lhs), Number::Int(rhs)) => {
-                        // TODO handle overflow/underflow
+                        // This intentionally adopts Rust's overflow semantics:
+                        // panic in debug, wrap at runtime. It's simple.
                         (lhs $op rhs).into()
                     }
                     (Number::Int(lhs), Number::Float(rhs)) => {
@@ -146,9 +151,8 @@ macro_rules! impl_try_from {
             type Error = ValueError;
 
             fn try_from(value: $type) -> Result<Self, Self::Error> {
-                Ok(Self::$variant(
-                    value.try_into().expect("TODO convert error"),
-                ))
+                let value = value.try_into().map_err(ValueError::other)?;
+                Ok(Self::$variant(value))
             }
         }
     };

@@ -1,6 +1,17 @@
 [settings]
 idiomatic_version_file_enable_tools = ["rust"] # use rust-toolchain.toml
 
+[tasks.ci]
+description = "Run local CI commands"
+env.RUSTDOCFLAGS = "-D warnings"
+run = [
+  "cargo test --workspace",
+  "cargo test --workspace --all-features",
+  "cargo clippy --all-targets --all-features",
+  "cargo +nightly fmt -- --check",
+  "cargo doc --no-deps --all-features --document-private-items --workspace",
+]
+
 [tasks.cli]
 description = "Run a PetitScript file"
 raw_args = true

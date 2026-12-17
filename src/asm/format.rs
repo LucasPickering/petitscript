@@ -49,8 +49,8 @@ impl Display for Program {
         // some information that's helpful for humans but tossed by the parser
         //
         // Get an iterator of (header, chunk, comment)
-        // TODO enforce the first chunk is the root one
         let chunks = self
+            // The first entry of self.modules is always the root
             .modules
             .iter()
             .map(|(id, chunk)| {

@@ -145,7 +145,6 @@ impl VirtualMachine {
     }
 }
 
-// TODO hide these in docs
 #[cfg(feature = "unstable-debug")]
 impl VirtualMachine {
     /// Get a pointer to the *next* instruction to execute
@@ -256,7 +255,7 @@ struct VirtualMachineState {
     /// separate from the local stack to enable arbitrary-level value
     /// unpacking. For example, in this binding:
     ///
-    /// ```norust
+    /// ```js
     /// const [a, [b, c], d] = [1, [2, 3], 4];
     /// ```
     ///
@@ -266,7 +265,6 @@ struct VirtualMachineState {
     ///
     /// Unlike the local stack, this one is *not* divided into frames. Each
     /// statement is zero-sum on this stack: it pops all the values it pushes.
-    // TODO replace "active slot" with "active place" in all comments
     temp_stack: Vec<Value>,
 }
 

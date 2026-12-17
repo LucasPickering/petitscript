@@ -445,7 +445,7 @@ fn get_arg<T: FromPetit>(
 ///
 /// is equivalent to the PetitScript function definition:
 ///
-/// ```norust
+/// ```js
 /// function f(...values) {
 ///   // ...
 /// }

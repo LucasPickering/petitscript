@@ -635,7 +635,7 @@ struct Parent {
     ///
     /// This is the index of the first local *not* available to the child.
     ///
-    /// ```norust
+    /// ```js
     /// const x = 3;
     /// const y = 4;
     /// const f = () => x + y;
@@ -748,7 +748,7 @@ impl Compile for Statement {
                     return Err(ParseErrorKind::IllegalReturn);
                 }
 
-                // Return value goes in the active slot
+                // Return value goes in the active place
                 if let Some(expression) = expression {
                     compiler.compile(expression);
                 } else {
@@ -1260,7 +1260,7 @@ impl Compile for LogicalOperation {
         // ...rest...<-+
         //
         compiler.compile(&self.lhs);
-        // If the condition passes, leave LHS in the active slot. If it fails,
+        // If the condition passes, leave LHS in the active place. If it fails,
         // replace it with RHS. So the conditions is OPPOSITE what the operator
         // intuitively does.
         let condition = match self.operator {

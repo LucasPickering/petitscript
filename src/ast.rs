@@ -180,7 +180,7 @@ impl Ast {
         Ast {
             modules: IndexMap::from_iter([(root_module_id, module)]),
             root_module_id,
-            sources: SourceTable::default(),
+            sources: SourceTable::empty(),
             spans: SpanTable::default(),
             _private: (),
         }
@@ -1255,16 +1255,10 @@ impl NodeId {
     ///
     /// ```
     /// # use petitscript::ast::{Expression, NodeId};
-    /// let e1 = Expression {
-    ///     id: NodeId::new(0),
-    ///     kind: 3.into(),
-    /// };
-    /// let e2 = Expression {
-    ///     id: NodeId::new(1),
-    ///     kind: 3.into(),
-    /// };
-    /// assert_ne!(e1, e2); // e1 != e2
-    /// NodeId::with_all_equal(|| assert_eq!(e1, e2)); // e1 == e2
+    /// let e1 = Expression::reference("x");
+    /// let e2 = Expression::reference("x");
+    /// assert_ne!(e1, e2); // Node IDs differ
+    /// NodeId::with_all_equal(|| assert_eq!(e1, e2));
     /// ```
     pub fn with_all_equal<T>(f: impl FnOnce() -> T) -> T {
         Self::ALWAYS_EQUAL.set(true);

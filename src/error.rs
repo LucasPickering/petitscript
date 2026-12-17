@@ -129,8 +129,6 @@ pub struct ParseErrors {
     /// Map of all sources
     ///
     /// This will include the invalid module(s), as well as all valid ones.
-    ///
-    /// TODO make this public?
     pub(crate) sources: SourceTable,
 }
 
@@ -567,8 +565,6 @@ pub struct RuntimeError {
     /// What go wrong
     pub error: RuntimeErrorKind,
     /// Map of all sources in the program
-    ///
-    /// TODO make this public?
     pub(crate) sources: SourceTable,
     /// Trace of function calls leading to the error
     pub trace: StackTrace,
@@ -744,10 +740,7 @@ impl RuntimeErrorKind {
 /// generates the VM's instructions. It can also be caused by invalid
 /// hand-written assembly code (only possible via the `unstable-asm` feature).
 #[derive(Debug, thiserror::Error)]
-#[error(
-    // TODO include bug report link
-    "internal error: {message}"
-)]
+#[error("internal error: {message}")]
 #[non_exhaustive]
 pub struct InternalError {
     pub message: String,

@@ -1,4 +1,4 @@
-//! Serialization and deserialization via the [serde] crate
+//! Serialization and deserialization via the [`serde`] crate
 //!
 //! This module is designed to imitate a Serde data format crate, and thus
 //! follows [the conventions laid out by Serde](https://serde.rs/conventions.html),

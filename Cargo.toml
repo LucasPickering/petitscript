@@ -42,6 +42,7 @@ buffer = ["dep:bytes"]
 default = ["report"]
 report = ["dep:annotate-snippets"]
 serde = ["dep:serde", "indexmap/serde"]
+# For internal use only!
 unstable-asm = ["dep:serde-lexpr", "serde"]
 unstable-debug = []
 

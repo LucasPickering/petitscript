@@ -272,15 +272,22 @@ impl Display for SourceId {
 /// The parser builds, uses, and returns this as a centralized store of all
 /// source code that produced a program. Each source (each file typically) is
 /// assigned an ID that can be used in [`Span`] throughout the AST.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct SourceTable(HashMap<SourceId, Source>);
 
 impl SourceTable {
-    /// TODO
-    pub fn new(source: Source) -> Self {
-        let mut sources = Self::default();
-        sources.insert(source);
+    /// Create a new source table with the given root source
+    pub fn new(root: Source) -> Self {
+        let mut sources = Self::empty();
+        sources.insert(root);
         sources
+    }
+
+    /// Create an empty source table
+    ///
+    /// Use this for constructed programs that don't have any source code.
+    pub fn empty() -> Self {
+        Self(HashMap::new())
     }
 
     /// Get the ID of the first source in the table
@@ -359,8 +366,6 @@ impl SourceTable {
 }
 
 /// A range of source code, defined as byte offsets
-///
-/// TODO more
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct Span {
     /// ID of the [`Source`] (typically a file) containing the code

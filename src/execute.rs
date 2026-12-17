@@ -39,7 +39,7 @@ use std::{
 /// # App Data
 ///
 /// App data is arbitrary data attached to the world. This is available to all
-/// [native functions](crate#native-functions), so you can use it to share
+/// [native functions](crate#native-modules), so you can use it to share
 /// contextual data with native functions. See the [example in the crate
 /// root](crate#app-data).
 #[derive(Clone, Debug)]
@@ -241,7 +241,7 @@ impl Exports {
     ///
     /// ```
     /// # use petitscript::Exports;
-    /// let exports = Exports::new_named([("a", 1), ("b", 2), ("c", 3)]);
+    /// let exports = Exports::named([("a", 1), ("b", 2), ("c", 3)]);
     /// assert_eq!(exports.into_named(["a", "c"]), [1.into(), 3.into()]);
     /// ```
     ///

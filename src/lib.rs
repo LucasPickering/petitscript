@@ -20,9 +20,9 @@
 //! language servers and formatters to write PetitScript.
 //!
 //! Some neat features of PetitScript:
-//! - Easily define native functions callable from PS code
-//! - Introspect and build programs via the minimal [abstract syntax tree](ast)
-//! - Freely clone and share PS values across threads
+//! - Easily [define native functions](#native-modules) callable from PS code
+//! - Build and inspect programs via the minimal [abstract syntax tree](ast)
+//! - Freely [clone and share PS values across threads](#multithreading)
 //! - [Serde integration](crate::serde)
 //!
 //! TODO those should all link to examples^^
@@ -50,17 +50,36 @@
 //!
 //! ## Immutability
 //!
-//! TODO
+//! All values and bindings are immutable. `const` is the only way to declare
+//! an assignment, and object/array fields can not be assigned to. This makes
+//! PetitScript code easy to read and reason about. It forces data to be
+//! constructed declaratively, rather than imperatively. For example:
+//!
+//! ```js
+//! // Illegal! Wrong!!
+//! const o = {};
+//! o.a = 1;
+//! o.b = 2;
+//! // Good!
+//! const o = {a: 1, b: 2};
+//! ```
+//!
+//! Without mutability, loops have minimal value. Therefore, they don't exist in
+//! PetitScript. Instead, using [iterator methods](TODO) and [recursion](TODO).
+//! In addition, immutability makes the memory model in Rust must simpler. Every
+//! non-primitive value is reference-counted via [`Arc`], allowing it to be
+//! cheaply cloned and shared, even [across threads](#multithreading).
 //!
 //! # Usage
 //!
 //! TODO explain core types
-//! - Engine
-//! - Source
-//! - Program
-//! - World
-//! - Exports
-//! - Value
+//!
+//! - [`Engine`]: TODO TODO
+//! - [`Source`]: A source code provider (e.g. a file or in-memory string)
+//! - [`Program`]: A parsed and compiled program
+//! - [`World`]: TODO TODO
+//! - [`Exports`]: A collection of values exported by a module
+//! - [`Value`]: A PetitScript runtime value (string, array, etc.)
 //!
 //! # Examples
 //!
@@ -69,7 +88,7 @@
 //! ```
 //! let engine = petitscript::Engine::new();
 //! let exports = engine.run("export default 4;").unwrap();
-//! assert_eq!(exports.default, Some(4.into()));
+//! assert_eq!(exports.into_default(), Some(4.into()));
 //! ```
 //!
 //! ## Calling Functions
@@ -116,11 +135,31 @@
 //! let program = "import { random } from 'random';
 //! export default random();";
 //! let exports = engine.run(program).unwrap();
-//! assert_eq!(exports.default.unwrap(), 4.into());
+//! assert_eq!(exports.into_default(), Some(4.into()));
 //! ```
 //!
 //! See [`Exports::export_fn`] for examples of arguments, return types, and
 //! errors.
+//!
+//!
+//! ## Local Modules
+//!
+//! PetitScript modules can import other modules on the local file system.
+//! These are called *local modules*.
+//!
+//! ```js
+//! // main.js
+//! import { add } from './math.js';
+//!
+//! export default add(1, 2);
+//! ```
+//!
+//! ```js
+//! // math.js
+//! export const add = (a, b) => a + b;
+//! ```
+//!
+//! Import paths must use the *entire file name* (extension cannot be omitted).
 //!
 //! ## App Data
 //!
@@ -158,16 +197,46 @@
 //! // Attach app data and it will be available to counter()
 //! world.set_app_data(Counter(0.into()));
 //! let exports = world.run().unwrap();
-//! assert_eq!(exports.default.unwrap(), [0, 1, 2].into());
+//! assert_eq!(exports.into_default(), Some([0, 1, 2].into()));
 //! ```
 //!
-//! ## Local Modules
+//! ## Multithreading
 //!
-//! TODO
+//! Everycore type in PetitScript is immutable and [reference-counted](Arc),
+//! meaning it can be cheaply cloned and shared.
+//!
+//! ```
+//! use petitscript::{Engine, Program, Value, value::ValueType};
+//! let engine = Engine::new();
+//! let program = Program::parse("export default (...args) => args;").unwrap();
+//! let world = engine.instantiate(program);
+//!
+//! // Worlds can be cloned and shared across threads
+//! let w = world.clone();
+//! let value: Value = std::thread::spawn(move || {
+//!     // Values, including functions, can be passed across thread boundaries
+//!     w.run().unwrap().into_default().unwrap()
+//! })
+//! .join()
+//! .unwrap();
+//! let f = value.try_into_function().unwrap();
+//! // You can even call the function in a new thread!
+//! assert_eq!(world.call(f, [1, 2, 3]).unwrap(), [1, 2, 3].into());
+//! ```
+//!
+//! <div class="warning">
+//!
+//! The PetitScript standard library does *not* provide any multithreading
+//! within PetitScript code. However, the simple memory model means you can
+//! easily provide that via your own native module!
+//!
+//! </div>
 //!
 //! # Feature Flags
 //!
-//! TODO
+//! - `buffer`: Enable [binary buffers](Value::Buffer) via the [`bytes`] crate
+//! - `report`: Enable pretty [error reporting](error::Report)
+//! - `serde`: Enable [`serde`] support
 
 mod asm;
 pub mod ast;

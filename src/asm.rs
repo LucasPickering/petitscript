@@ -71,6 +71,11 @@ pub struct Program {
     /// Main chunk for each compiled module
     ///
     /// `IndexMap` preserves insert order, which is useful for debugging.
+    ///
+    /// # Invariants
+    ///
+    /// - `len > 0`
+    /// - First module is the root
     modules: IndexMap<ModuleId, Chunk>,
 
     // Fields brought over from the AST
@@ -427,8 +432,8 @@ pub(crate) enum InstructionKind {
     /// Expects the function in the active place, and the arguments in an array
     /// in the place below that.
     ///
-    /// Upon return to the call site, the active slot will hold the return value
-    /// of the function.
+    /// Upon return to the call site, the active place will hold the return
+    /// value of the function.
     ///
     /// # Temps
     ///
@@ -690,7 +695,7 @@ pub(crate) enum InstructionKind {
     /// After: `[value]`
     PushLiteral(Literal),
 
-    /// Copy the value pointed to by a reference into the active slot
+    /// Copy the value pointed to by a reference into the active place
     ///
     /// # Temps
     ///
@@ -829,7 +834,7 @@ pub(crate) enum ImportModule {
 
 /// Boolean condition to trigger a jump
 ///
-/// Conditions are evaluated on the value in the active slot, but it will *not*
+/// Conditions are evaluated on the value in the active place, but it will *not*
 /// be popped.
 #[derive(Copy, Clone, Debug, PartialEq)]
 #[cfg_attr(

@@ -54,44 +54,28 @@ fn execution(file_name: &'static str) {
 /// Assert the program fails with the given error message.
 #[test_case(
     "importUnknown.js",
-    "module does not provide an export with the name `unknown`";
-    "import_unknown"
+    "module does not provide an export with the name `unknown`",
+    false; "import_unknown"
 )]
-fn error(file_name: &'static str, expected_error: &'static str) {
-    let error = execute(format!("tests/ps/{file_name}")).unwrap_err();
-    let error = format!("{error:#}");
-    assert!(
-        error.contains(expected_error),
-        "Expected error message to contain `{expected_error}`\nbut it was:\n\
-        {error}"
-    );
-}
-
-/// Test stack traces on runtime errors
-///
-/// This format is pretty specific and feels odd to test, but I want to make
-/// sure SOMETHING is testing stack traces.
-#[test]
-fn error_stack_trace() {
-    let error = execute("tests/ps/stackTrace.js").unwrap_err();
-    let error = format!("{error:#}");
-    assert_eq!(
-        error,
-        "
+#[test_case(
+    "stackTrace.js",
+    // This format is pretty specific and feels odd to test, but I want to make
+    // sure SOMETHING is testing stack traces.
+    "
 error: `x` is not defined
    |
    = note: most recent call last
-  --> tests/ps/stackTrace.js:11:16
+  --> tests/ps/error/stackTrace.js:11:16
    |
 11 | export default g();
    |                ^^^ in <module>
    |
-  ::: tests/ps/stackTrace.js:8:10
+  ::: tests/ps/error/stackTrace.js:8:10
    |
  8 |   return f() + 1;
    |          ^^^ in g
    |
-  ::: tests/ps/stackTrace.js:4:10
+  ::: tests/ps/error/stackTrace.js:4:10
    |
  4 |   return error();
    |          ^^^^^^^ in f
@@ -101,7 +85,20 @@ error: `x` is not defined
  2 | export const error = () => x;
    |                            ^ in error
 ",
-    );
+    true; "stack_trace"
+)]
+fn error(
+    file_name: &'static str,
+    expected_error: &'static str,
+    include_trace: bool,
+) {
+    let error = execute(format!("tests/ps/error/{file_name}")).unwrap_err();
+    let error = if include_trace {
+        format!("{error:#}")
+    } else {
+        format!("{error}")
+    };
+    assert_eq!(error, expected_error);
 }
 
 /// Compile and execute a program

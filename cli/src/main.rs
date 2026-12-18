@@ -4,6 +4,7 @@ use petitscript::{
     Engine, Exports, Program, Source, error::Error, value::Number,
 };
 use std::{
+    error::Error as StdError,
     ffi::OsStr,
     fs::{self, File},
     io::{self, Write},
@@ -66,7 +67,8 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // Provide better output for parse/runtime errors
-            if let Some(error) = error.as_report() {
+            if let Some(error) = error.downcast_ref().and_then(Error::as_report)
+            {
                 eprintln!("{}", renderer.render(&error.report()));
             } else {
                 eprintln!("{error:#}");
@@ -76,13 +78,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: Args) -> Result<(), Error> {
+fn run(args: Args) -> Result<(), Box<dyn StdError>> {
     match args.command {
         Subcommand::Compile { input, output } => {
             let source = Source::file(&input)?;
             let program = parse_program(source)?;
-            let mut output = get_psm_output(&input, output).expect("TODO");
-            write!(&mut output, "{program:#}").expect("TODO");
+            let mut output = get_psm_output(&input, output)?;
+            write!(&mut output, "{program:#}")?;
         }
         Subcommand::Run { input: path } => {
             let source = Source::file(&path)?;

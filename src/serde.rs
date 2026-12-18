@@ -58,7 +58,7 @@
 //! let exports = Engine::new()
 //!     .run("export default { name: 'Fred', age: 32 };")
 //!     .unwrap();
-//! let user = from_value::<User>(exports.default.unwrap()).unwrap();
+//! let user = from_value::<User>(exports.into_default().unwrap()).unwrap();
 //! assert_eq!(
 //!     user,
 //!     User {
@@ -101,7 +101,7 @@
 //! .unwrap();
 //! let world = engine.instantiate(program);
 //! let exports = world.run().unwrap();
-//! let user = from_value::<User>(exports.default.unwrap()).unwrap();
+//! let user = from_value::<User>(exports.into_default().unwrap()).unwrap();
 //! assert_eq!(user.name, "Fred");
 //! // The procedure was deserialized and we can call it
 //! assert_eq!(world.call(user.procedure, [4]).unwrap(), 8.into());

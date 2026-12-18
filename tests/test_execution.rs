@@ -1,18 +1,19 @@
 use petitscript::{
-    Engine, Exports, Source, World, error::RuntimeError, value::Number,
+    Engine, Exports, Source,
+    error::{RuntimeError, ValueError},
+    value::Number,
 };
 use pretty_assertions::assert_eq;
 use std::{path::Path, sync::LazyLock};
 use test_case::test_case;
 
-fn add(_: &World, (a, b): (Number, Number)) -> Number {
-    a + b
-}
-
 /// Shared engine used for all tests
 static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
     let mut exports = Exports::default();
-    exports.export_fn("add", add);
+    exports.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+    exports.export_fn("error", |_, ()| -> Result<(), ValueError> {
+        Err(ValueError::other("bad thing"))
+    });
     Engine::builder()
         .with_stdlib()
         .with_native_module("math", exports)
@@ -86,6 +87,16 @@ error: `x` is not defined
    |                            ^ in error
 ",
     true; "stack_trace"
+)]
+#[test_case(
+    // Error converting an argument to a native fn
+    "nativeArgument.js",
+    "in `add`: argument 1: type error: expected number, received string",
+    false; "native_argument"
+)]
+#[test_case(
+    // Error IN a native fn
+    "nativeError.js", "in `error`: bad thing", false; "native_error"
 )]
 fn error(
     file_name: &'static str,

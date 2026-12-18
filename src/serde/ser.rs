@@ -10,7 +10,7 @@ use std::fmt::Display;
 
 impl ser::Error for ValueError {
     fn custom<T: Display>(message: T) -> Self {
-        ValueError::Custom(message.to_string())
+        ValueError::other(message.to_string())
     }
 }
 

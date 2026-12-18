@@ -18,6 +18,7 @@ const ASSEMBLY_EXTENSION: &str = "psm";
 static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
     let mut exports = Exports::default();
     exports.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+    exports.export_fn("error", |_, (a, b): (Number, Number)| a + b);
     Engine::builder()
         .with_stdlib()
         .with_native_module("math", exports)

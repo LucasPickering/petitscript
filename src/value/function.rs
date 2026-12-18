@@ -235,7 +235,6 @@ impl NativeFunction {
     {
         // Wrap the lambda with logic to convert input/output/error, and box it
         let function = move |world: &World, args: Vec<Value>| {
-            // TODO add error context
             let args = Args::from_petit_args(args)?;
             let output = f(world, args).into_petit_result()?;
             output.into_petit().map_err(RuntimeErrorKind::Value)
@@ -299,7 +298,6 @@ impl BoundFunction {
     {
         // Wrap the lambda with logic to convert input/output/error, and box it
         let function = move |world: &World, this: Value, args: Vec<Value>| {
-            // TODO add error context
             let this = This::from_petit(this.clone())?;
             let args = Args::from_petit_args(args)?;
             let output = f(world, this, args).into_petit_result()?;
@@ -428,8 +426,10 @@ fn get_arg<T: FromPetit>(
         Value::Undefined
     };
     let converted = T::from_petit(value).map_err(|error| {
-        RuntimeErrorKind::from(error)
-            .context(format!("Error converting argument {index}"))
+        RuntimeErrorKind::NativeArgument {
+            index,
+            error: Box::new(error),
+        }
     })?;
     Ok(converted)
 }

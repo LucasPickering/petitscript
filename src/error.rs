@@ -316,10 +316,9 @@ pub enum ParseErrorKind {
 #[error("reading source code from {}", self.path.display())]
 #[non_exhaustive]
 pub struct SourceError {
-    /// Path to the file being loaded
+    /// Path to the file being loa: {errorded
     pub path: PathBuf,
     /// Error that occurred
-    #[source]
     pub error: io::Error,
 }
 
@@ -604,7 +603,9 @@ impl Report for RuntimeError {
                     .annotation(annotation)
                     .into()
             } else {
-                Level::NOTE.message("???").into()
+                Level::NOTE
+                    .message(format!("in native function `{}`", frame.name))
+                    .into()
             }
         }
 
@@ -660,6 +661,33 @@ pub enum RuntimeErrorKind {
     #[error("{error}")]
     JsonParse { error: ContextError },
 
+    /// Error converting an argument to a native function
+    ///
+    /// This provides extra context to the error returned by
+    /// [`FromPetit`](crate::value::FromPetit). This doesn't need to store the
+    /// function name because the VM will wrap this with another
+    /// `NativeFunction`.
+    #[error("argument {index}: {error}")]
+    #[non_exhaustive] // Disallow manual construction
+    NativeArgument {
+        /// Index of the argument in the call
+        index: usize,
+        /// Boxed for size
+        error: Box<ValueError>,
+    },
+
+    /// Error occurred in a native function
+    ///
+    /// This is a wrapper around `Self`; it just provides extra context to the
+    /// error returned by the native function.
+    #[error("in `{name}`: {error}")]
+    #[non_exhaustive] // Disallow manual construction
+    NativeFunction {
+        /// Name of the called function
+        name: String,
+        error: Box<Self>,
+    },
+
     /// Custom error type, for errors originating in user-provided native
     /// functions
     #[error(transparent)]
@@ -706,14 +734,6 @@ pub enum RuntimeErrorKind {
     /// Error converting to/from PS values
     #[error(transparent)]
     Value(#[from] ValueError),
-
-    /// A runtime error with an additional context message
-    #[error("{message}")]
-    WithContext {
-        message: String,
-        #[source]
-        error: Box<Self>,
-    },
 }
 
 impl RuntimeErrorKind {
@@ -722,15 +742,6 @@ impl RuntimeErrorKind {
         error: impl Into<Box<dyn 'static + StdError + Send + Sync>>,
     ) -> Self {
         Self::Other(error.into())
-    }
-
-    /// Wrap this error to attach an additional context message to it
-    #[must_use]
-    pub fn context(self, context: impl Into<String>) -> Self {
-        Self::WithContext {
-            message: context.into(),
-            error: Box::new(self),
-        }
     }
 }
 
@@ -822,11 +833,6 @@ pub struct StackTraceFrame {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ValueError {
-    /// A custom error message for deserialization
-    #[cfg(feature = "serde")]
-    #[error("{0}")]
-    Custom(String),
-
     /// Attempted to deserialize into a [`Function`](crate::value::Function)
     /// from a data format other than [`Value`]
     ///

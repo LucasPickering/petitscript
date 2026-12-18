@@ -496,16 +496,28 @@ impl VirtualMachineState {
                 self.push_temp(arguments.into());
                 self.unpack_array(function.arity, function.rest)?;
             }
-            // TODO make sure these are traced
-            FunctionInner::Native { function, .. } => {
-                let return_value = function.call(world, arguments)?;
+            // TODO explain tracing
+            FunctionInner::Native { function, name } => {
+                let return_value =
+                    function.call(world, arguments).map_err(|error| {
+                        RuntimeErrorKind::NativeFunction {
+                            name: name.to_string(),
+                            error: Box::new(error),
+                        }
+                    })?;
                 self.push_temp(return_value);
             }
             FunctionInner::Bound {
-                function, receiver, ..
+                function,
+                receiver,
+                name,
             } => {
-                let return_value =
-                    function.call(world, Value::clone(receiver), arguments)?;
+                let return_value = function
+                    .call(world, Value::clone(receiver), arguments)
+                    .map_err(|error| RuntimeErrorKind::NativeFunction {
+                        name: name.to_string(),
+                        error: Box::new(error),
+                    })?;
                 self.push_temp(return_value);
             }
         }

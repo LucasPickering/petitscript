@@ -230,7 +230,9 @@ impl FunctionPool {
 mod tests {
     use super::*;
     use crate::{
+        asm::FunctionId,
         ast::NodeId,
+        util::Id,
         value::{
             Array, Object,
             function::{BoundFunction, Function},
@@ -238,7 +240,10 @@ mod tests {
     };
     use indexmap::indexmap;
     use serde::de::{DeserializeOwned, Visitor};
-    use std::fmt::{self, Debug};
+    use std::{
+        fmt::{self, Debug},
+        sync::Arc,
+    };
     use test_case::test_case;
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -279,13 +284,12 @@ mod tests {
         Struct { b: bool },
     }
 
-    // TODO re-enable the test that uses this
-    // /// A custom struct containing a function. This tests nested ser/de of
-    // /// Function, which has special logic
-    // #[derive(Debug, PartialEq, Serialize, Deserialize)]
-    // struct FunctionStruct {
-    //     f: Function,
-    // }
+    /// A custom struct containing a function. This tests nested ser/de of
+    /// Function, which has special logic
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct FunctionStruct {
+        f: Function,
+    }
 
     /// Custom byte buffer to testing buffer ser/de
     ///
@@ -353,21 +357,12 @@ mod tests {
         "b".to_owned() => 32.into(),
         "c".to_owned() => indexmap! {"d".to_owned() => true.into()}.into()
     }; "object")]
-    // TODO
-    // #[test_case(
-    //     Function::user_vm(
-    //         FunctionDefinition::expression(
-    //             [FunctionParameter::identifier("x")],
-    //             Expression::reference("x"),
-    //         )
-    //             .with_name("func")
-    //             .with_captures(["cap"])
-    //             .into(),
-    //         Some("name".into()),
-    //         [32.into()].into(),
-    //     );
-    //     "function_user"
-    // )]
+    #[test_case(
+        // The function ID is bogus, but as long as it comes out with the same
+        // ID we're good
+        Function::user(FunctionId::INITIAL, Some("func".into()), Arc::new([]));
+        "function_user"
+    )]
     #[test_case(
         // This will do pointer equality to ensure it's the same fn
         Function::native("func", |_, _: Value| 0);
@@ -394,20 +389,10 @@ mod tests {
 
     /// Serialize/deserialize directly into/from a Function, without the Value
     /// wrapper. This takes different code paths through Serializer/Deserializer
-    // TODO
-    // #[test_case(
-    //     Function::user(
-    //         FunctionDefinition::expression(
-    //             [FunctionParameter::identifier("x")],
-    //             Expression::reference("x"),
-    //         )
-    //             .with_name("func")
-    //             .with_captures(["cap"])
-    //             .into(),
-    //         [("cap", 32.into())].into(),
-    //     );
-    //     "user"
-    // )]
+    #[test_case(
+        Function::user(FunctionId::INITIAL, Some("func".into()), Arc::new([]));
+        "user"
+    )]
     #[test_case(
         // This will do pointer equality to ensure it's the same fn
         Function::native("func", |_, _: Value| 0);
@@ -513,33 +498,23 @@ mod tests {
             .into();
         "tagged_enum struct"
     )]
-    // TODO
-    // #[test_case(
-    //     FunctionStruct {
-    //         f: Function::user(
-    //             FunctionDefinition::expression([], 3)
-    //                 .with_name("f")
-    //                 .into(),
-    //             Default::default(),
-    //         ),
-    //     },
-    //     Object::new()
-    //         .insert(
-    //             "f",
-    //             // This works because user functions use structural equality
-    //             Function::user(
-    //                 FunctionDefinition::expression(
-    //                     [],
-    //                     3,
-    //                 )
-    //                 .with_name("f")
-    //                 .into(),
-    //                 Default::default(),
-    //             ),
-    //         )
-    //         .into();
-    //     "function_struct"
-    // )]
+    #[test_case(
+        FunctionStruct {
+            f: Function::user(
+                FunctionId::INITIAL, Some("func".into()), Arc::new([])
+            ),
+        },
+        Object::new()
+            .insert(
+                "f",
+                // This works because user functions use structural equality
+                Function::user(
+                    FunctionId::INITIAL, Some("func".into()), Arc::new([])
+                ),
+            )
+            .into();
+        "function_struct"
+    )]
     fn external_types_round_trip<'de, T>(external: T, value: Value)
     where
         T: Debug + PartialEq + Serialize + Deserialize<'de>,

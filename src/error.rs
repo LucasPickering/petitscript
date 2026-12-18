@@ -270,6 +270,10 @@ pub enum ParseErrorKind {
     #[error("`return` can only be used in a function")]
     IllegalReturn,
 
+    /// Quasi chunk of a template has an invalid escape (e.g. `\c`)
+    #[error("template has invalid escape sequence")]
+    InvalidTemplateEscape,
+
     /// [oxc_parser] failed to parse the source
     ///
     /// This means the syntax isn't valid JavaScript, and therefore can't be
@@ -427,43 +431,51 @@ pub enum Unsupported {
 
 impl Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (name, help) = match self {
+        let (name, help, link) = match self {
             Self::AnonymousFunction => (
                 "anonymous `function`",
                 Some(
                     "functions declared with `function` must have a name. \
                     Use `=>` for anonymous functions",
                 ),
+                None,
             ),
             Self::ArrayElision => {
-                ("empty slots", Some("sparse arrays are not supported"))
+                ("empty slots", Some("sparse arrays are not supported"), None)
             }
-            Self::Async => ("`async`/`await`", None),
-            Self::BareImport => {
-                ("`import \"...\"`", Some("values must be imported by name"))
-            }
-            Self::Bitwise => ("bitwise operations", None),
-            Self::BigIntLiteral => {
-                ("big int literal", Some("integer literal out of range"))
-            }
-            Self::Class => ("`class`", None),
-            Self::Debugger => ("`debugger`", None),
+            Self::Async => ("`async`/`await`", None, None),
+            Self::BareImport => (
+                "`import \"...\"`",
+                Some("values must be imported by name"),
+                None,
+            ),
+            Self::Bitwise => ("bitwise operations", None, None),
+            Self::BigIntLiteral => (
+                "big int literal",
+                Some("integer literal out of range"),
+                None,
+            ),
+            Self::Class => ("`class`", None, None),
+            Self::Debugger => ("`debugger`", None, None),
             Self::Exception => (
                 "exceptions",
                 Some(
                     "exceptions cannot be thrown or caught in PetitScript code",
                 ),
+                None,
             ),
             Self::ExportFrom => (
                 "`export ... from ...`",
                 Some(
                     "import the value and re-export it in separate statements",
                 ),
+                None,
             ),
-            Self::Exponent => ("`**`", None),
+            Self::Exponent => ("`**`", None, None),
             Self::ExportNamedDeclaration => (
                 "`export {...}`",
                 Some("export declarations directly: `export const c = ...`"),
+                None,
             ),
             Self::FunctionExpression => (
                 "`function()`",
@@ -471,42 +483,48 @@ impl Display for Unsupported {
                     "`function` keyword not allowed in an expression position; \
                     Use `=>` for function expressions",
                 ),
+                None,
             ),
-            Self::Generator => ("generator", None),
+            Self::Generator => ("generator", None, None),
             Self::ImportExpression => (
                 "`import()`",
                 Some("use the ES6-style `import` keyword instead"),
+                None,
             ),
             Self::ImportStringIdentifier => (
                 "`import { x as \"...\"}`",
                 Some("import renames must be identifiers"),
+                None,
             ),
-            Self::ImportMeta => ("`import.meta`", None),
-            Self::In => ("`in`", Some("use Object.hasOwn()")),
+            Self::ImportMeta => ("`import.meta`", None, None),
+            Self::In => ("`in`", Some("use Object.hasOwn()"), None),
             Self::Instanceof => {
-                ("`instanceof`", Some("use `typeof ... === ...`"))
+                ("`instanceof`", Some("use `typeof ... === ...`"), None)
             }
-            Self::Jsx => ("JSX", Some("this isn't React...")),
-            Self::Label => ("label", None),
-            // TODO link to a page on recursion
-            Self::Loop => ("loop", Some("use recursion instead")),
+            Self::Jsx => ("JSX", Some("this isn't React..."), None),
+            Self::Label => ("label", None, None),
+            Self::Loop => {
+                ("loop", Some("use recursion instead"), Some("#recursion"))
+            }
             Self::LooseEquality => {
-                ("`==`/`!=`", Some("use `===` or `!==` instead"))
+                ("`==`/`!=`", Some("use `===` or `!==` instead"), None)
             }
             Self::Mutation => (
-                // TODO add link to docs explaining immutability
                 "`let`/`var`",
                 Some("mutable bindings are not supported, use `const` instead"),
+                Some("#immutability"),
             ),
             Self::NamespaceImport => (
                 "`import *`",
                 Some(
                     "list specific imports with `import { ... } from 'source'`",
                 ),
+                None,
             ),
             Self::NonUtf => (
                 "non-UTF-8 string literal",
                 Some("string literals must be valid UTF-8"),
+                None,
             ),
             Self::ObjectMethod => (
                 "object method",
@@ -514,30 +532,33 @@ impl Display for Unsupported {
                     "use a static field with an arrow function: \
                     `{ f: (...) => {...} }`",
                 ),
+                None,
             ),
-            Self::Private => ("private field", None),
-            Self::RegExp => ("regular expression", None),
-            Self::Sequence => ("sequence", None),
-            Self::Switch => ("`switch`", None),
+            Self::Private => ("private field", None, None),
+            Self::RegExp => ("regular expression", None, None),
+            Self::Sequence => ("sequence", None, None),
+            Self::Switch => ("`switch`", None, None),
             Self::TaggedTemplate => {
-                ("tagged template", Some("use untagged templates"))
+                ("tagged template", Some("use untagged templates"), None)
             }
-            Self::This => ("`this`", None),
-            Self::Using => ("`using`", None),
+            Self::This => ("`this`", None, None),
+            Self::Using => ("`using`", None, None),
             Self::UnicodeIdentifier => (
                 "unicode identifier",
                 Some(
                     "identifiers can only contain ASCII letters (a-z and A-Z), \
                     digits 0-9, `$`, and `_`",
                 ),
+                None,
             ),
-            Self::V8Intrinstic => ("V8 intrinsic", None),
-            Self::Void => ("`void`", None),
-            Self::With => ("`with`", None),
+            Self::V8Intrinstic => ("V8 intrinsic", None, None),
+            Self::Void => ("`void`", None, None),
+            Self::With => ("`with`", None, None),
         };
         let help =
             help.unwrap_or("this feature is not supported in PetitScript");
-        write!(f, "unsupported: {name}; {help}")
+        let link = link.map(doc_link).unwrap_or_default();
+        write!(f, "unsupported: {name}; {help} {link}")
     }
 }
 
@@ -667,6 +688,8 @@ pub enum RuntimeErrorKind {
     /// [`FromPetit`](crate::value::FromPetit). This doesn't need to store the
     /// function name because the VM will wrap this with another
     /// `NativeFunction`.
+    ///
+    /// This is attached **automatically** by the runtime.
     #[error("argument {index}: {error}")]
     #[non_exhaustive] // Disallow manual construction
     NativeArgument {
@@ -680,6 +703,8 @@ pub enum RuntimeErrorKind {
     ///
     /// This is a wrapper around `Self`; it just provides extra context to the
     /// error returned by the native function.
+    ///
+    /// This is attached **automatically** by the runtime.
     #[error("in `{name}`: {error}")]
     #[non_exhaustive] // Disallow manual construction
     NativeFunction {
@@ -742,6 +767,14 @@ impl RuntimeErrorKind {
         error: impl Into<Box<dyn 'static + StdError + Send + Sync>>,
     ) -> Self {
         Self::Other(error.into())
+    }
+
+    /// Attach [`Self::NativeFunction`] context
+    pub(crate) fn with_native_fn(self, name: String) -> Self {
+        Self::NativeFunction {
+            name,
+            error: Box::new(self),
+        }
     }
 }
 
@@ -940,3 +973,9 @@ pub trait Report: StdError {
 
 #[cfg(all(feature = "report", test))]
 static_assertions::assert_obj_safe!(Report);
+
+/// Link to a page on docs.rs
+fn doc_link(path: &str) -> String {
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
+    format!("https://docs.rs/petitscript/{VERSION}/petitscript/{path}")
+}

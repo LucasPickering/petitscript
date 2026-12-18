@@ -416,17 +416,21 @@ impl VirtualMachineState {
     /// Get a mutable reference to the [`Exports`] for the current module
     fn active_exports_mut(&mut self) -> RuntimeResult<&mut Exports> {
         // Find the topmost MODULE on the stack
-        let frame = self.active_frame()?;
-        let module_id = match frame.instruction_pointer.chunk {
-            ChunkId::Module(id) => id,
-            // Compiler should enforce this is impossible
-            ChunkId::Function(_) => {
-                return Err(InternalError::new("TODO").into());
-            }
-        };
-        // Exports should always be inserted for every module on the stack
+        let module_id = self
+            .call_stack
+            .iter()
+            .rev() // Top-to-bottom
+            .find_map(|frame| match frame.instruction_pointer.chunk {
+                ChunkId::Module(id) => Some(id),
+                ChunkId::Function(_) => None,
+            })
+            .ok_or_else(|| {
+                // Compiler should only allow exports in the root of a module
+                InternalError::new("no module in stack; can't export")
+            })?;
         self.exports.get_mut(&module_id).ok_or_else(|| {
-            InternalError::new(format!("Missing module {module_id:?}")).into()
+            // Exports should always be inserted for every module on the stack
+            InternalError::new(format!("missing module {module_id:?}")).into()
         })
     }
 
@@ -496,15 +500,12 @@ impl VirtualMachineState {
                 self.push_temp(arguments.into());
                 self.unpack_array(function.arity, function.rest)?;
             }
-            // TODO explain tracing
+            // These functions aren't traced in the stack, but we apply an error
+            // wrapper to attach the function name for context
             FunctionInner::Native { function, name } => {
-                let return_value =
-                    function.call(world, arguments).map_err(|error| {
-                        RuntimeErrorKind::NativeFunction {
-                            name: name.to_string(),
-                            error: Box::new(error),
-                        }
-                    })?;
+                let return_value = function
+                    .call(world, arguments)
+                    .map_err(|error| error.with_native_fn(name.to_string()))?;
                 self.push_temp(return_value);
             }
             FunctionInner::Bound {
@@ -514,10 +515,7 @@ impl VirtualMachineState {
             } => {
                 let return_value = function
                     .call(world, Value::clone(receiver), arguments)
-                    .map_err(|error| RuntimeErrorKind::NativeFunction {
-                        name: name.to_string(),
-                        error: Box::new(error),
-                    })?;
+                    .map_err(|error| error.with_native_fn(name.to_string()))?;
                 self.push_temp(return_value);
             }
         }

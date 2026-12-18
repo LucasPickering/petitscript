@@ -226,12 +226,15 @@ impl Program {
     /// Return `None` if the source ID isn't valid, if the line is out of
     /// bounds, or if there isn't an instruction on that line. If multiple
     /// instructions map to the given line, return the *first* one.
+    ///
+    /// # Panics
+    ///
+    /// Panic if the source ID is not in this program's source table.
     pub fn find_instruction(
         &self,
         source_id: SourceId,
         line: u32,
     ) -> Option<InstructionPointer> {
-        // TODO return None instead of panicking here
         let source = self.sources.get(source_id);
         let offset = source.to_offset(line, 1)?;
 

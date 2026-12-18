@@ -25,8 +25,6 @@
 //! - Freely [clone and share PS values across threads](#multithreading)
 //! - [Serde integration](crate::serde)
 //!
-//! TODO those should all link to examples^^
-//!
 //! Some language features that PetitScript supports:
 //! - Primitive types
 //! - Arrays and objects
@@ -42,13 +40,7 @@
 //! - Try/catch
 //! - Async
 //!
-//! # Semantics
-//!
-//! ## Simplicity
-//!
-//! TODO
-//!
-//! ## Immutability
+//! # Immutability
 //!
 //! All values and bindings are immutable. `const` is the only way to declare
 //! an assignment, and object/array fields can not be assigned to. This makes
@@ -65,19 +57,21 @@
 //! ```
 //!
 //! Without mutability, loops have minimal value. Therefore, they don't exist in
-//! PetitScript. Instead, using [iterator methods](TODO) and [recursion](TODO).
-//! In addition, immutability makes the memory model in Rust must simpler. Every
-//! non-primitive value is reference-counted via [`Arc`], allowing it to be
-//! cheaply cloned and shared, even [across threads](#multithreading).
+//! PetitScript. Instead, using [iterator methods](TODO) and
+//! [recursion](#recursion). In addition, immutability makes the memory model in
+//! Rust must simpler. Every non-primitive value is reference-counted via
+//! [`Arc`], allowing it to be cheaply cloned and shared, even [across
+//! threads](#multithreading).
 //!
 //! # Usage
 //!
-//! TODO explain core types
+//! PetitScript has a few core types that
 //!
-//! - [`Engine`]: TODO TODO
+//! - [`Engine`]: A runtime definition; the engine provides the standard library
+//!   and native modules
 //! - [`Source`]: A source code provider (e.g. a file or in-memory string)
 //! - [`Program`]: A parsed and compiled program
-//! - [`World`]: TODO TODO
+//! - [`World`]: A program bound to an engine; the world enables execution
 //! - [`Exports`]: A collection of values exported by a module
 //! - [`Value`]: A PetitScript runtime value (string, array, etc.)
 //!
@@ -86,30 +80,21 @@
 //! The simplest example of parsing and executing some PetitScript code:
 //!
 //! ```
-//! let engine = petitscript::Engine::new();
-//! let exports = engine.run("export default 4;").unwrap();
-//! assert_eq!(exports.into_default(), Some(4.into()));
-//! ```
-//!
-//! ## Calling Functions
-//!
-//! Functions exported from an invocation can then be called later:
-//!
-//! ```
-//! # use petitscript::{Engine, Program, Value};
+//! use petitscript::{Engine, Program, Source};
 //! let engine = Engine::new();
-//! // Export a function
-//! let program = Program::parse("export const f  = (n) => n * 2;").unwrap();
+//! let code = "export default 4;";
+//! let exports = engine.run(code).unwrap();
+//! assert_eq!(exports.get_default(), Some(&4.into()));
+//! // This is equivalent to:
+//! let source = Source::raw(code);
+//! let program = Program::parse(source).unwrap(); // Parsing is fallible
 //! let world = engine.instantiate(program);
-//! let exports = world.run().unwrap();
-//! // Grab the exported function
-//! let [Value::Function(f)] = exports.into_named(["f"]) else {
-//!     panic!("expected function!")
-//! };
-//! assert_eq!(f.to_string(), "[Function `f` (user)]");
-//! // The function MUST be invoked in the world that produced it
-//! assert_eq!(world.call(f, [4]).unwrap(), 8.into());
+//! let exports2 = world.run().unwrap(); // Execution is fallible
+//! assert_eq!(exports, exports2);
 //! ```
+//!
+//! The more verbose version is useful when you want customize or reuse your
+//! [`World`].
 //!
 //! ## Native Modules
 //!
@@ -200,6 +185,29 @@
 //! assert_eq!(exports.into_default(), Some([0, 1, 2].into()));
 //! ```
 //!
+//! ## Calling Functions
+//!
+//! Functions exported from an invocation can then be called later:
+//!
+//! ```
+//! # use petitscript::{Engine, Program, Value};
+//! let engine = Engine::new();
+//! // Export a function
+//! let program = Program::parse("export const f  = (n) => n * 2;").unwrap();
+//! let world = engine.instantiate(program);
+//! let exports = world.run().unwrap();
+//! // Grab the exported function
+//! let [value] = exports.into_named(["f"]);
+//! let f = value.try_into_function().unwrap();
+//! assert_eq!(f.to_string(), "[Function `f` (user)]");
+//! // The function MUST be invoked in the world that produced it
+//! assert_eq!(world.call(f, [4]).unwrap(), 8.into());
+//! ```
+//!
+//! ## Recursion
+//!
+//! TODO
+//!
 //! ## Multithreading
 //!
 //! Everycore type in PetitScript is immutable and [reference-counted](Arc),
@@ -208,20 +216,22 @@
 //! ```
 //! use petitscript::{Engine, Program, Value, value::ValueType};
 //! let engine = Engine::new();
-//! let program = Program::parse("export default (...args) => args;").unwrap();
+//! let program = Program::parse("export const f  = (n) => n * 2;").unwrap();
 //! let world = engine.instantiate(program);
 //!
 //! // Worlds can be cloned and shared across threads
 //! let w = world.clone();
-//! let value: Value = std::thread::spawn(move || {
+//! let [value] = std::thread::spawn(move || {
 //!     // Values, including functions, can be passed across thread boundaries
-//!     w.run().unwrap().into_default().unwrap()
+//!     let exports = w.run().unwrap();
+//!     exports.into_named(["f"])
 //! })
 //! .join()
 //! .unwrap();
 //! let f = value.try_into_function().unwrap();
+//! assert_eq!(f.to_string(), "[Function `f` (user)]");
 //! // You can even call the function in a new thread!
-//! assert_eq!(world.call(f, [1, 2, 3]).unwrap(), [1, 2, 3].into());
+//! assert_eq!(world.call(f, [2]).unwrap(), 4.into());
 //! ```
 //!
 //! <div class="warning">

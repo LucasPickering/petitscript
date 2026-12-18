@@ -335,7 +335,8 @@ impl ser::SerializeMap for SerializeMap {
     where
         T: ?Sized + ser::Serialize,
     {
-        let key = self.next_key.take().expect("TODO");
+        // Docs say it's ok to panic if serialize_key() wasn't called first
+        let key = self.next_key.take().expect("key not set");
         let value = value.serialize(Serializer::new())?;
         self.map.insert(key, value);
         Ok(())
@@ -418,7 +419,10 @@ impl ser::SerializeStructVariant for SerializeVariant<SerializeMap> {
     }
 }
 
-/// TODO explain or figure out a way to get rid of this
+/// Adapter to serialize a function as a `u64` function ID
+///
+/// This is needed to plumb the ID from `Function`'s `Serialize` impl. This
+/// serializer expects a `u64` and accepts nothing else.
 struct FunctionIdSerializer;
 
 impl ser::Serializer for FunctionIdSerializer {

@@ -26,6 +26,7 @@ use crate::{
 };
 use oxc_ast::ast::{self as oxc};
 use oxc_span::GetSpan;
+use oxc_str::JSStr;
 use std::{
     ffi::OsStr,
     ops::Deref,
@@ -121,7 +122,7 @@ impl ParseContext {
         let span = self
             .spans
             .get(node.id())
-            .expect("TODO error! node should already be in the map");
+            .unwrap_or_else(|| panic!("node {} not in node map", node.id()));
         self.id_inner(span)
     }
 
@@ -355,7 +356,8 @@ impl Transform for oxc::ImportDeclaration<'_> {
             }
         }
 
-        let source_text = self.source.value.as_str().expect("TODO").to_string();
+        let source_text = transform_string(self.source.value)
+            .map_err(|error| context.register_error(&self.source, error))?;
 
         let source_kind = match NativeModuleName::try_from(source_text) {
             // If it's a valid native module name, treat it as such. Otherwise
@@ -1327,11 +1329,9 @@ impl Transform for oxc::StringLiteral<'_> {
         &self,
         context: &mut ParseContext,
     ) -> Result<Self::Output, Reg> {
-        match self.value.as_str() {
-            Some(s) => Ok(Literal::String(s.into())),
-            // JS supports invalid UTF-8 but Rust strings don't
-            None => unsupported!(context, self, Unsupported::NonUtf),
-        }
+        transform_string(self.value)
+            .map(|s| Literal::String(s.into()))
+            .map_err(|error| context.register_error(self, error))
     }
 }
 
@@ -1353,20 +1353,19 @@ impl Transform for oxc::TemplateLiteral<'_> {
                 let literal = quasi
                     .value
                     .cooked
-                    .expect("TODO what do if None")
-                    .as_str()
-                    .expect("TODO")
-                    .to_owned();
+                    .ok_or(ParseErrorKind::InvalidTemplateEscape)
+                    .and_then(transform_string)
+                    .map_err(|error| context.register_error(quasi, error))?;
                 let span = quasi.span;
-                (
+                Ok((
                     TemplateChunk {
                         id: context.id(quasi),
                         kind: TemplateChunkKind::Literal(literal),
                     },
                     span,
-                )
+                ))
             })
-            .collect();
+            .collect::<Result<_, Reg>>()?;
         chunks.extend(
             // Pair each expression with its range so we can sort
             self.expressions
@@ -1832,6 +1831,15 @@ fn transform_ident(
     ident.as_str().parse().map_err(|_| {
         ParseErrorKind::Unsupported(Unsupported::UnicodeIdentifier)
     })
+}
+
+/// Transform a JS string to a UTF-8 string
+fn transform_string(s: JSStr) -> Result<String, ParseErrorKind> {
+    match s.as_str() {
+        Some(s) => Ok(s.into()),
+        // JS supports invalid UTF-8 but Rust strings don't
+        None => Err(ParseErrorKind::Unsupported(Unsupported::NonUtf)),
+    }
 }
 
 /// Indicator that an error has been registered via

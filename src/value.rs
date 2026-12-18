@@ -116,13 +116,9 @@ impl Value {
     }
 
     /// Create a new byte buffer
-    ///
-    /// TODO this could potentially lead to unnecessary clones if someone
-    /// already has a `Bytes`. Clean it up somehow, or add a note pointing
-    /// people to the From implementations
     #[cfg(feature = "buffer")]
-    pub fn buffer(bytes: impl Into<Vec<u8>>) -> Self {
-        Self::Buffer(Buffer::from(bytes::Bytes::from(bytes.into())))
+    pub fn buffer(bytes: impl Into<bytes::Bytes>) -> Self {
+        Self::Buffer(Buffer::from(bytes.into()))
     }
 
     /// Is this value [`Value::Null`] or [`Value::Undefined`]?
@@ -408,8 +404,6 @@ impl Add for Value {
         // is a string, do string concat.
         match (self, rhs) {
             // If either side is a string, do string concatenation
-            // TODO to_string() isn't the right string coercion. It doesn't
-            // handle 1-element arrays correctly
             (Self::String(s), other) => (s + other.to_string()).into(),
             (other, Self::String(s)) => (other.to_string() + s).into(),
             // Attempt to convert both to numbers and add them. Otherwise fall

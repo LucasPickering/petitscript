@@ -310,7 +310,9 @@ impl SourceTable {
     /// Panic if the ID isn't in the table. Any ID returned by
     /// [`SourceTable::insert`] will be valid for that table.
     pub fn get(&self, id: SourceId) -> &Source {
-        self.0.get(&id).expect("TODO")
+        self.0
+            .get(&id)
+            .unwrap_or_else(|| panic!("source ID {id} not in table"))
     }
 
     /// Add a new source to the table, returning its new unique ID

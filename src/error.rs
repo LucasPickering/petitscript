@@ -40,12 +40,6 @@ pub enum Error {
     #[error(transparent)]
     Assembly(#[from] AssemblyError),
 
-    /// Attempted to register two values of the same type as app data
-    ///
-    /// See [`DuplicateAppData`].
-    #[error(transparent)]
-    DuplicateAppData(#[from] DuplicateAppData),
-
     /// Error(s) while parsing source code
     ///
     /// See [`ParseErrors`].
@@ -92,10 +86,7 @@ impl Error {
             Self::Assembly(error) => Some(error),
             Self::Parse(error) => Some(error),
             Self::Runtime(error) => Some(error),
-            Self::DuplicateAppData(_)
-            | Self::Source(_)
-            | Self::UnknownAppData(_)
-            | Self::Value(_) => None,
+            Self::Source(_) | Self::UnknownAppData(_) | Self::Value(_) => None,
         }
     }
 }
@@ -598,10 +589,9 @@ impl Report for RuntimeError {
     /// See [`annotate_snippets::Renderer`].
     ///
     /// ```no_run
-    /// use petitscript::{Engine, Program, error::Report};
-    /// let engine = Engine::default();
+    /// use petitscript::{Program, World, error::Report};
     /// let program = Program::parse("f()").unwrap();
-    /// let world = engine.instantiate(program);
+    /// let world = World::new(program);
     /// let error = world.run().unwrap_err();
     /// let renderer = annotate_snippets::Renderer::styled();
     /// eprintln!("{}", renderer.render(&error.report()));
@@ -945,16 +935,6 @@ pub struct ModuleNameError {
 #[error("no app data of type `{type_name}` is registered")]
 #[non_exhaustive]
 pub struct UnknownAppData {
-    pub type_name: &'static str,
-}
-
-/// Attempted to register two values of the same type as app data
-///
-/// See [`World::app_data`](crate::World::app_data).
-#[derive(Debug, thiserror::Error)]
-#[error("multiple app data values of type `{type_name}` were registered")]
-#[non_exhaustive]
-pub struct DuplicateAppData {
     pub type_name: &'static str,
 }
 

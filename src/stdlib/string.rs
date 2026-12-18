@@ -3,7 +3,7 @@
 
 use crate::{
     Value, World,
-    execute::Prototype,
+    environment::Prototype,
     value::{PetitString, function::BoundFunction},
 };
 

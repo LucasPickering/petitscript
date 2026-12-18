@@ -1,23 +1,23 @@
 use petitscript::{
-    Engine, Exports, Source,
+    Environment, Exports, Source, World,
     error::{RuntimeError, ValueError},
     value::Number,
 };
 use pretty_assertions::assert_eq;
-use std::{path::Path, sync::LazyLock};
+use std::{
+    path::Path,
+    sync::{Arc, LazyLock},
+};
 use test_case::test_case;
 
-/// Shared engine used for all tests
-static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
-    let mut exports = Exports::default();
-    exports.export_fn("add", |_, (a, b): (Number, Number)| a + b);
-    exports.export_fn("error", |_, ()| -> Result<(), ValueError> {
+/// Shared environment used for all tests
+static ENV: LazyLock<Arc<Environment>> = LazyLock::new(|| {
+    let mut math = Exports::default();
+    math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+    math.export_fn("error", |_, ()| -> Result<(), ValueError> {
         Err(ValueError::other("bad thing"))
     });
-    Engine::builder()
-        .with_stdlib()
-        .with_native_module("math", exports)
-        .build()
+    Environment::stdlib().fork().module("math", math).build()
 });
 
 /// Test a full compile+execution pipeline for an external PS file
@@ -123,6 +123,6 @@ fn execute(path: impl AsRef<Path>) -> Result<Exports, RuntimeError> {
     // Only propagate runtime errors. Everything else is a panic.
     let source = Source::file(path).unwrap();
     let program = source.parse().unwrap();
-    let world = ENGINE.instantiate(program);
+    let world = World::with_env(ENV.clone(), program);
     world.run()
 }

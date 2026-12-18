@@ -20,7 +20,7 @@ use dap::{
     },
 };
 use petitscript::{
-    Engine, Exports, Program, Source, Value,
+    Environment, Exports, Program, Source, Value, World,
     debug::{InstructionPointer, SourceId, VirtualMachine},
     value::{Array, Function, Number, Object},
 };
@@ -38,13 +38,10 @@ use tracing::{debug, error, info, info_span, warn};
 /// PS is single-threaded, so we don't need to actually track threads. Each
 /// program just has a main thread.
 const THREAD_ID: i64 = 0;
-static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
-    let mut exports = Exports::default();
-    exports.export_fn("add", |_, (a, b): (Number, Number)| a + b);
-    Engine::builder()
-        .with_stdlib()
-        .with_native_module("math", exports)
-        .build()
+static ENV: LazyLock<Arc<Environment>> = LazyLock::new(|| {
+    let mut math = Exports::default();
+    math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+    Environment::stdlib().fork().module("math", math).build()
 });
 
 pub type DebuggeeMutex = Arc<UnpoisonedMutex<Debuggee>>;
@@ -93,7 +90,7 @@ impl Debuggee {
             })
             .inspect_err(|error| error!(%error, "Error parsing program"))?;
         info!("Parsed program");
-        let world = ENGINE.instantiate(program);
+        let world = World::with_env(ENV.clone(), program);
         let vm = world.spawn();
         let debuggee = Debuggee {
             breakpoints: HashMap::new(),

@@ -831,7 +831,7 @@ pub struct NamedValue {
 pub(crate) enum ImportModule {
     /// Import from another PetitScript module
     Local(ModuleId),
-    /// Import from a native module provided by the engine at runtime
+    /// Import from a native module provided by the environment at runtime
     Native(NativeModuleName),
 }
 
@@ -874,8 +874,8 @@ pub enum Reference {
     Capture(usize),
     /// Reference a global value by identifier
     ///
-    /// Globals are defined by the engine which is not available during parse,
-    /// so they have to be late-bound.
+    /// Globals are defined by the environment which is not available during
+    /// parse, so they have to be late-bound.
     Global(Identifier),
     /// Reference a local value on the local stack
     ///

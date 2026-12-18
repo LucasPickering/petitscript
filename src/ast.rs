@@ -66,7 +66,7 @@
 //!
 //! ```
 //! use petitscript::{
-//!     Engine, Exports, Program,
+//!     Exports, Program, World,
 //!     ast::{
 //!         BinaryOperator, Declaration, Expression, FunctionBody,
 //!         FunctionCall, FunctionDefinition, FunctionParameter, Identifier,
@@ -107,9 +107,8 @@
 //! );
 //!
 //! // You can also run the code directly:
-//! let engine = Engine::new();
 //! let program = Program::compile_ast(module).unwrap();
-//! let world = engine.instantiate(program);
+//! let world = World::new(program);
 //! let exports = world.run().unwrap();
 //! assert_eq!(exports, Exports::new(Some(6), [("x", 3)]));
 //! ```
@@ -528,7 +527,7 @@ impl Node for ImportModule {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ImportModuleKind {
-    /// A native module provided by the engine with a static name, like
+    /// A native module provided by the environment with a static name, like
     /// `import helpers from 'helpers'`
     Native(NativeModuleName),
     /// Another PetitScript file, e.g. `import helpers from './helpers'`

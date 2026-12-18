@@ -67,10 +67,10 @@
 //!
 //! PetitScript has a few core types that
 //!
-//! - [`Engine`]: A runtime definition; the engine provides the standard library
-//!   and native modules
 //! - [`Source`]: A source code provider (e.g. a file or in-memory string)
 //! - [`Program`]: A parsed and compiled program
+//! - [`Environment`]: A definition of what names and data are available to
+//!   programs at runtime
 //! - [`World`]: A program bound to an engine; the world enables execution
 //! - [`Exports`]: A collection of values exported by a module
 //! - [`Value`]: A PetitScript runtime value (string, array, etc.)
@@ -80,17 +80,16 @@
 //! The simplest example of parsing and executing some PetitScript code:
 //!
 //! ```
-//! use petitscript::{Engine, Program, Source};
-//! let engine = Engine::new();
+//! use petitscript::{Environment, Program, World};
 //! let code = "export default 4;";
-//! let exports = engine.run(code).unwrap();
+//! let exports = petitscript::run(code).unwrap();
 //! assert_eq!(exports.get_default(), Some(&4.into()));
 //! // This is equivalent to:
-//! let source = Source::raw(code);
-//! let program = Program::parse(source).unwrap(); // Parsing is fallible
-//! let world = engine.instantiate(program);
+//! let program = Program::parse(code).unwrap(); // Parsing is fallible
+//! let world = World::new(program);
 //! let exports2 = world.run().unwrap(); // Execution is fallible
 //! assert_eq!(exports, exports2);
+//! // TODO show loading source from file
 //! ```
 //!
 //! The more verbose version is useful when you want customize or reuse your
@@ -98,12 +97,15 @@
 //!
 //! ## Native Modules
 //!
-//! Native modules allow you to expose Rust functions to PetitScript code.
+//! Native modules allow you to expose Rust functions to PetitScript code. You
+//! can do this by customizing the [`Environment`] that your [`World`] is
+//! constructed with.
+//!
 //! PetitScript's standard library has no random library, so here's an example
 //! of a random number generator:
 //!
 //! ```
-//! # use petitscript::{Engine, Exports};
+//! # use petitscript::{Environment, Exports, Program, World};
 //! let mut module = Exports::default();
 //! // Native functions always take two parameters: the executing World and
 //! // the args passed from the PS call. The PS args will be packed into a
@@ -113,13 +115,18 @@
 //!     // guaranteed to be random
 //!     4
 //! });
-//! let engine = Engine::builder()
-//!     .with_native_module("random", module)
+//! // Fork from the stdlib environment so we still get the standard library
+//! // If you JUST want your native module available, use Environment::builder()
+//! let env = Environment::stdlib()
+//!     .fork()
+//!     .module("random", module)
 //!     .build();
 //!
-//! let program = "import { random } from 'random';
-//! export default random();";
-//! let exports = engine.run(program).unwrap();
+//! let program = Program::parse(
+//!     "import { random } from 'random'; export default random();",
+//! )
+//! .unwrap();
+//! let exports = World::with_env(env, program).run().unwrap();
 //! assert_eq!(exports.into_default(), Some(4.into()));
 //! ```
 //!
@@ -148,15 +155,16 @@
 //!
 //! ## App Data
 //!
-//! App data is arbitrary data attached to a [`World`]. Because the `World` is
-//! exposed to each native function call, app data can be accessed in those
-//! native calls, providing a conduit to outside program context.
+//! App data is arbitrary data stored in an [`Environment`]. The app data is
+//! exposed to each native function call via [`World`]. This provides a conduit
+//! between native functions and external program context. For example, you can
+//! use it to pass a database connection from native PS functions.
 //!
 //! **App data is keyed by its type**, meaning you can only register one app
 //! data value for any specific type `T`.
 //!
 //! ```
-//! # use petitscript::{Engine, Exports, Program};
+//! # use petitscript::{Environment, Exports, Program, World};
 //! # use std::sync::atomic::{AtomicU32, Ordering};
 //! struct Counter(AtomicU32);
 //!
@@ -167,20 +175,21 @@
 //!     let counter = world.app_data::<Counter>().unwrap();
 //!     counter.0.fetch_add(1, Ordering::Relaxed)
 //! });
-//! let engine = Engine::builder()
-//!     .with_native_module("counter", module)
+//!
+//! let env = Environment::stdlib()
+//!     .fork()
+//!     // Attach app data and it will be available to counter()
+//!     .app_data(Counter(0.into()))
+//!     .module("counter", module)
 //!     .build();
 //!
-//! // Instantiate the program as a world
 //! let program = Program::parse(
 //!     "import { counter } from 'counter';
-//! export default [counter(), counter(), counter()];",
+//!     export default [counter(), counter(), counter()];",
 //! )
 //! .unwrap();
-//! let mut world = engine.instantiate(program);
+//! let mut world = World::with_env(env, program);
 //!
-//! // Attach app data and it will be available to counter()
-//! world.set_app_data(Counter(0.into()));
 //! let exports = world.run().unwrap();
 //! assert_eq!(exports.into_default(), Some([0, 1, 2].into()));
 //! ```
@@ -190,11 +199,10 @@
 //! Functions exported from an invocation can then be called later:
 //!
 //! ```
-//! # use petitscript::{Engine, Program, Value};
-//! let engine = Engine::new();
+//! # use petitscript::{Environment, Program, Value, World};
 //! // Export a function
 //! let program = Program::parse("export const f  = (n) => n * 2;").unwrap();
-//! let world = engine.instantiate(program);
+//! let world = World::new(program);
 //! let exports = world.run().unwrap();
 //! // Grab the exported function
 //! let [value] = exports.into_named(["f"]);
@@ -214,10 +222,9 @@
 //! meaning it can be cheaply cloned and shared.
 //!
 //! ```
-//! use petitscript::{Engine, Program, Value, value::ValueType};
-//! let engine = Engine::new();
+//! # use petitscript::{Environment, Program, Value, World, value::ValueType};
 //! let program = Program::parse("export const f  = (n) => n * 2;").unwrap();
-//! let world = engine.instantiate(program);
+//! let world = World::new(program);
 //!
 //! // Worlds can be cloned and shared across threads
 //! let w = world.clone();
@@ -250,6 +257,7 @@
 
 mod asm;
 pub mod ast;
+mod environment;
 pub mod error;
 mod execute;
 mod name;
@@ -268,6 +276,7 @@ pub use crate::{error::Error, value::Value};
 // inlined.
 pub use crate::{
     asm::Program,
+    environment::{Environment, EnvironmentBuilder},
     execute::{Exports, World},
     name::NativeModuleName,
     source::Source,
@@ -284,169 +293,14 @@ pub mod debug {
     };
 }
 
-use crate::execute::GlobalEnvironment;
-use std::{collections::HashMap, sync::Arc};
-
-/// Main entrypoint for executing and evaluating PetitScript programs
+/// Execute a program and return its exports
 ///
-/// An engine defines how code should be executed and what modules are available
-/// to executed code. Engines are created using the [builder pattern](https://rust-unofficial.github.io/patterns/patterns/creational/builder.html)
-/// and are immutable after creation. This immutability allows an engine to be
-/// shared among many threads cheaply through the joys of reference counting.
-///
-/// See [the crate root](crate) for a usage example.
-#[derive(Clone, Debug)]
-pub struct Engine {
-    /// Modules registered by the user that can be imported into any script
-    ///
-    /// This is the only way to provide named module imports. All other imports
-    /// must be by relative path.
-    modules: Arc<HashMap<NativeModuleName, Exports>>,
-    /// Global values available to all code execution
-    ///
-    /// This includes only the global library (which for the default engine is
-    /// just the [standard library](stdlib)). User-defined natives can only be
-    /// exposed through modules. As such, we can use refcounting to share this
-    /// among all worlds and fibers.
-    globals: Arc<GlobalEnvironment>,
-}
-
-#[cfg(test)]
-static_assertions::assert_impl_all!(Engine: Send, Sync);
-
-impl Engine {
-    /// Initialize a new engine with default configuration
-    ///
-    /// This engine will include the standard library.
-    pub fn new() -> Self {
-        Self::builder().with_stdlib().build()
-    }
-
-    /// Create a new [`EngineBuilder`]
-    ///
-    ///
-    /// <div class="warning">
-    ///
-    /// By default, [`EngineBuilder`] does not include the PetitScript standard
-    /// library in the built engine. Use [`Engine::new`] to get an engine with
-    /// the standard library if you do not need customization. Otherwise, be
-    /// sure to call [`EngineBuilder::with_stdlib`].
-    ///
-    /// </div>
-    pub fn builder() -> EngineBuilder {
-        EngineBuilder {
-            modules: Default::default(),
-            globals: GlobalEnvironment::default(),
-        }
-    }
-
-    /// Get a reference to a registered native module by its name
-    pub fn native_module(&self, name: &str) -> Option<&Exports> {
-        self.modules.get(name)
-    }
-
-    /// Create a new [`World`] to execute the given program
-    pub fn instantiate(&self, program: Program) -> World {
-        World::new(self.clone(), program)
-    }
-
-    /// Parse, compile, and execute some source code
-    ///
-    /// Return the entrypoint module's exports, or `Err` if any stage of the
-    /// pipeline failed.
-    pub fn run(&self, source: impl Into<Source>) -> Result<Exports, Error> {
-        let program = Program::parse(source.into())?;
-        let world = self.instantiate(program);
-        let exports = world.run()?;
-        Ok(exports)
-    }
-}
-
-impl Default for Engine {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// A modular builder for constructing [`Engine`]s
-///
-/// This builder can be used to customize an engine, such as registering native
-/// modules with [`with_native_module`](Self::with_native_module). Create a
-/// builder with [`Engine::builder`]:
-///
-/// ```
-/// # use petitscript::Engine;
-/// let engine = Engine::builder().with_stdlib().build();
-/// ```
-#[derive(Debug)]
-pub struct EngineBuilder {
-    // See Engine for field descriptions
-    modules: HashMap<NativeModuleName, Exports>,
-    globals: GlobalEnvironment,
-}
-
-impl EngineBuilder {
-    /// Add the PetitScript standard library to the engine's global scope.
-    #[must_use]
-    pub fn with_stdlib(mut self) -> Self {
-        // Register the standard library
-        self.globals = stdlib::stdlib();
-        self
-    }
-
-    /// Build and register a [native module](crate#native-modules) in the engine
-    ///
-    /// The module can be imported into any PetitScript program executed by this
-    /// engine. If a module with the given name is already registered, it
-    /// will be replaced.
-    ///
-    /// <div class="warning">
-    ///
-    /// This accepts any value that implements `Into<NativeModuleName>` as the
-    /// module name, which includes `&'static str` (a string literal). That
-    /// conversion **panics** if the name is invalid. Because the string is
-    /// defined statically, the panic is very easy to catch and fix. If you
-    /// want to build the name dynamically or handle the parse error
-    /// yourself, use [`str::parse`].
-    ///
-    /// </div>
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// # use petitscript::{
-    /// #     Engine,
-    /// #     Exports,
-    /// #     NativeModuleName,
-    /// #     World,
-    /// #     value::Number
-    /// # };
-    /// let mut module = Exports::default();
-    /// module.export_fn("add", |_world, (a, b): (Number, Number)| a + b);
-    /// Engine::builder().with_native_module("math", module).build();
-    /// ```
-    ///
-    /// And now you can do this:
-    ///
-    /// ```notrust
-    /// import { add } from "math";
-    /// add(1, 2);
-    /// ```
-    #[must_use]
-    pub fn with_native_module(
-        mut self,
-        name: impl Into<NativeModuleName>,
-        exports: Exports,
-    ) -> Self {
-        self.modules.insert(name.into(), exports);
-        self
-    }
-
-    /// Build the engine with the defined configuration
-    pub fn build(self) -> Engine {
-        Engine {
-            modules: Arc::new(self.modules),
-            globals: self.globals.into(),
-        }
-    }
+/// This is the simplest way to run PetitScript code. It doesn't allow any
+/// environment customization. Subsequent executions will have to re-parse
+/// and re-compile the source code.
+pub fn run(source: impl Into<Source>) -> Result<Exports, Error> {
+    let program = Program::parse(source.into())?;
+    let world = World::new(program);
+    let exports = world.run()?;
+    Ok(exports)
 }

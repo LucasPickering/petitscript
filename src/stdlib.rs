@@ -5,25 +5,30 @@ mod object;
 mod string;
 
 use crate::{
-    World,
+    Environment, World,
     error::RuntimeErrorKind,
-    execute::GlobalEnvironment,
     value::{Number, Object, Value, ValueType, function::Varargs},
 };
+use std::sync::{Arc, LazyLock};
 
-/// Create a scope containing the entire standard library. This needs to be
-/// recreated for every execution
-pub fn stdlib() -> GlobalEnvironment {
-    let mut scope = GlobalEnvironment::default();
-    scope.declare_fn("Boolean", boolean);
-    scope.declare_fn("Number", number);
-    scope.declare_fn("String", string::constructor);
-    scope.declare("Object", object::module());
-    scope.declare("console", console());
-    scope.declare("JSON", json());
-    scope.declare_prototype(ValueType::String, string::prototype());
-    scope.declare_prototype(ValueType::Array, array::prototype());
-    scope
+/// An environment with the PS standard library
+///
+/// This is initialized on the first access and can be shared infinitely after
+/// that.
+pub static STDLIB: LazyLock<Arc<Environment>> = LazyLock::new(stdlib);
+
+/// Build the standard library
+fn stdlib() -> Arc<Environment> {
+    Environment::builder()
+        .global_fn("Boolean", boolean)
+        .global_fn("Number", number)
+        .global_fn("String", string::constructor)
+        .global("Object", object::module())
+        .global("console", console())
+        .global("JSON", json())
+        .prototype(ValueType::String, string::prototype())
+        .prototype(ValueType::Array, array::prototype())
+        .build()
 }
 
 /// Coerce a value to a boolean

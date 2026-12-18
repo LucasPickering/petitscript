@@ -622,7 +622,7 @@ impl VirtualMachineState {
         world: &'world World,
         identifier: &Identifier,
     ) -> RuntimeResult<&'world Value> {
-        world.engine.globals.get(identifier).ok_or_else(|| {
+        world.environment.global(identifier).ok_or_else(|| {
             RuntimeErrorKind::UnboundReference {
                 identifier: identifier.clone(),
             }
@@ -649,7 +649,11 @@ impl VirtualMachineState {
                     ))
                 })?
             }
-            ImportModule::Native(name) => world.native_module(name)?,
+            ImportModule::Native(name) => {
+                world.environment.module(name).ok_or_else(|| {
+                    RuntimeErrorKind::UnknownModule { name: name.clone() }
+                })?
+            }
         };
 
         // Copy out of exports so we can drop the ref to it
@@ -930,7 +934,7 @@ impl VirtualMachineState {
                 // prototype so we can bail out
                 let name = property.as_str()?;
                 let function =
-                    world.engine.globals.get_prototype(target.type_(), name)?;
+                    world.environment.prototype(target.type_(), name)?;
                 Some(Function::bound(name, function.clone(), target).into())
             })
             .unwrap_or_default();

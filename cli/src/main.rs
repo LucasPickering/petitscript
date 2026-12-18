@@ -1,7 +1,7 @@
 use annotate_snippets::Renderer;
 use clap::Parser;
 use petitscript::{
-    Engine, Exports, Program, Source, error::Error, value::Number,
+    Environment, Exports, Program, Source, World, error::Error, value::Number,
 };
 use std::{
     error::Error as StdError,
@@ -10,19 +10,16 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 
 /// File extension for PetitScript assembly
 const ASSEMBLY_EXTENSION: &str = "psm";
-static ENGINE: LazyLock<Engine> = LazyLock::new(|| {
-    let mut exports = Exports::default();
-    exports.export_fn("add", |_, (a, b): (Number, Number)| a + b);
-    exports.export_fn("error", |_, (a, b): (Number, Number)| a + b);
-    Engine::builder()
-        .with_stdlib()
-        .with_native_module("math", exports)
-        .build()
+static ENV: LazyLock<Arc<Environment>> = LazyLock::new(|| {
+    let mut math = Exports::default();
+    math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+    math.export_fn("error", |_, (a, b): (Number, Number)| a + b);
+    Environment::stdlib().fork().module("math", math).build()
 });
 
 /// PetitScript compiler and executor
@@ -90,7 +87,7 @@ fn run(args: Args) -> Result<(), Box<dyn StdError>> {
         Subcommand::Run { input: path } => {
             let source = Source::file(&path)?;
             let program = parse_program(source)?;
-            let world = ENGINE.instantiate(program);
+            let world = World::with_env(ENV.clone(), program);
             let exports = world.run()?;
             println!("Exported:\n{exports:#}");
         }

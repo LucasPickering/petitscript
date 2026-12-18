@@ -1,24 +1,19 @@
 //! Code execution and evaluation
 
-mod scope;
 pub mod vm;
-
-pub use scope::{GlobalEnvironment, Prototype};
 
 #[cfg(feature = "serde")]
 use crate::error::ValueError;
 use crate::{
-    Engine,
     asm::Program,
-    error::{DuplicateAppData, RuntimeError, RuntimeErrorKind, UnknownAppData},
+    environment::Environment,
+    error::{RuntimeError, UnknownAppData},
     execute::vm::VirtualMachine,
-    name::NativeModuleName,
     value::{FromPetitArgs, IntoPetitResult, Value, function::Function},
 };
 use indexmap::IndexMap;
 use std::{
-    any::{self, Any, TypeId},
-    collections::HashMap,
+    any::{self, Any},
     fmt::{self, Display},
     sync::Arc,
 };
@@ -44,26 +39,32 @@ use std::{
 /// root](crate#app-data).
 #[derive(Clone, Debug)]
 pub struct World {
-    /// Engine to execute under
-    ///
-    /// This provides globals and native modules.
-    engine: Engine,
+    /// Globals, prototypes, and native modules
+    environment: Arc<Environment>,
     /// Program we'll be executing
     program: Arc<Program>,
-    /// Arbitrary user-defined data attached to this world
-    app_data: AppData,
 }
 
 #[cfg(test)]
 static_assertions::assert_impl_all!(World: Send, Sync);
 
 impl World {
+    /// Initialize a new world that can execute the given program in the default
+    /// environment
+    ///
+    /// This uses [`Environment::stdlib`] as the execution environment.
+    pub fn new(program: impl Into<Arc<Program>>) -> Self {
+        Self::with_env(Environment::stdlib(), program)
+    }
+
     /// Initialize a new world that can execute the given program
-    pub(crate) fn new(engine: Engine, program: Program) -> Self {
+    pub fn with_env(
+        environment: Arc<Environment>,
+        program: impl Into<Arc<Program>>,
+    ) -> Self {
         Self {
-            engine,
+            environment,
             program: program.into(),
-            app_data: AppData::default(),
         }
     }
 
@@ -72,7 +73,7 @@ impl World {
         &self.program
     }
 
-    /// Get user-defined app data attached to the world
+    /// Get user-defined app data from the environment
     ///
     /// App data is stored and fetched by type, meaning **there can only be one
     /// piece of app data per type**. See [`set_app_data`](Self::set_app_data)
@@ -82,29 +83,11 @@ impl World {
     ///
     /// Return [`UnknownAppData`] if there is no app data of type `T`.
     pub fn app_data<T: Any + Send + Sync>(&self) -> Result<&T, UnknownAppData> {
-        self.app_data.get()
-    }
-
-    /// Attach arbitrary data of a statically known type to this world
-    ///
-    /// This data will be accessible to all subsequent executions of this
-    /// world. The world is passed as a parameter to all native functions, so
-    /// app data is available there.
-    ///
-    /// App data is keyed by its type, meaning **only one instance of any given
-    /// type can be stored.**
-    ///
-    /// See the [example in the crate root](crate#app-data).
-    ///
-    /// # Errors
-    ///
-    /// Return [`DuplicateAppData`] if there is already app data of type
-    /// `T` registered.
-    pub fn set_app_data<T: Any + Send + Sync>(
-        &mut self,
-        data: T,
-    ) -> Result<(), DuplicateAppData> {
-        self.app_data.set(data)
+        self.environment
+            .app_data::<T>()
+            .ok_or_else(|| UnknownAppData {
+                type_name: any::type_name::<T>(),
+            })
     }
 
     /// Spawn a new [`VirtualMachine`] to execute this program
@@ -140,16 +123,6 @@ impl World {
     ) -> Result<Value, RuntimeError> {
         let arguments: Vec<_> = arguments.into_iter().map(Into::into).collect();
         VirtualMachine::call(self.clone(), function, arguments)
-    }
-
-    /// Look up a native module by name
-    fn native_module(
-        &self,
-        name: &NativeModuleName,
-    ) -> Result<&Exports, RuntimeErrorKind> {
-        self.engine.modules.get(name).ok_or_else(|| {
-            RuntimeErrorKind::UnknownModule { name: name.clone() }
-        })
     }
 }
 
@@ -362,54 +335,11 @@ impl Display for Exports {
     }
 }
 
-/// Arbitrary data that a user can attach to a world
-///
-/// Multiple pieces of data can be attached, but data is retrieved by its type,
-/// meaning **only one entry can existing for any type**.
-#[derive(Clone, Debug, Default)]
-struct AppData(
-    /// Inner arc is necessary so app data can be shared when a world is cloned
-    HashMap<TypeId, Arc<dyn Any + Send + Sync>>,
-);
-
-impl AppData {
-    fn get<T: Any + Send + Sync>(&self) -> Result<&T, UnknownAppData> {
-        let data =
-            self.0
-                .get(&TypeId::of::<T>())
-                .ok_or_else(|| UnknownAppData {
-                    type_name: any::type_name::<T>(),
-                })?;
-        // Downcast can never fail because the key and value are derived from
-        // the same original type T
-        Ok(data.downcast_ref().expect("Incorrect type for app data"))
-    }
-
-    fn set<T: Any + Send + Sync>(
-        &mut self,
-        data: T,
-    ) -> Result<(), DuplicateAppData> {
-        use std::collections::hash_map::Entry;
-        match self.0.entry(TypeId::of::<T>()) {
-            Entry::Vacant(entry) => {
-                entry.insert(Arc::new(data));
-                Ok(())
-            }
-            Entry::Occupied(_) => Err(DuplicateAppData {
-                type_name: any::type_name::<T>(),
-            }),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Engine, Program};
-    use std::sync::LazyLock;
+    use crate::Program;
     use test_case::test_case;
-
-    static ENGINE: LazyLock<Engine> = LazyLock::new(Engine::default);
 
     /// Test expression evaluation
     #[test_case("true", true; "literal boolean")]
@@ -439,7 +369,7 @@ mod tests {
         let program =
             Program::parse(format!("export default {expression_source};"))
                 .unwrap();
-        let world = ENGINE.instantiate(program);
+        let world = World::new(program);
         let exports = world.run().unwrap();
         assert_eq!(exports.default.unwrap(), expected.into());
     }
@@ -483,7 +413,7 @@ mod tests {
     )]
     fn statement(source: &str, expected: impl Into<Value>) {
         let program = Program::parse(source).unwrap();
-        let world = ENGINE.instantiate(program);
+        let world = World::new(program);
         let exports = world.run().unwrap();
         assert_eq!(exports.default.unwrap(), expected.into());
     }
@@ -494,7 +424,7 @@ mod tests {
 export const x = 3, y = 4;
 export const z = x * y;";
         let program = Program::parse(source).unwrap();
-        let world = ENGINE.instantiate(program);
+        let world = World::new(program);
         let exports = world.run().unwrap();
         assert_eq!(exports, Exports::named([("x", 3), ("y", 4), ("z", 12)]));
     }
@@ -512,7 +442,7 @@ export const z = x * y;";
             ",
         )
         .unwrap();
-        let world = ENGINE.instantiate(program);
+        let world = World::new(program);
         let exports = world.run().unwrap();
 
         // Try each function kind

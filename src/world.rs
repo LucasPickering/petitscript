@@ -1,15 +1,13 @@
 //! Code execution and evaluation
 
-pub mod vm;
-
 #[cfg(feature = "serde")]
 use crate::error::ValueError;
 use crate::{
     asm::Program,
     environment::Environment,
     error::{RuntimeError, UnknownAppData},
-    execute::vm::VirtualMachine,
     value::{FromPetitArgs, IntoPetitResult, Value, function::Function},
+    vm::VirtualMachine,
 };
 use indexmap::IndexMap;
 use std::{
@@ -66,6 +64,11 @@ impl World {
             environment,
             program: program.into(),
         }
+    }
+
+    /// Get the execution environment
+    pub fn environment(&self) -> &Environment {
+        &self.environment
     }
 
     /// Get a reference to the program
@@ -320,6 +323,16 @@ impl Exports {
         let name = name.into();
         self.named
             .insert(name.clone(), Function::native(name, function).into());
+    }
+
+    /// Set the default export
+    pub(crate) fn set_default(&mut self, value: Value) {
+        self.default = Some(value);
+    }
+
+    /// Set a named export
+    pub(crate) fn set_named(&mut self, name: String, value: Value) {
+        self.named.insert(name, value);
     }
 }
 

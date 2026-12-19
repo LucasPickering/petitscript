@@ -59,7 +59,7 @@ impl VirtualMachine {
     pub(crate) fn module(world: World) -> Self {
         let mut vm = Self::new(world);
         // Prime it with the root module
-        let root_module_id = vm.world.program.root_module_id();
+        let root_module_id = vm.world.program().root_module_id();
         vm.state.push_stack_frame(root_module_id.into(), None);
         vm
     }
@@ -72,7 +72,7 @@ impl VirtualMachine {
         let exports = self
             .state
             .exports
-            .remove(&self.world.program.root_module_id())
+            .remove(&self.world.program().root_module_id())
             .unwrap_or_default();
         Ok(exports)
     }
@@ -139,7 +139,7 @@ impl VirtualMachine {
     fn map_error(&self, error: RuntimeErrorKind) -> RuntimeError {
         RuntimeError {
             error,
-            sources: self.world.program.sources().clone(),
+            sources: self.world.program().sources().clone(),
             trace: self.state.stack_trace(&self.world),
         }
     }
@@ -285,7 +285,7 @@ impl VirtualMachineState {
     /// already terminated, do nothing.
     fn execute_next(&mut self, world: &World) -> RuntimeResult<()> {
         let old_pc = self.active_frame()?.instruction_pointer;
-        let Some(instruction) = world.program.instruction(old_pc) else {
+        let Some(instruction) = world.program().instruction(old_pc) else {
             // Program is terminated
             return Ok(());
         };
@@ -308,7 +308,7 @@ impl VirtualMachineState {
 
         // If we hit the end of the chunk, return
         if world
-            .program
+            .program()
             .instruction(frame.instruction_pointer)
             .is_none()
         {
@@ -492,7 +492,7 @@ impl VirtualMachineState {
         match function.inner() {
             FunctionInner::User { id, captures, .. } => {
                 // Push a stack frame and unpack the args into it
-                let function = world.program.function(*id);
+                let function = world.program().function(*id);
                 self.push_stack_frame(
                     function.id.into(),
                     Some(captures.clone()),
@@ -541,7 +541,7 @@ impl VirtualMachineState {
     fn export_default(&mut self) -> RuntimeResult<()> {
         // Compiler disallows duplicate default exports, so no need to check
         let value = self.pop_temp()?;
-        self.active_exports_mut()?.default = Some(value);
+        self.active_exports_mut()?.set_default(value);
         Ok(())
     }
 
@@ -554,8 +554,7 @@ impl VirtualMachineState {
         // Compiler disallows duplicate exports, so no need to check
         let value = self.local(self.active_frame()?, slot)?.value.clone();
         self.active_exports_mut()?
-            .named
-            .insert(identifier.into(), value);
+            .set_named(identifier.into(), value);
         Ok(())
     }
 
@@ -584,7 +583,7 @@ impl VirtualMachineState {
         world: &World,
         function_id: FunctionId,
     ) -> RuntimeResult<Function> {
-        let function = world.program.function(function_id);
+        let function = world.program().function(function_id);
         let name = function.name.as_ref().map(|name| name.clone().into());
 
         // Close over each captured name. Each captured name is in an ancestor
@@ -622,7 +621,7 @@ impl VirtualMachineState {
         world: &'world World,
         identifier: &Identifier,
     ) -> RuntimeResult<&'world Value> {
-        world.environment.global(identifier).ok_or_else(|| {
+        world.environment().global(identifier).ok_or_else(|| {
             RuntimeErrorKind::UnboundReference {
                 identifier: identifier.clone(),
             }
@@ -650,7 +649,7 @@ impl VirtualMachineState {
                 })?
             }
             ImportModule::Native(name) => {
-                world.environment.module(name).ok_or_else(|| {
+                world.environment().module(name).ok_or_else(|| {
                     RuntimeErrorKind::UnknownModule { name: name.clone() }
                 })?
             }
@@ -659,14 +658,14 @@ impl VirtualMachineState {
         // Copy out of exports so we can drop the ref to it
         let mut values = Vec::new();
         if default {
-            let value = exports.default.as_ref().ok_or_else(|| {
+            let value = exports.get_default().ok_or_else(|| {
                 RuntimeErrorKind::UnknownImport { identifier: None }
             })?;
             values.push(value.clone());
         }
         for identifier in names {
             let value =
-                exports.named.get(identifier.as_str()).ok_or_else(|| {
+                exports.get_named(identifier.as_str()).ok_or_else(|| {
                     RuntimeErrorKind::UnknownImport {
                         identifier: Some(identifier.clone()),
                     }
@@ -934,7 +933,7 @@ impl VirtualMachineState {
                 // prototype so we can bail out
                 let name = property.as_str()?;
                 let function =
-                    world.environment.prototype(target.type_(), name)?;
+                    world.environment().prototype(target.type_(), name)?;
                 Some(Function::bound(name, function.clone(), target).into())
             })
             .unwrap_or_default();
@@ -1018,7 +1017,7 @@ impl VirtualMachineState {
 
     /// Build a stack trace to the current program location
     fn stack_trace(&self, world: &World) -> StackTrace {
-        let program = &world.program;
+        let program = world.program();
         let spans = program.spans();
         let frames = self
             .call_stack

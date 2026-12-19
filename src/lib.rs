@@ -259,7 +259,6 @@ mod asm;
 pub mod ast;
 mod environment;
 pub mod error;
-mod execute;
 mod name;
 #[cfg(feature = "serde")]
 pub mod serde;
@@ -269,6 +268,8 @@ mod stdlib;
 mod test_util;
 mod util;
 pub mod value;
+mod vm;
+mod world;
 
 pub use crate::{error::Error, value::Value};
 // A bug in rustdoc shows re-exports from private modules if they're grouped
@@ -277,9 +278,9 @@ pub use crate::{error::Error, value::Value};
 pub use crate::{
     asm::Program,
     environment::{Environment, EnvironmentBuilder},
-    execute::{Exports, World},
     name::NativeModuleName,
     source::Source,
+    world::{Exports, World},
 };
 
 /// Debug-only exports
@@ -288,8 +289,8 @@ pub use crate::{
 pub mod debug {
     pub use crate::{
         asm::{InstructionPointer, NamedValue},
-        execute::vm::VirtualMachine,
         source::SourceId,
+        vm::VirtualMachine,
     };
 }
 

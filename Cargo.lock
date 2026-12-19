@@ -596,6 +596,7 @@ dependencies = [
  "bytes",
  "indexmap",
  "normalize-path",
+ "num-traits",
  "oxc_allocator",
  "oxc_ast",
  "oxc_diagnostics",

@@ -271,8 +271,15 @@ impl DisplayIndent for &Literal {
             Literal::Undefined => "undefined".fmt(ind),
             Literal::Null => "null".fmt(ind),
             Literal::Boolean(b) => b.fmt(ind),
-            Literal::Float(float) => float.fmt(ind),
-            Literal::Int(int) => int.fmt(ind),
+            Literal::Number(f) => {
+                let s = if f.fract() == 0.0 {
+                    // Omit the decimal for integers
+                    format!("{f:.0}")
+                } else {
+                    format!("{f}")
+                };
+                s.fmt(ind)
+            }
             Literal::String(s) => {
                 // Escape characters that can't appear literally. According to
                 // MDN, these are the only ones that need it.
@@ -883,7 +890,7 @@ mod tests {
     #[test_case(true.into_expr(), "true"; "literal true")]
     #[test_case((-11).into_expr(), "-11"; "literal int")]
     #[test_case((-3.24).into_expr(), "-3.24"; "literal float")]
-    #[test_case((-3.0).into_expr(), "-3.0"; "literal float whole")]
+    #[test_case((-3.0).into_expr(), "-3"; "literal float whole")]
     #[test_case("asdf".into_expr(), "\"asdf\""; "literal string")]
     #[test_case(
         ObjectLiteral::new([

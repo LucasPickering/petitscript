@@ -4,7 +4,7 @@ use crate::{
     NativeModuleName, Value,
     ast::Identifier,
     source::{SOURCE_EXTENSIONS, SourceTable, Span},
-    value::{Number, ValueType},
+    value::ValueType,
 };
 use std::{
     error::Error as StdError,
@@ -874,13 +874,13 @@ pub enum ValueError {
     #[error(transparent)]
     InvalidUtf8(#[from] FromUtf8Error),
 
-    /// Error converting [`Number`] to a specific number type. Could be a
-    /// mismatch (float -> int or vice versa), or a value out of range
-    #[error("cannot convert number {number} to {expected}: {description}")]
+    /// Error converting [`Number`] to a specific number type
+    ///
+    /// Could a fractional mismatch (for float -> int) or out-of-range.
+    #[error("cannot convert number {number} to {expected}")]
     Number {
         expected: &'static str,
-        number: Number,
-        description: &'static str,
+        number: String,
     },
 
     /// Wrapper for an external error type

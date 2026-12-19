@@ -320,16 +320,16 @@ impl From<bool> for ExpressionKind {
 }
 
 /// Create an integer literal
-impl From<i64> for ExpressionKind {
-    fn from(i: i64) -> Self {
-        ExpressionKind::Literal(Literal::Int(i))
+impl From<i32> for ExpressionKind {
+    fn from(i: i32) -> Self {
+        ExpressionKind::Literal(Literal::Number(i.into()))
     }
 }
 
 /// Create a float literal
 impl From<f64> for ExpressionKind {
     fn from(f: f64) -> Self {
-        ExpressionKind::Literal(Literal::Float(f))
+        ExpressionKind::Literal(Literal::Number(f))
     }
 }
 
@@ -784,15 +784,15 @@ impl From<bool> for Literal {
     }
 }
 
-impl From<i64> for Literal {
-    fn from(value: i64) -> Self {
-        Self::Int(value)
+impl From<i32> for Literal {
+    fn from(value: i32) -> Self {
+        Self::Number(value.into())
     }
 }
 
 impl From<f64> for Literal {
     fn from(value: f64) -> Self {
-        Self::Float(value)
+        Self::Number(value)
     }
 }
 

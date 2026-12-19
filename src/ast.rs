@@ -653,10 +653,10 @@ pub enum Literal {
     Undefined,
     /// `true`/`false`
     Boolean(bool),
-    /// Floating-point (decimal) literal: `3.21`
-    Float(f64),
-    /// Integer literal: `-37`
-    Int(i64),
+    /// Numeric literal: `-17` or `3.21`
+    ///
+    /// All numbers are cast to floats
+    Number(f64),
     /// String literal: `"hello"` or `'world'`
     String(Box<str>),
 }

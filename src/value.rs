@@ -459,12 +459,12 @@ impl_value_conversions!(i16, Number, to_petit: infallible, from_petit: fallible)
 impl_value_conversions!(u16, Number, to_petit: infallible, from_petit: fallible);
 impl_value_conversions!(i32, Number, to_petit: infallible, from_petit: fallible);
 impl_value_conversions!(u32, Number, to_petit: infallible, from_petit: fallible);
-impl_value_conversions!(i64, Number, to_petit: infallible, from_petit: fallible);
+impl_value_conversions!(i64, Number, to_petit: fallible, from_petit: fallible);
 impl_value_conversions!(u64, Number, to_petit: fallible, from_petit: fallible);
 impl_value_conversions!(i128, Number, to_petit: fallible, from_petit: fallible);
 impl_value_conversions!(u128, Number, to_petit: fallible, from_petit: fallible);
 impl_value_conversions!(f32, Number, to_petit: infallible, from_petit: fallible);
-impl_value_conversions!(f64, Number, to_petit: infallible, from_petit: fallible);
+impl_value_conversions!(f64, Number, to_petit: infallible, from_petit: infallible);
 impl_value_conversions!(String, String);
 impl_value_conversions!(PetitString, String);
 impl_value_conversions!(Array, Array);

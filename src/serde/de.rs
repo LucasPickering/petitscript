@@ -1,7 +1,7 @@
 use crate::{
     error::ValueError,
     serde::FunctionPool,
-    value::{Number, Value, ValueType},
+    value::{Value, ValueType},
 };
 use indexmap::IndexMap;
 use serde::de::{
@@ -51,8 +51,7 @@ impl<'de> serde::Deserializer<'de> for Deserializer {
             Value::Undefined => visitor.visit_unit(),
             Value::Null => visitor.visit_none(),
             Value::Boolean(b) => visitor.visit_bool(b),
-            Value::Number(Number::Int(i)) => visitor.visit_i64(i),
-            Value::Number(Number::Float(f)) => visitor.visit_f64(f),
+            Value::Number(n) => visitor.visit_f64(n.into()),
             Value::String(string) => visitor.visit_string(string.into()),
             Value::Array(array) => {
                 visitor.visit_seq(&mut SeqDeserializer::new(array.into_iter()))
@@ -144,8 +143,7 @@ impl<'de> serde::Deserializer<'de> for Deserializer {
             Value::Undefined => Unexpected::Other("undefined"),
             Value::Null => Unexpected::Other("null"),
             Value::Boolean(b) => Unexpected::Bool(b),
-            Value::Number(Number::Int(int)) => Unexpected::Signed(int),
-            Value::Number(Number::Float(float)) => Unexpected::Float(float),
+            Value::Number(n) => Unexpected::Float(n.into()),
             Value::Array(_) => Unexpected::Seq,
             Value::Function(_) => Unexpected::Other("function"),
             #[cfg(feature = "buffer")]

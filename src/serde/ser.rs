@@ -27,19 +27,15 @@ impl Serializer {
     }
 }
 
-/// Serialize a `T` into `Value` using its `From<T>` impl
+/// Serialize a `T` into `Value` using its `From<T>` or `IntoPetit` impl
 macro_rules! serialize_into {
-    ($name:ident, $t:ty) => {
+    ($name:ident, $t:ty, infallible) => {
         #[inline]
         fn $name(self, value: $t) -> Result<Value, ValueError> {
             Ok(value.into())
         }
     };
-}
-
-/// Serialize a `T` into `Value` using its `IntoPetit` impl
-macro_rules! serialize_into_fallible {
-    ($name:ident, $t:ty) => {
+    ($name:ident, $t:ty, fallible) => {
         #[inline]
         fn $name(self, value: $t) -> Result<Value, ValueError> {
             value.into_petit()
@@ -58,25 +54,25 @@ impl serde::Serializer for Serializer {
     type SerializeStruct = SerializeMap;
     type SerializeStructVariant = SerializeVariant<SerializeMap>;
 
-    serialize_into!(serialize_bool, bool);
+    serialize_into!(serialize_bool, bool, infallible);
 
-    serialize_into!(serialize_i8, i8);
-    serialize_into!(serialize_u8, u8);
-    serialize_into!(serialize_i16, i16);
-    serialize_into!(serialize_u16, u16);
-    serialize_into!(serialize_i32, i32);
-    serialize_into!(serialize_u32, u32);
-    serialize_into!(serialize_i64, i64);
+    serialize_into!(serialize_i8, i8, infallible);
+    serialize_into!(serialize_u8, u8, infallible);
+    serialize_into!(serialize_i16, i16, infallible);
+    serialize_into!(serialize_u16, u16, infallible);
+    serialize_into!(serialize_i32, i32, infallible);
+    serialize_into!(serialize_u32, u32, infallible);
     // These are fallible because they may be out of range
-    serialize_into_fallible!(serialize_u64, u64);
-    serialize_into_fallible!(serialize_i128, i128);
-    serialize_into_fallible!(serialize_u128, u128);
+    serialize_into!(serialize_i64, i64, fallible);
+    serialize_into!(serialize_u64, u64, fallible);
+    serialize_into!(serialize_i128, i128, fallible);
+    serialize_into!(serialize_u128, u128, fallible);
 
-    serialize_into!(serialize_f32, f32);
-    serialize_into!(serialize_f64, f64);
+    serialize_into!(serialize_f32, f32, infallible);
+    serialize_into!(serialize_f64, f64, infallible);
 
-    serialize_into!(serialize_char, char);
-    serialize_into!(serialize_str, &str);
+    serialize_into!(serialize_char, char, infallible);
+    serialize_into!(serialize_str, &str, infallible);
 
     fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
         Ok(Value::Undefined)

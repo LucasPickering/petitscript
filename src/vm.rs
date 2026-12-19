@@ -390,8 +390,7 @@ impl VirtualMachineState {
                     Literal::Undefined => Value::Undefined,
                     Literal::Boolean(b) => Value::Boolean(*b),
                     Literal::String(s) => Value::String((&**s).into()),
-                    Literal::Float(f) => Value::Number(Number::Float(*f)),
-                    Literal::Int(i) => Value::Number(Number::Int(*i)),
+                    Literal::Number(f) => Value::Number((*f).into()),
                 };
                 self.push_temp(value);
             }
@@ -901,21 +900,15 @@ impl VirtualMachineState {
 
             // Arrays can be indexed by integers OR whole-number floats
             (Value::Array(array), Value::Number(n)) => {
-                let index = match *n {
-                    Number::Int(i) => usize::try_from(i).ok(),
-                    // Check that the float is whole and in range before
-                    // converting. Converting will clamp, which would treat a
-                    // negative value as 0.
-                    Number::Float(f) => {
-                        if f.fract() == 0.0
-                            && 0.0 <= f
-                            && f < (array.len() as f64)
-                        {
-                            Some(f as usize)
-                        } else {
-                            None
-                        }
-                    }
+                let f: f64 = (*n).into();
+                // Check that the float is whole and in range before converting.
+                // Converting will clamp, which would treat a negative as 0.
+                let index = if f.fract() == 0.0
+                    && (0.0..(array.len() as f64)).contains(&f)
+                {
+                    Some(f as usize)
+                } else {
+                    None
                 };
                 index.and_then(|index| array.get(index)).cloned()
             }

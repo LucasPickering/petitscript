@@ -1307,18 +1307,7 @@ impl Transform for oxc::NumericLiteral<'_> {
     type Output = Literal;
 
     fn transform(&self, _: &mut ParseContext) -> Result<Self::Output, Reg> {
-        // oxc reports all numbers as floats. We want to convert
-        // anything without a '.' back to ints
-        if self
-            .raw
-            .expect("AST node must have corresponding source")
-            .contains('.')
-        {
-            Ok(Literal::Float(self.value))
-        } else {
-            // TODO handle floats that are too big
-            Ok(Literal::Int(self.value as i64))
-        }
+        Ok(Literal::Number(self.value))
     }
 }
 

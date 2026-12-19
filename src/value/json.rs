@@ -1,16 +1,16 @@
 //! JSON parsing and stringification
 
-use crate::value::{Array, Number, Object, Value};
+use crate::value::{Array, Object, Value};
 use std::{fmt::Write, str};
 use winnow::{
     Parser,
-    ascii::{dec_int, float},
+    ascii::float,
     combinator::{
-        alt, delimited, dispatch, empty, fail, not, peek, preceded, repeat,
+        alt, delimited, dispatch, empty, fail, peek, preceded, repeat,
         separated, separated_pair, terminated,
     },
     error::{AddContext, ContextError, ParserError, StrContext},
-    token::{any, none_of, one_of, take, take_while},
+    token::{any, none_of, take, take_while},
 };
 
 /// Recursively write a JSON value into a string buffer
@@ -84,9 +84,9 @@ fn json_value<
         't' => true_.map(Value::Boolean),
         'f' => false_.map(Value::Boolean),
         '"' => string.map(Value::from),
-        '+' => number.map(Value::Number),
-        '-' => number.map(Value::Number),
-        '0'..='9' => number.map(Value::Number),
+        '+' => float.map(Value::Number),
+        '-' => float.map(Value::Number),
+        '0'..='9' => float.map(Value::Number),
         '[' => array.map(Value::Array),
         '{' => object.map(Value::Object),
         _ => fail,
@@ -123,19 +123,6 @@ fn false_<'i, E: ParserError<Stream<'i>>>(
     // This is a parser that returns `false` if it sees the string "false", and
     // an error otherwise
     "false".value(false).parse_next(input)
-}
-
-/// Parse a number. Try to parse it as an int first, and it that fails then
-/// parse as a float
-fn number<'i, E: ParserError<Stream<'i>>>(
-    input: &mut Stream<'i>,
-) -> Result<Number, E> {
-    alt((
-        // If the int is trailed by `.` or `e`, it's actually a float
-        (dec_int, peek(not(one_of(['.', 'e'])))).map(|(i, ())| Number::Int(i)),
-        float.map(Number::Float),
-    ))
-    .parse_next(input)
 }
 
 /// This parser gathers all `char`s up into a `String`with a parse to take the
@@ -287,19 +274,6 @@ mod test {
     use indexmap::indexmap;
 
     type Error = winnow::error::ContextError;
-
-    #[test]
-    fn json_number() {
-        assert_eq!(number::<Error>.parse_peek("42"), Ok(("", Number::Int(42))));
-        assert_eq!(
-            number::<Error>.parse_peek("42.0"),
-            Ok(("", Number::Float(42.0)))
-        );
-        assert_eq!(
-            number::<Error>.parse_peek("1e3"),
-            Ok(("", Number::Float(1000.0)))
-        );
-    }
 
     #[test]
     fn json_string() {

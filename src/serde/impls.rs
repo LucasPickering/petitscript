@@ -77,7 +77,8 @@ impl<'de> serde::Deserialize<'de> for Value {
             where
                 E: de::Error,
             {
-                Ok(Value::Number(i.into()))
+                let number = Number::try_from(i).map_err(de::Error::custom)?;
+                Ok(Value::Number(number))
             }
 
             fn visit_u64<E>(self, i: u64) -> Result<Self::Value, E>

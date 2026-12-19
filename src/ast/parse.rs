@@ -222,8 +222,16 @@ mod tests {
 
     /// Parse single expressions
     #[test_case("3", Literal::Int(3); "literal integer")]
+    #[test_case(&i64::MAX.to_string(), Literal::Int(i64::MAX); "literal integer max")]
     #[test_case("3.1", Literal::Float(3.1); "literal float")]
     #[test_case("3.", Literal::Float(3.0); "literal float whole")]
+    // It's an integer but doesn't fit in an i64 (conversion is lossy)
+    #[test_case(
+        &(i64::MAX as f64 + 1.0).to_string(),
+        Literal::Float(9_223_372_036_854_776_000.0);
+        "literal float out-of-range"
+    )]
+    #[test_case("3e3", Literal::Float(3000.0); "literal float science")]
     #[test_case(r"'test\ntest'", "test\ntest"; "literal string newline")]
     #[test_case(
         // \ before a literal newline escapes the newline, allowing for wrapping

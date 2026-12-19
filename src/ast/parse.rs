@@ -216,7 +216,7 @@ mod tests {
         assert_matches,
         ast::{Block, IntoExpression, Literal, NodeId},
         error::Unsupported,
-        util::ResultExt,
+        test_util::ResultExt,
     };
     use test_case::test_case;
 

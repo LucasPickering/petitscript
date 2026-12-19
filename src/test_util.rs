@@ -38,3 +38,25 @@ macro_rules! assert_matches {
         }
     };
 }
+
+/// Extension trait for [`Result`]
+pub trait ResultExt<T, E> {
+    /// Return the value if `Ok`, or panic if `Err`
+    ///
+    /// Uses the error's `Display` impl instead of `Debug` for printing.
+    fn unwrap_display(self) -> T
+    where
+        E: std::fmt::Display;
+}
+
+impl<T, E> ResultExt<T, E> for Result<T, E> {
+    fn unwrap_display(self) -> T
+    where
+        E: std::fmt::Display,
+    {
+        match self {
+            Ok(value) => value,
+            Err(error) => panic!("{error:#}"),
+        }
+    }
+}

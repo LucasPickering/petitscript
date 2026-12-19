@@ -1,6 +1,6 @@
 //! Arrays and objects
 
-use crate::{util, value::Value};
+use crate::value::{self, Value};
 use std::{
     fmt::{self, Display},
     ops::Deref,
@@ -73,7 +73,7 @@ impl Array {
 
     /// Perform an optimistic mutation (see [`util::with_mut`])
     fn with_mut(self, f: impl FnOnce(&mut Vec<Value>)) -> Self {
-        Self(util::with_mut(self.0, f))
+        Self(value::with_mut(self.0, f))
     }
 }
 

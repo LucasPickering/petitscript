@@ -877,7 +877,7 @@ mod tests {
     use super::*;
     use crate::{
         ast::{IntoExpression, IntoStatement},
-        util::ResultExt,
+        test_util::ResultExt,
     };
     use pretty_assertions::assert_eq;
     use std::fmt::Display;

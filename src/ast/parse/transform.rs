@@ -22,7 +22,7 @@ use crate::{
     },
     error::{ParseError, ParseErrorKind, Unsupported},
     source::{SOURCE_EXTENSIONS, Span},
-    util::{Id, OptionExt},
+    util::Id,
 };
 use oxc_ast::ast::{self as oxc};
 use oxc_span::GetSpan;
@@ -725,10 +725,16 @@ impl Transform for oxc::BindingPattern<'_> {
                     })
                     .collect();
                 let elements = elements.transform_all(context);
-                let rest = array_pattern.rest.as_ref().try_map(|rest| {
-                    // = isn't supported here, because it defaults to []
-                    BindingOnly(&rest.argument).transform(context).map(Box::new)
-                })?;
+                let rest = array_pattern
+                    .rest
+                    .as_ref()
+                    .map(|rest| {
+                        // = isn't supported here, because it defaults to []
+                        BindingOnly(&rest.argument)
+                            .transform(context)
+                            .map(Box::new)
+                    })
+                    .transpose()?;
 
                 (BindingKind::Array { elements, rest }, None)
             }
@@ -736,10 +742,16 @@ impl Transform for oxc::BindingPattern<'_> {
                 let properties =
                     object_pattern.properties.transform_all(context);
                 // ...rest always goes at the end
-                let rest = object_pattern.rest.as_ref().try_map(|rest| {
-                    // = isn't supported here, because it defaults to []
-                    BindingOnly(&rest.argument).transform(context).map(Box::new)
-                })?;
+                let rest = object_pattern
+                    .rest
+                    .as_ref()
+                    .map(|rest| {
+                        // = isn't supported here, because it defaults to []
+                        BindingOnly(&rest.argument)
+                            .transform(context)
+                            .map(Box::new)
+                    })
+                    .transpose()?;
                 (BindingKind::Object { properties, rest }, None)
             }
             // Pattern with an initializer expression, like `{x = 3}`. As far

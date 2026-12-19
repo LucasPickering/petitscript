@@ -1,8 +1,8 @@
 //! Arrays and objects
 
 use crate::{
-    World, util,
-    value::{FromPetitArgs, Function, IntoPetitResult, Value},
+    World,
+    value::{self, FromPetitArgs, Function, IntoPetitResult, Value},
 };
 use indexmap::IndexMap;
 use std::{
@@ -142,7 +142,7 @@ impl Object {
 
     /// Perform an optimistic mutation (see [`util::with_mut`])
     fn with_mut(self, f: impl FnOnce(&mut IndexMap<String, Value>)) -> Self {
-        Self(util::with_mut(self.0, f))
+        Self(value::with_mut(self.0, f))
     }
 }
 

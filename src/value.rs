@@ -31,6 +31,7 @@ use std::{
     fmt::{self, Display},
     ops::{Add, Div, Mul, Neg, Not, Rem, Sub},
     path::PathBuf,
+    sync::Arc,
 };
 
 /// Any PetitScript value
@@ -594,6 +595,24 @@ impl<T: FromPetit> FromPetit for Vec<T> {
     fn from_petit(value: Value) -> Result<Self, ValueError> {
         let array = value.try_into_array()?;
         array.into_iter().map(T::from_petit).collect()
+    }
+}
+
+/// Perform an optimistic mutation on a value in an `Arc`
+///
+/// If this is the only reference to the Arc, it will be mutated in place and
+/// returned. Otherwise, the inner value will be cloned, mutated, and wrapped
+/// in a new `Arc`.
+fn with_mut<T: Clone>(mut arc: Arc<T>, f: impl FnOnce(&mut T)) -> Arc<T> {
+    if let Some(value) = Arc::get_mut(&mut arc) {
+        // If we're the only owner of the arc, we can mutate in place
+        f(value);
+        arc
+    } else {
+        // The arc is aliased; we have to clone the contents before mutating
+        let mut value = (*arc).clone();
+        f(&mut value);
+        Arc::new(value)
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::util;
+use crate::value;
 use std::{
     borrow::Cow,
     fmt::{self, Display},
@@ -31,7 +31,7 @@ impl PetitString {
 
     /// Perform an optimistic mutation (see [`util::with_mut`])
     fn with_mut(self, f: impl FnOnce(&mut String)) -> Self {
-        Self(util::with_mut(self.0, f))
+        Self(value::with_mut(self.0, f))
     }
 }
 

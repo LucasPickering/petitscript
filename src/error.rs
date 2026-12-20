@@ -261,6 +261,16 @@ pub enum ParseErrorKind {
     #[error("`return` can only be used in a function")]
     IllegalReturn,
 
+    /// Local imports form a cycle
+    ///
+    /// The simplest case of this is a module importing itself, but it can
+    /// include any number of modules.
+    #[error("cyclic import: {} has already been imported", path.display())]
+    ImportCycle {
+        /// Path to the module that the cycle started at
+        path: PathBuf,
+    },
+
     /// Quasi chunk of a template has an invalid escape (e.g. `\c`)
     #[error("template has invalid escape sequence")]
     InvalidTemplateEscape,

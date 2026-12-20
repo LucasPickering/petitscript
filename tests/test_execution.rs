@@ -1,3 +1,5 @@
+//! Test successful execution and runtime errors
+
 use petitscript::{
     Environment, Exports, Source, World,
     error::{RuntimeError, ValueError},
@@ -113,9 +115,6 @@ fn error(
 }
 
 /// Compile and execute a program
-///
-/// If the program succeeds, expected no named exports and return the default
-/// export.
 fn execute(path: impl AsRef<Path>) -> Result<Exports, RuntimeError> {
     let path = path.as_ref();
     // Sanity check

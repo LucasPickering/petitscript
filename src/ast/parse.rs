@@ -28,7 +28,6 @@ use std::{borrow::Cow, str::FromStr};
 pub fn parse(source: Source) -> Result<Ast, ParseErrors> {
     let mut context = ParseContext::new(source);
     // Parse the root
-    // TODO detect import cycles here
     let root_module = parse_module(&mut context);
     let root_module_id = context.sources.root_id().into();
     let mut modules = IndexMap::from_iter([(root_module_id, root_module)]);

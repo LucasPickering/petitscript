@@ -24,6 +24,7 @@ use crate::{
     source::{SOURCE_EXTENSIONS, Span},
     util::Id,
 };
+use normalize_path::NormalizePath;
 use oxc_ast::ast::{self as oxc};
 use oxc_span::GetSpan;
 use oxc_str::JSStr;
@@ -356,35 +357,13 @@ impl Transform for oxc::ImportDeclaration<'_> {
             }
         }
 
-        let source_text = transform_string(self.source.value)
-            .map_err(|error| context.register_error(&self.source, error))?;
-
-        let source_kind = match NativeModuleName::try_from(source_text) {
-            // If it's a valid native module name, treat it as such. Otherwise
-            // treat it as a path. A path is always going to have a character
-            // like . or / that will make it an invalid module name
-            Ok(name) => ImportModuleKind::Native(name),
-            Err(error) => {
-                // We're importing a file path. Resolve it to an absolute path
-                let name = error.name;
-                let source = resolve_module(&name, context.current_source())
-                    .and_then(|path| {
-                        // Load source code
-                        Source::file(path).map_err(ParseErrorKind::from)
-                    })
-                    .map_err(|error| {
-                        context.register_error(&self.source, error)
-                    })?;
-                ImportModuleKind::Local {
-                    name,
-                    // Store this source and it will be parsed later
-                    source: context.insert_source(source),
-                }
-            }
-        };
+        let source_node = &self.source;
+        let import_module_kind =
+            transform_import_source(context, source_node.value)
+                .map_err(|error| context.register_error(source_node, error))?;
         let module = ImportModule {
-            id: context.id(&self.source),
-            kind: source_kind,
+            id: context.id(source_node),
+            kind: import_module_kind,
         };
 
         match (default, named.as_slice()) {
@@ -398,6 +377,84 @@ impl Transform for oxc::ImportDeclaration<'_> {
                 module,
             }),
         }
+    }
+}
+
+/// Transform the `'source'` part of an `import ... from 'source'`
+///
+/// Source could be a native module or a local path.
+fn transform_import_source(
+    context: &mut ParseContext,
+    source: JSStr,
+) -> Result<ImportModuleKind, ParseErrorKind> {
+    let source_text = transform_string(source)?;
+    let source_kind = match NativeModuleName::try_from(source_text) {
+        // If it's a valid native module name, treat it as such. Otherwise
+        // treat it as a path. A path is always going to have a character
+        // like . or / that will make it an invalid module name
+        Ok(name) => ImportModuleKind::Native(name),
+        Err(error) => {
+            // We're importing a file path. Resolve it to an absolute path
+            let name = error.name;
+            let path = resolve_module(&name, context.current_source())?;
+
+            // Check for import cycles
+            // It's possible this misses the start of a cycle if the same file
+            // is imported in different ways (e.g. via a different import root
+            // or symlink). But eventually we'll go around the cycle enough that
+            // something will be an exact duplicate.
+            if context.sources.contains_path(&path) {
+                return Err(ParseErrorKind::ImportCycle { path });
+            }
+
+            // Load source code
+            let source = Source::file(path)?;
+            ImportModuleKind::Local {
+                name,
+                // Store this source and it will be parsed later
+                source: context.insert_source(source),
+            }
+        }
+    };
+    Ok(source_kind)
+}
+
+/// Resolve a local module specifier into a path
+///
+/// This will resolve relative paths to be relative to the importing module.
+/// This does not guarantee the file is actually present!
+///
+/// # Errors
+///
+/// Error if the source does not allow local imports (e.g. in-memory string
+/// source) or the imported path is not an allowed extension.
+fn resolve_module(
+    specifier: &str,
+    parent_source: &Source,
+) -> Result<PathBuf, ParseErrorKind> {
+    let path = Path::new(specifier);
+
+    if path.is_absolute() {
+        return Err(ParseErrorKind::AbsoluteImport {
+            path: path.to_owned(),
+        });
+    }
+
+    let Some(import_root) = parent_source.import_root() else {
+        return Err(ParseErrorKind::IllegalImport);
+    };
+    // Normalize to remove unneeded . and ..
+    let path = import_root.join(path).normalize();
+
+    // Ensure the path is a file with a supported extension
+    if path
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| SOURCE_EXTENSIONS.contains(&extension))
+    {
+        Ok(path)
+    } else {
+        Err(ParseErrorKind::IllegalImportExtension { path })
     }
 }
 
@@ -439,44 +496,6 @@ impl Transform for oxc::ImportSpecifier<'_> {
             }
             oxc::ImportOrExportKind::Type => Ok(None),
         }
-    }
-}
-
-/// Resolve a local module specifier into a path
-///
-/// This will resolve relative paths to be relative to the importing module.
-/// This does not guarantee the file is actually present!
-///
-/// # Errors
-///
-/// Error if the source does not allow local imports (e.g. in-memory string
-/// source) or the imported path is not an allowed extension.
-fn resolve_module(
-    specifier: &str,
-    parent_source: &Source,
-) -> Result<PathBuf, ParseErrorKind> {
-    let path = Path::new(specifier);
-
-    if path.is_absolute() {
-        return Err(ParseErrorKind::AbsoluteImport {
-            path: path.to_owned(),
-        });
-    }
-
-    let Some(import_root) = parent_source.import_root() else {
-        return Err(ParseErrorKind::IllegalImport);
-    };
-    let path = import_root.join(path);
-
-    // Ensure the path is a file with a supported extension
-    if path
-        .extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|extension| SOURCE_EXTENSIONS.contains(&extension))
-    {
-        Ok(path)
-    } else {
-        Err(ParseErrorKind::IllegalImportExtension { path })
     }
 }
 

@@ -315,6 +315,13 @@ impl SourceTable {
             .unwrap_or_else(|| panic!("source ID {id} not in table"))
     }
 
+    /// Does the source table contain a file source with the *exact* given path?
+    ///
+    /// The path will not be normalized/canonicalized/etc.
+    pub(crate) fn contains_path(&self, path: &Path) -> bool {
+        self.0.values().any(|source| source.path() == Some(path))
+    }
+
     /// Add a new source to the table, returning its new unique ID
     ///
     /// Return an error if the table already has the max number of sources
@@ -331,6 +338,7 @@ impl SourceTable {
         self.0.iter()
     }
 
+    // TODO delete this
     /// Map a span from byte offsets to lines and columns
     ///
     /// Spans are stored as byte offsets. Mapping to line/column requires

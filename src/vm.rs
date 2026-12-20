@@ -217,7 +217,13 @@ impl VirtualMachine {
 /// This has to be separated out to detach the lifetime of the `World` from the
 /// mutable state. This would be unnecessary with partial method borrows.
 ///
-/// TODO diagram the stacks
+/// This machine uses two different stacks:
+/// - The call stack tracks which modules and functions have been invoked
+/// - The local stack stores local variables and is broken into frames
+///
+/// Within each stack frame, there's an additional stack of *temporaries*. These
+/// are values that are used for instruction input/output but do not correspond
+/// to names declared by the user
 #[derive(Debug)]
 struct VirtualMachineState {
     /// Function/module call stack

@@ -140,15 +140,16 @@ impl DapSession {
                     if error.kind() == io::ErrorKind::WouldBlock =>
                 {
                     if let Some(debuggee) = &mut self.debuggee {
-                        debuggee
-                            .lock()
-                            .report_status(&mut self.output)
-                            .expect("TODO");
+                        let result =
+                            debuggee.lock().report_status(&mut self.output);
+                        if let Err(error) = result {
+                            error!(%error, "Error reporting status");
+                        }
                     }
                 }
                 Err(error) => {
                     // Failed to read; try again
-                    error!(%error, "Error reading from client: {error:?}");
+                    error!(%error, "Error reading from client");
                 }
             }
         }

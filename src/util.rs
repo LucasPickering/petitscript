@@ -1,3 +1,7 @@
+//! General utilities
+
+pub mod indent;
+
 /// Auto-incremented identifier
 ///
 /// Implementor is a newtype wrapper on an unsigned integer type. Many processes

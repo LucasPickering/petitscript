@@ -61,6 +61,8 @@ use std::ops::AddAssign;
 /// ```
 #[derive(Debug)]
 pub struct Program {
+    /// Unique ID for the program
+    id: ProgramId,
     /// Compiled functions keyed by their ID
     ///
     /// Each ID is unique across the whole program, so all functions across all
@@ -122,13 +124,17 @@ impl Program {
         compile::compile(ast)
     }
 
+    /// Get this program's unique ID
+    pub(crate) fn id(&self) -> ProgramId {
+        self.id
+    }
+
     /// Get a compiled function by ID
     ///
     /// # Panics
     ///
     /// Panic if the function isn't in the map. This indicates a compilation
     /// bug, or the function ID is from a different program.
-    /// TODO add some mechanism to make the program match.
     pub(crate) fn function(&self, id: FunctionId) -> &CompiledFunction {
         self.functions
             .get(&id)
@@ -276,6 +282,24 @@ impl Program {
             let p = fs::canonicalize(source.path()?).ok()?;
             (p == path).then_some(*id)
         })
+    }
+}
+
+/// Unique ID for a program
+///
+/// Each program gets a unique ID. This connects a program to the function
+/// values it generates.
+///
+/// Each ID is randomly generated, so there is an extremely small chance of
+/// collision. It also means two identical programs compiled from the same
+/// source code will *not* have the same ID, which is intentional.
+#[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct ProgramId(u32);
+
+impl ProgramId {
+    /// Generate a new random program ID
+    pub(crate) fn new() -> Self {
+        Self(fastrand::u32(..))
     }
 }
 

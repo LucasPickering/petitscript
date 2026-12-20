@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 annotate-snippets = {workspace = true, optional = true}
 bytes = {version = "1.0.0", default-features = false, optional = true}
+fastrand = "2.5.0"
 indexmap = {version = "2.7.0"}
 normalize-path = "0.2.1"
 num-traits = "0.2.19"

@@ -500,7 +500,19 @@ impl VirtualMachineState {
         let function = self.pop_temp()?.try_into_function()?;
         let arguments = self.pop_temp()?.try_into_array()?.into_vec();
         match function.inner() {
-            FunctionInner::User { id, captures, .. } => {
+            FunctionInner::User {
+                id,
+                captures,
+                program_id,
+                ..
+            } => {
+                // If the function isn't from this program, that sucks!!
+                if *program_id != world.program().id() {
+                    return Err(RuntimeErrorKind::IncorrectFunctionProgram {
+                        name: function.name().to_owned(),
+                    });
+                }
+
                 // Push a stack frame and unpack the args into it
                 let function = world.program().function(*id);
                 self.push_stack_frame(
@@ -618,7 +630,12 @@ impl VirtualMachineState {
             })
             .collect::<RuntimeResult<_>>()?;
 
-        Ok(Function::user(function_id, name, captures))
+        Ok(Function::user(
+            function_id,
+            world.program().id(),
+            name,
+            captures,
+        ))
     }
 
     /// Look up a global value by its identifier

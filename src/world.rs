@@ -111,14 +111,17 @@ impl World {
         self.spawn().run()
     }
 
-    /// Call a function that originated from this world
+    /// Call a function directly
     ///
-    /// TODO what happens if you pass it a function from another world?
+    /// Invoke a function that was previously returned by this world *or any
+    /// other world* running the same program. [See the
+    /// example](crate#calling-functions).
     ///
     /// # Errors
     ///
-    /// Return an error if the execution fails. See [`RuntimeError`] for
-    /// possible errors.
+    /// Return an error if the function originated from a different program or
+    /// if the the execution fails. See [`RuntimeError`] for all possible
+    /// errors.
     pub fn call(
         &self,
         function: Function,

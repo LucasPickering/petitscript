@@ -230,7 +230,7 @@ impl FunctionPool {
 mod tests {
     use super::*;
     use crate::{
-        asm::FunctionId,
+        asm::{FunctionId, ProgramId},
         ast::NodeId,
         util::Id,
         value::{
@@ -242,9 +242,20 @@ mod tests {
     use serde::de::{DeserializeOwned, Visitor};
     use std::{
         fmt::{self, Debug},
-        sync::Arc,
+        sync::{Arc, LazyLock},
     };
     use test_case::test_case;
+
+    static USER_FUNCTION: LazyLock<Function> = LazyLock::new(|| {
+        // The program and function IDs are bogus, but they're good enough for
+        // ser/de
+        Function::user(
+            FunctionId::INITIAL,
+            ProgramId::new(),
+            Some("func".into()),
+            Arc::new([]),
+        )
+    });
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct UnitStruct;
@@ -357,12 +368,7 @@ mod tests {
         "b".to_owned() => 32.into(),
         "c".to_owned() => indexmap! {"d".to_owned() => true.into()}.into()
     }; "object")]
-    #[test_case(
-        // The function ID is bogus, but as long as it comes out with the same
-        // ID we're good
-        Function::user(FunctionId::INITIAL, Some("func".into()), Arc::new([]));
-        "function_user"
-    )]
+    #[test_case(USER_FUNCTION.clone(); "function_user")]
     #[test_case(
         // This will do pointer equality to ensure it's the same fn
         Function::native("func", |_, _: Value| 0);
@@ -389,10 +395,7 @@ mod tests {
 
     /// Serialize/deserialize directly into/from a Function, without the Value
     /// wrapper. This takes different code paths through Serializer/Deserializer
-    #[test_case(
-        Function::user(FunctionId::INITIAL, Some("func".into()), Arc::new([]));
-        "user"
-    )]
+    #[test_case(USER_FUNCTION.clone(); "user")]
     #[test_case(
         // This will do pointer equality to ensure it's the same fn
         Function::native("func", |_, _: Value| 0);
@@ -499,20 +502,9 @@ mod tests {
         "tagged_enum struct"
     )]
     #[test_case(
-        FunctionStruct {
-            f: Function::user(
-                FunctionId::INITIAL, Some("func".into()), Arc::new([])
-            ),
-        },
-        Object::new()
-            .insert(
-                "f",
-                // This works because user functions use structural equality
-                Function::user(
-                    FunctionId::INITIAL, Some("func".into()), Arc::new([])
-                ),
-            )
-            .into();
+        FunctionStruct { f: USER_FUNCTION.clone() },
+        // This works because user functions use structural equality
+        Object::new().insert("f", USER_FUNCTION.clone()).into();
         "function_struct"
     )]
     fn external_types_round_trip<'de, T>(external: T, value: Value)

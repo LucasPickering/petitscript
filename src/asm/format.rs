@@ -20,7 +20,7 @@ use crate::{
     Program, Source,
     asm::{
         CaptureSlot, Chunk, CompiledFunction, FunctionId, Instruction,
-        InstructionKind, ModuleId,
+        InstructionKind, ModuleId, ProgramId,
     },
     ast::NodeId,
     error::Report,
@@ -139,6 +139,7 @@ pub fn parse(source: Source) -> Result<Program, AssemblyError> {
     // Assume the first module is the root
     if let Some((&root_module_id, _)) = state.modules.first() {
         Ok(Program {
+            id: ProgramId::new(),
             functions: state.functions,
             modules: state.modules,
             ast_modules: IndexMap::new(),

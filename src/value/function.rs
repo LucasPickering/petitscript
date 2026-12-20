@@ -1,6 +1,6 @@
 use crate::{
     World,
-    asm::{FunctionId, NamedValue},
+    asm::{FunctionId, NamedValue, ProgramId},
     error::RuntimeErrorKind,
     value::{FromPetit, IntoPetit, Value},
 };
@@ -13,7 +13,7 @@ use std::{
 /// A callable function
 #[derive(Clone, Debug, PartialEq)]
 pub struct Function(
-    /// Boxed to reduce the size of `Value`
+    /// Boxed to reduce the size of `Value`.
     Box<FunctionInner>,
 );
 
@@ -27,10 +27,16 @@ impl Function {
     /// "native" function that's defined in Rust.
     pub(crate) fn user(
         id: FunctionId,
+        program_id: ProgramId,
         name: Option<Arc<str>>,
         captures: Captures,
     ) -> Self {
-        Self(Box::new(FunctionInner::User { id, name, captures }))
+        Self(Box::new(FunctionInner::User {
+            id,
+            program_id,
+            name,
+            captures,
+        }))
     }
 
     /// Create a new native function
@@ -72,15 +78,18 @@ impl Function {
     ///
     /// A function's name is inferred from its declaration. Anonymous functions
     /// (those that aren't bound to an identifier at definition time) have no
-    /// name.
-    pub fn name(&self) -> Option<&str> {
+    /// name, so they receive a placeholder.
+    pub fn name(&self) -> &str {
         match self.inner() {
-            FunctionInner::User { name, .. } => name.as_deref(),
+            FunctionInner::User { name, .. } => {
+                name.as_deref().unwrap_or(Self::ANONYMOUS)
+            }
             FunctionInner::Native { name, .. }
-            | FunctionInner::Bound { name, .. } => Some(name),
+            | FunctionInner::Bound { name, .. } => name,
         }
     }
 
+    /// Get the inner function implementation
     pub(crate) fn inner(&self) -> &FunctionInner {
         &self.0
     }
@@ -108,11 +117,7 @@ impl Display for Function {
                 "native"
             }
         };
-        write!(
-            f,
-            "[Function `{}` ({kind})]",
-            self.name().unwrap_or(Self::ANONYMOUS)
-        )
+        write!(f, "[Function `{name}` ({kind})]", name = self.name())
     }
 }
 
@@ -134,6 +139,11 @@ pub(crate) enum FunctionInner {
         /// The ID corresponds to the function's compiled definition in the
         /// program's function table.
         id: FunctionId,
+        /// Program from which this function originated
+        ///
+        /// Tracking this allows the world to prevent direct invocation of user
+        /// functions from other programs.
+        program_id: ProgramId,
         /// Display name for this function
         ///
         /// `None` for anonymous functions.

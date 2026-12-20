@@ -52,7 +52,7 @@ pub struct Changed<T> {
 }
 
 impl<T> Changed<T> {
-    /// Create a new TODO with the `changed` flag **enabled**
+    /// Create a new `Changed` with the `changed` flag **enabled**
     pub fn new(value: T) -> Self {
         Self {
             value,

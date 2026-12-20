@@ -5,7 +5,7 @@ use crate::{
     asm::{
         Ast, CaptureSlot, Chunk, ChunkId, CompiledFunction, FunctionId,
         ImportModule, Instruction, InstructionKind, JumpCondition, ModuleId,
-        Reference, Slot,
+        ProgramId, Reference, Slot,
     },
     ast::{
         ArrayLiteral, ArrayPatternElement, ArrayPatternElementKind,
@@ -68,6 +68,7 @@ pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
         );
 
         Ok(Program {
+            id: compiler.program_id,
             modules,
             functions,
             // AST fields
@@ -111,6 +112,8 @@ struct Compiler<'ast> {
     ///
     /// Function IDs are global across the program, so this is shared.
     next_function_id: FunctionId,
+    /// Random ID for the program being compiled
+    program_id: ProgramId,
     /// Chunks to be compiled after the current one is done
     ///
     /// Chunks are added to the queue in the order they are referenced. For
@@ -136,6 +139,7 @@ impl<'ast> Compiler<'ast> {
             compiled: IndexMap::new(),
             errors: vec![],
             next_function_id: FunctionId::INITIAL,
+            program_id: ProgramId::new(),
             queue: VecDeque::from_iter([initial_chunk]),
         }
     }

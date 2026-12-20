@@ -664,6 +664,13 @@ impl StdError for RuntimeError {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RuntimeErrorKind {
+    /// Invoked function that originated from a different program
+    #[error("cannot invoke `{name}`; it did not originate from this program")]
+    IncorrectFunctionProgram {
+        /// Function name
+        name: String,
+    },
+
     /// Internal error in the PetitScript virtual machine
     #[error(transparent)]
     Internal(#[from] InternalError),

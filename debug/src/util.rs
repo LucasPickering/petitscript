@@ -44,6 +44,44 @@ pub fn spawn_thread(
         .unwrap();
 }
 
+/// A wrapper for a value of type `T` that tracks when the value has been
+/// changed
+pub struct Changed<T> {
+    value: T,
+    changed: bool,
+}
+
+impl<T> Changed<T> {
+    /// Create a new TODO with the `changed` flag **enabled**
+    pub fn new(value: T) -> Self {
+        Self {
+            value,
+            changed: true,
+        }
+    }
+
+    /// Get the current value
+    pub fn get(&self) -> &T {
+        &self.value
+    }
+
+    /// Set the current value and enable the `changed` flag
+    pub fn set(&mut self, value: T) {
+        self.value = value;
+        self.changed = true;
+    }
+
+    /// Has the value changed since the last reset?
+    pub fn changed(&self) -> bool {
+        self.changed
+    }
+
+    /// Set the `changed` flag to `false`
+    pub fn reset_changed(&mut self) {
+        self.changed = false;
+    }
+}
+
 /// Mutex that doesn't poison
 ///
 /// If the mutex is poisoned when `lock()` is called, just unpoison it.

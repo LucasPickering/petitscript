@@ -2,7 +2,7 @@
 
 use crate::{
     RequestError, ServerOutput,
-    util::{self, UnpoisonedMutex},
+    util::{self, Changed, UnpoisonedMutex},
 };
 use dap::{
     errors::ServerError,
@@ -58,11 +58,6 @@ pub struct Debuggee {
     /// Each breakpoint gets an ID unique in this session. This lets the
     /// developer tool modify and deleted breakpoints.
     breakpoints: HashMap<BreakpointId, Breakpoint>,
-    /// Track the most recently reported pause/continue status
-    ///
-    /// This makes it easy to detect when this changes so we can send
-    /// corresponding events to the development tool.
-    last_reported_status: Status,
     /// Next breakpoint ID to hand out
     next_breakpoint_id: BreakpointId,
     /// State that's wiped out whenever the VM unpauses
@@ -71,7 +66,10 @@ pub struct Debuggee {
     ///
     /// This is both a control mechanism *and* an indicator. Both threads read
     /// and modify this to control and reflect execution.
-    status: Status,
+    ///
+    /// The wrapper tracks when this is changed so we know when to report it
+    /// to the dev tool.
+    status: Changed<Status>,
     /// Spawned program
     vm: VirtualMachine,
 }
@@ -94,11 +92,9 @@ impl Debuggee {
         let vm = world.spawn();
         let debuggee = Debuggee {
             breakpoints: HashMap::new(),
-            // Debuggers assume the program starts running
-            last_reported_status: Status::Execute,
             next_breakpoint_id: BreakpointId(0),
             suspension: Suspension::default(),
-            status: Status::Stopped(StoppedReason::Entry),
+            status: Changed::new(Status::Stopped(StoppedReason::Entry)),
             vm,
         };
         let mutex = Arc::new(UnpoisonedMutex::new(debuggee));
@@ -209,16 +205,16 @@ impl Debuggee {
 
     /// Notify the development tool of the current execution status
     ///
-    /// If the current status is the same as the last reported status, do
-    /// nothing.
+    /// If the current status hasn't changed, do nothing.
     pub fn report_status(
         &mut self,
         output: &mut ServerOutput,
     ) -> Result<(), ServerError> {
-        if self.last_reported_status == self.status {
+        if !self.status.changed() {
             return Ok(());
         }
 
+        let status = self.status.get();
         // Wipe out suspension state whenever we're running, so it will be
         // fresh on the next pause. Resetting on run is better than resetting on
         // pause, because the VM can pause itself (via step or breakpoint), but
@@ -226,11 +222,11 @@ impl Debuggee {
         //
         // It may be possible for this to miss running states and not invalidate
         // when it should. I don't feel like working around that right now.
-        if self.status.is_running() {
+        if status.is_running() {
             self.suspension = Suspension::default();
         }
 
-        let event = match &self.status {
+        let event = match &status {
             Status::Execute | Status::ExecuteOne => {
                 Event::Continued(ContinuedEventBody {
                     thread_id: THREAD_ID,
@@ -258,7 +254,7 @@ impl Debuggee {
         };
         debug!(?event, "Sending event");
         output.send_event(event)?;
-        self.last_reported_status = self.status.clone();
+        self.status.reset_changed();
         Ok(())
     }
 
@@ -273,15 +269,15 @@ impl Debuggee {
 
             // If the VM has ended on its own, mark that in our state
             if debuggee.vm.is_terminated() {
-                debuggee.status = Status::Terminate;
+                debuggee.status.set(Status::Terminate);
             }
 
             let mut sleep = false;
-            let result = match debuggee.status {
+            let result = match debuggee.status.get() {
                 Status::Execute => debuggee.vm.execute_next(),
                 Status::ExecuteOne => {
                     let result = debuggee.vm.execute_next();
-                    debuggee.status = Status::Stopped(StoppedReason::Step);
+                    debuggee.status.set(Status::Stopped(StoppedReason::Step));
                     result
                 }
                 Status::Stopped(_) => {
@@ -295,23 +291,25 @@ impl Debuggee {
             // Runtime errors are fatal, so exit
             if let Err(error) = result {
                 error!("{error:#}");
-                debuggee.status = Status::Terminate;
+                debuggee.status.set(Status::Terminate);
                 break;
             }
 
             // Find breakpoint(s) on the current instruction
             let current = debuggee.vm.current_instruction_pointer();
-            let breakpoints = debuggee
-                .breakpoints
-                .values()
-                .filter(|bp| current == Some(bp.instruction))
-                .map(|bp| bp.id)
-                .collect::<Vec<_>>();
-            if !breakpoints.is_empty() {
-                debuggee.status =
-                    Status::Stopped(StoppedReason::Breakpoint(breakpoints));
+            if debuggee.status.get().is_running() {
+                let breakpoints = debuggee
+                    .breakpoints
+                    .values()
+                    .filter(|bp| current == Some(bp.instruction))
+                    .map(|bp| bp.id)
+                    .collect::<Vec<_>>();
+                if !breakpoints.is_empty() {
+                    debuggee.status.set(Status::Stopped(
+                        StoppedReason::Breakpoint(breakpoints),
+                    ));
+                }
             }
-
             if sleep {
                 drop(debuggee); // Release the lock first!!
                 thread::sleep(Duration::from_millis(100));
@@ -324,24 +322,24 @@ impl Debuggee {
     ///
     /// If already running, do nothing.
     fn continue_(&mut self) {
-        self.status = Status::Execute;
+        self.status.set(Status::Execute);
     }
 
     /// Execute the next instruction
     fn next(&mut self) {
-        self.status = Status::ExecuteOne;
+        self.status.set(Status::ExecuteOne);
     }
 
     /// Enable the `paused` flag
     ///
     /// If already paused, do nothing.
     fn pause(&mut self) {
-        self.status = Status::Stopped(StoppedReason::Pause);
+        self.status.set(Status::Stopped(StoppedReason::Pause));
     }
 
     /// Terminate the VM
     fn quit(&mut self) {
-        self.status = Status::Terminate;
+        self.status.set(Status::Terminate);
     }
 
     /// Step out of the current function call, discarding its stack frame

@@ -41,3 +41,28 @@ macro_rules! impl_id {
     };
 }
 pub(crate) use impl_id;
+
+/// Escape special characters in the given string
+///
+/// Each special character is a `(from, to)` pair. Each occurrence of a `from`
+/// will be replaced with `{escape}{to}`.
+///
+/// ```
+/// assert_eq!(escape("\n", '\\', &[('\n', 'n')]), "\\n");
+/// ```
+pub fn escape(s: &str, escape: char, special: &[(char, char)]) -> String {
+    let mut buf = String::with_capacity(s.len());
+    // This could be faster by pushing unescaped parts in chunks
+    for c in s.chars() {
+        if let Some(replacement) = special
+            .iter()
+            .find_map(|(from, to)| (*from == c).then_some(to))
+        {
+            buf.push(escape);
+            buf.push(*replacement);
+        } else {
+            buf.push(c);
+        }
+    }
+    buf
+}

@@ -52,31 +52,6 @@ pub trait DisplayIndent {
     fn fmt(self, ind: &mut Indenter) -> fmt::Result;
 }
 
-/// Add an extra `\` before each escapable character
-#[derive(Debug)]
-pub struct Escape<'a> {
-    s: &'a str,
-    chars: &'a [char],
-}
-
-impl<'a> Escape<'a> {
-    pub fn new(s: &'a str, chars: &'a [char]) -> Self {
-        Self { s, chars }
-    }
-}
-
-impl DisplayIndent for Escape<'_> {
-    fn fmt(self, ind: &mut Indenter) -> fmt::Result {
-        for c in self.s.chars() {
-            if self.chars.contains(&c) {
-                '\\'.fmt(ind)?;
-            }
-            c.fmt(ind)?;
-        }
-        Ok(())
-    }
-}
-
 /// Print a sequence of values separated by a delimiter
 ///
 /// Print a newline and indentation before each item. A newline will be printed

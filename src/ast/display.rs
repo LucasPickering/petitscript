@@ -16,9 +16,11 @@ use crate::{
         TemplateLiteral, TernaryConditional, UnaryOperation, UnaryOperator,
         Variable,
     },
-    util::indent::{
-        DisplayIndent, Escape, Indent, Indenter, Repeat, impl_display,
+    util::{
+        escape,
+        indent::{DisplayIndent, Indent, Indenter, Repeat, impl_display},
     },
+    value::PetitString,
 };
 use std::fmt;
 
@@ -236,12 +238,12 @@ impl DisplayIndent for &Literal {
                 };
                 s.fmt(ind)
             }
-            Literal::String(s) => {
-                // Escape characters that can't appear literally. According to
-                // MDN, these are the only ones that need it.
-                // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Numbers_and_strings#string_literals
-                ('"', Escape::new(s, &['"', '\n', '\\']), '"').fmt(ind)
-            }
+            Literal::String(s) => (
+                '"',
+                &escape(s, PetitString::ESCAPE, PetitString::SPECIAL),
+                '"',
+            )
+                .fmt(ind),
         }
     }
 }
@@ -256,7 +258,7 @@ impl DisplayIndent for &TemplateChunk {
     fn fmt(self, ind: &mut Indenter) -> fmt::Result {
         match &self.kind {
             TemplateChunkKind::Literal(literal) => {
-                Escape::new(literal, &['`']).fmt(ind)
+                escape(literal, '\\', &[('`', '`')]).fmt(ind)
             }
             // Escaping isn't needed here, the parser is smart enough to tell
             // when a backtick is part of the expression vs closing the literal
@@ -572,7 +574,10 @@ mod tests {
     #[test_case((-11).into_expr(), "-11"; "literal int")]
     #[test_case((-3.24).into_expr(), "-3.24"; "literal float")]
     #[test_case((-3.0).into_expr(), "-3"; "literal float whole")]
-    #[test_case("asdf".into_expr(), "\"asdf\""; "literal string")]
+    #[test_case("asdf".into_expr(), r#""asdf""#; "literal string")]
+    #[test_case(r"<\>".into_expr(), r#""<\\>""#; "literal string escape")]
+    #[test_case("<\n>".into_expr(), r#""<\n>""#; "literal string newline")]
+    #[test_case(r#"<"">"#.into_expr(), r#""<\"\">""#; "literal string quote")]
     #[test_case(
         ObjectLiteral::new([
             ("x", 3.into_expr()),
@@ -641,7 +646,8 @@ mod tests {
     /// There's a catch-all integration test version of this as well, in
     /// `test_display.rs`. This test holds specific cases I had to debug while
     /// testing that one.
-    #[test_case("3.0;"; "float whole")]
+    #[test_case("3.0;"; "literal float whole")]
+    #[test_case(r#""<\"\\>""#; "literal string escape")]
     #[test_case("`\\`${code}\\``"; "template escape")]
     #[test_case("function f() {}"; "function keyword")]
     #[test_case("function f(...z) {}"; "function varargs")]
@@ -654,27 +660,5 @@ mod tests {
         let reparsed = stringified.parse::<Module>().unwrap_display();
         // Node IDs should all match because the AST is parsed in the same order
         assert_eq!(parsed, reparsed, "{stringified}");
-    }
-
-    /// Test `Escape`
-    #[test_case("test", "test"; "unescaped")]
-    #[test_case(r"te\st", r"te\\st"; "escape")]
-    #[test_case(r#"te\s"t"#, r#"te\\s\"t"#; "escape multiple")]
-    fn string_escape(s: &str, expected: &str) {
-        // Helper needed to integrate with DisplayIndent
-        #[derive(Debug)]
-        struct Help<'a>(&'a str);
-
-        impl Display for Help<'_> {
-            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                let mut indenter = Indenter::new(f, "  ");
-                DisplayIndent::fmt(
-                    Escape::new(self.0, &['\\', '"']),
-                    &mut indenter,
-                )
-            }
-        }
-
-        assert_eq!(Help(s).to_string(), expected);
     }
 }

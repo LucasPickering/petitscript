@@ -1,4 +1,4 @@
-use crate::value;
+use crate::{util::escape, value};
 use std::{
     borrow::Cow,
     fmt::{self, Display},
@@ -18,6 +18,18 @@ use std::{
 pub struct PetitString(Arc<String>);
 
 impl PetitString {
+    /// Character used to escape other escapees in string literals
+    pub(crate) const ESCAPE: char = '\\';
+    /// Special characters that can't appear literally in a string
+    ///
+    /// Each character is mapped to it's replacement. The replacement will
+    /// *also* be preceded with a `\`.
+    ///
+    /// According to MDN, these are the only ones that need it.
+    /// <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Numbers_and_strings#string_literals>
+    pub(crate) const SPECIAL: &[(char, char)] =
+        &[('"', '"'), ('\n', 'n'), ('\\', '\\')];
+
     /// Extract a string slice containing the entire string
     pub fn as_str(&self) -> &str {
         &self.0
@@ -51,8 +63,7 @@ impl Deref for PetitString {
 
 impl Display for PetitString {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // TODO escape quotes
-        write!(f, "\"{}\"", self.0)
+        write!(f, "\"{}\"", escape(&self.0, Self::ESCAPE, Self::SPECIAL))
     }
 }
 
@@ -92,5 +103,22 @@ impl Add<PetitString> for PetitString {
     /// Perform string concatenation
     fn add(self, rhs: PetitString) -> Self::Output {
         (String::from(&*self.0) + &rhs).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use test_case::test_case;
+
+    /// Test string stringification
+    #[test_case(r"<\>", r#""<\\>""#; "escape backslash")]
+    #[test_case("<\n>", r#""<\n>""#; "escape newline")]
+    #[test_case(r#"<"">"#, r#""<\"\">""#; "escape quote")]
+    fn display(s: &str, expected: &str) {
+        let s = PetitString::from(s);
+        let actual = format!("{s}");
+        assert_eq!(actual, expected);
     }
 }

@@ -1,5 +1,8 @@
 //! Debug Adapter Protocol server for PetitScript
 //!
+//! This has basic step/breakpoint/inspection functionality but it is still
+//! fairly broken!
+//!
 //! <https://microsoft.github.io/debug-adapter-protocol/>
 
 mod debuggee;

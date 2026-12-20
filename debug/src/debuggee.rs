@@ -347,7 +347,9 @@ impl Debuggee {
     /// This effectively steps "back" to the location where the function was
     /// called. If at the root stack frame, do nothing.
     fn step_out(&mut self) {
-        // TODO
+        // TODO we return to the CALL but don't replace the fn/args temps
+        let _ = self.vm.pop_frame();
+        self.status.set(Status::Stopped(StoppedReason::Step));
     }
 
     /// Set some breakpoints

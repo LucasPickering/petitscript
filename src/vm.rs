@@ -135,6 +135,17 @@ impl VirtualMachine {
         self.state.is_terminated()
     }
 
+    /// Pop the current stack frame
+    ///
+    /// If the current frame is the root, terminate the VM. If already
+    /// terminated, return an error.
+    pub fn pop_frame(&mut self) -> Result<(), RuntimeError> {
+        self.state
+            .pop_stack_frame()
+            .map_err(|error| self.map_error(error))?;
+        Ok(())
+    }
+
     /// Attach context to a runtime error
     fn map_error(&self, error: RuntimeErrorKind) -> RuntimeError {
         RuntimeError {

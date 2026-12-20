@@ -2,13 +2,11 @@
 
 use crate::{
     World,
+    util::indent::{DisplayIndent, Indent, Indenter, Repeat, impl_display},
     value::{self, FromPetitArgs, Function, IntoPetitResult, Value},
 };
 use indexmap::IndexMap;
-use std::{
-    fmt::{self, Display},
-    sync::Arc,
-};
+use std::{fmt, sync::Arc};
 
 /// A reference-counted immutable key-value store
 ///
@@ -146,20 +144,18 @@ impl Object {
     }
 }
 
-impl Display for Object {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{{")?;
-        for (i, (key, value)) in self.0.iter().enumerate() {
-            if i > 0 {
-                // TODO pretty printing
-                write!(f, ", ")?;
-            }
-            write!(f, "{key}: {value}")?;
+impl DisplayIndent for &Object {
+    fn fmt(self, ind: &mut Indenter) -> fmt::Result {
+        let entries = self.iter().map(|(k, v)| (k, ": ", v));
+        if ind.formatter.alternate() {
+            ('{', Indent::new(entries, ","), '}').fmt(ind)
+        } else {
+            ('{', Repeat::new(entries, ", "), '}').fmt(ind)
         }
-        write!(f, "}}")?;
-        Ok(())
     }
 }
+
+impl_display!(Object);
 
 impl<const N: usize, T: Into<Value>> From<[(&str, T); N]> for Object {
     fn from(value: [(&str, T); N]) -> Self {
@@ -218,5 +214,46 @@ impl IntoIterator for Object {
     /// the pairs only if this has multiple active references
     fn into_iter(self) -> Self::IntoIter {
         Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use test_case::test_case;
+
+    /// Test object stringification
+    #[test_case([] as [(&str, Value); 0], "{}", false; "empty")]
+    #[test_case([("a", 1), ("b", 2)], "{a: 1, b: 2}", false; "compact")]
+    #[test_case(
+        [("a", 1), ("b", 2)],
+        "{
+  a: 1,
+  b: 2,
+}",
+        true;
+        "pretty"
+    )]
+    #[test_case(
+        [("a", Value::from(1)), ("b", [("c", 1), ("d", 2)].into())],
+        "{
+  a: 1,
+  b: {
+    c: 1,
+    d: 2,
+  },
+}",
+        true;
+        "nested pretty"
+    )]
+    fn display(object: impl Into<Object>, expected: &str, pretty: bool) {
+        let object = object.into();
+        let actual = if pretty {
+            format!("{object:#}")
+        } else {
+            format!("{object}")
+        };
+        assert_eq!(actual, expected);
     }
 }

@@ -1,4 +1,4 @@
-use crate::error::ValueError;
+use crate::{error::ValueError, util::indent::impl_display_indent};
 use std::{
     fmt::{self, Display},
     num::ParseFloatError,
@@ -44,6 +44,8 @@ impl Display for Number {
         }
     }
 }
+
+impl_display_indent!(Number);
 
 impl Neg for Number {
     type Output = Self;

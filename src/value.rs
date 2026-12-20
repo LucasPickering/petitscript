@@ -20,6 +20,7 @@ pub use string::PetitString;
 
 use crate::{
     error::{RuntimeErrorKind, ValueError},
+    util::indent::{DisplayIndent, Indenter},
     value::macros::{
         impl_value_conversions, impl_value_from, impl_value_numeric_binary_op,
     },
@@ -349,6 +350,23 @@ impl Value {
     #[must_use]
     pub fn coalesce(self, other: Self) -> Self {
         if self.is_nullish() { other } else { self }
+    }
+}
+
+impl DisplayIndent for &Value {
+    fn fmt(self, ind: &mut Indenter) -> fmt::Result {
+        match self {
+            Value::Undefined => write!(ind.formatter, "undefined"),
+            Value::Null => write!(ind.formatter, "null"),
+            Value::Boolean(b) => write!(ind.formatter, "{b}"),
+            Value::Number(number) => write!(ind.formatter, "{number}"),
+            Value::String(string) => write!(ind.formatter, "{string}"),
+            Value::Array(array) => DisplayIndent::fmt(array, ind),
+            Value::Object(object) => DisplayIndent::fmt(object, ind),
+            Value::Function(function) => write!(ind.formatter, "{function}"),
+            #[cfg(feature = "buffer")]
+            Value::Buffer(buffer) => write!(ind.formatter, "{buffer}"),
+        }
     }
 }
 

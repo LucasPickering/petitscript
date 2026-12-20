@@ -1,11 +1,10 @@
 //! Arrays and objects
 
-use crate::value::{self, Value};
-use std::{
-    fmt::{self, Display},
-    ops::Deref,
-    sync::Arc,
+use crate::{
+    util::indent::{DisplayIndent, Indent, Indenter, Repeat, impl_display},
+    value::{self, Value},
 };
+use std::{fmt, ops::Deref, sync::Arc};
 
 /// A reference-counted immutable ordered collection of values.
 ///
@@ -97,20 +96,19 @@ impl<T: Into<Value>> From<Vec<T>> for Array {
     }
 }
 
-impl Display for Array {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[")?;
-        for (i, element) in self.0.iter().enumerate() {
-            if i > 0 {
-                // TODO pretty printing
-                write!(f, ", ")?;
-            }
-            write!(f, "{element}")?;
+impl DisplayIndent for &Array {
+    fn fmt(self, ind: &mut Indenter) -> fmt::Result {
+        let elements = self.0.as_slice();
+        if ind.formatter.alternate() {
+            ('[', Indent::new(elements, ","), ']').fmt(ind)
+        } else {
+            ('[', Repeat::new(elements, ", "), ']').fmt(ind)
         }
-        write!(f, "]")?;
-        Ok(())
     }
 }
+
+// Impl Display based on DisplayIndent
+impl_display!(Array);
 
 impl<V: Into<Value>> FromIterator<V> for Array {
     fn from_iter<T: IntoIterator<Item = V>>(iter: T) -> Self {
@@ -124,5 +122,47 @@ impl IntoIterator for Array {
 
     fn into_iter(self) -> Self::IntoIter {
         Arc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use test_case::test_case;
+
+    /// Test object stringification
+    #[test_case([] as [Value; 0], "[]", false; "empty")]
+    #[test_case([1, 2, 3], "[1, 2, 3]", false; "compact")]
+    #[test_case(
+        [1, 2, 3],
+        "[
+  1,
+  2,
+  3,
+]",
+        true;
+        "pretty"
+    )]
+    #[test_case(
+        [Value::from(1), [2, 3].into()],
+        "[
+  1,
+  [
+    2,
+    3,
+  ],
+]",
+        true;
+        "nested pretty"
+    )]
+    fn display(array: impl Into<Array>, expected: &str, pretty: bool) {
+        let array = array.into();
+        let actual = if pretty {
+            format!("{array:#}")
+        } else {
+            format!("{array}")
+        };
+        assert_eq!(actual, expected);
     }
 }

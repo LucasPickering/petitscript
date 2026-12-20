@@ -8,7 +8,7 @@ use std::{borrow::Cow, fmt};
 /// implementations to track and check the indentation level so they can insert
 /// indentation as needed. [`Indent`] does the actual indentation.
 pub struct Indenter<'a, 'f> {
-    formatter: &'a mut fmt::Formatter<'f>,
+    pub formatter: &'a mut fmt::Formatter<'f>,
     /// How many levels deep we currently are in an indentation tree
     indent_level: usize,
     /// Indentation string, e.g. `"  "`
@@ -123,7 +123,7 @@ where
 /// Print a newline and subsequent indentation
 pub struct Newline;
 
-impl DisplayIndent for &Newline {
+impl DisplayIndent for Newline {
     fn fmt(self, ind: &mut Indenter) -> fmt::Result {
         // Every new line should start with indentation
         writeln!(ind.formatter)?;
@@ -137,6 +137,9 @@ impl DisplayIndent for &Newline {
 ///
 /// By default, the delimiter is *not* emitted after the last element. Call
 /// [`Repeat::with_trailing`] to emit it.
+///
+/// If each item should be on its own line with indentation, use [`Indent`]
+/// instead.
 pub struct Repeat<'a, I> {
     items: I,
     delimiter: &'a str,
@@ -289,13 +292,17 @@ where
 /// Implement [`DisplayIndent`] as a passthrough to [`Display`]
 macro_rules! impl_display_indent {
     ($type:ty) => {
-        impl DisplayIndent for $type {
-            fn fmt(self, ind: &mut Indenter) -> fmt::Result {
+        impl $crate::util::indent::DisplayIndent for $type {
+            fn fmt(
+                self,
+                ind: &mut $crate::util::indent::Indenter,
+            ) -> fmt::Result {
                 write!(ind.formatter, "{self}")
             }
         }
     };
 }
+pub(crate) use impl_display_indent;
 
 impl_display_indent!(bool);
 impl_display_indent!(char);

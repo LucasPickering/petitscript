@@ -244,7 +244,13 @@ impl Debuggee {
                 preserve_focus_hint: None,
                 text: None,
                 all_threads_stopped: Some(true),
-                hit_breakpoint_ids: None, // TODO grab from reason
+                hit_breakpoint_ids: if let StoppedReason::Breakpoint(ids) =
+                    reason
+                {
+                    Some(ids.iter().map(|id| id.0.into()).collect())
+                } else {
+                    None
+                },
             }),
             Status::Terminate => {
                 Event::Exited(ExitedEventBody { exit_code: 0 })

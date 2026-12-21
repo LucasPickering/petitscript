@@ -9,8 +9,8 @@
 //! attached to Rust programs. It serves a related role to [Lua](https://www.lua.org/),
 //! [Rhai](https://docs.rs/rhai/latest/rhai/), and others. **However**,
 //! PetitScript is more specifically designed for app configuration. The
-//! [immutable semantics](#immutability) are meant to force declarative code
-//! that is easy to read and reason about.
+//! [immutable semantics](TODO) force declarative code that is easy to read and
+//! reason about.
 //!
 //! The primary advantage of PS over other scripting languages is the
 //! familiarity of its syntax and semantics. Most people already know
@@ -39,29 +39,6 @@
 //! - Object methods
 //! - Try/catch
 //! - Async
-//!
-//! # Immutability
-//!
-//! All values and bindings are immutable. `const` is the only way to declare
-//! an assignment, and object/array fields can not be assigned to. This makes
-//! PetitScript code easy to read and reason about. It forces data to be
-//! constructed declaratively, rather than imperatively. For example:
-//!
-//! ```js
-//! // Illegal! Wrong!!
-//! const o = {};
-//! o.a = 1;
-//! o.b = 2;
-//! // Good!
-//! const o = {a: 1, b: 2};
-//! ```
-//!
-//! Without mutability, loops have minimal value. Therefore, they don't exist in
-//! PetitScript. Instead, using [iterator methods](TODO) and
-//! [recursion](#recursion). In addition, immutability makes the memory model in
-//! Rust must simpler. Every non-primitive value is reference-counted via
-//! [`Arc`], allowing it to be cheaply cloned and shared, even [across
-//! threads](#multithreading).
 //!
 //! # Usage
 //!
@@ -212,10 +189,6 @@
 //! // The function MUST be invoked in the world that produced it
 //! assert_eq!(world.call(f, [4]).unwrap(), 8.into());
 //! ```
-//!
-//! ## Recursion
-//!
-//! TODO
 //!
 //! ## Multithreading
 //!

@@ -10,7 +10,8 @@ A minimal and embeddable _subset_ of JavaScript. PetitScript is in very early de
 
 PetitScript is a minimal (let me say that again: minimal!) subset of JavaScript targeting simple applications such as dynamic configuration and embedded scripts. PS aims to fill a similar niche as [KDL](https://kdl.dev/), [KCL](https://github.com/kcl-lang/kcl), [Nickel](https://nickel-lang.org/), [HCL](https://github.com/hashicorp/hcl), and others with one distinct advantage: you already know it. No new syntax, no new semantics. It's JavaScript, but without the thorns. Or the flowers. Or the leaves. But the branches are still there, and by golly are they familiar. Some key features of PetitScript are:
 
-- Strict subset of JavaScript. If it runs in PS, it runs on Node. See the [Compatibility Guarantee](#compatibility-guarantee)
+- Embeddable runtime. Similar to [Lua](https://www.lua.org/), PS is not meant to run as a standlone interpreter. The runtime is provided and managed by a parent app.
+- Strict subset of JavaScript. If it runs in PS, it (probably) runs the same on Node. See the [Compatibility "Guarantee"](#compatibility-guarantee)
 - Purely immutable semantics
 - Functional paradigms. It's hard to be imperative without mutability!
 - Full compatibility with JavaScript tooling. Keep using Prettier!
@@ -37,7 +38,7 @@ PetitScript is a turtle. You feed it once a week and then forget about it. It _w
 
 Seriously, PetitScript is not a general purpose programming language. Don't try to build a full app on it. It's only for embedding within another language.
 
-### Benefits & Motivation
+## Benefits & Motivation
 
 I wrote PetitScript because I didn't find any existing embedded languages in Rust that solved my problems. There are the JS solutions (QuickJS, Boa, Rustyscript), the imperative solutions (Lua, Rune, Rhai, etc.), and the declarative configuration solutions (KDL, KCL, HCL, etc.). None of these satisfied all my needs:
 
@@ -50,7 +51,7 @@ I wrote PetitScript because I didn't find any existing embedded languages in Rus
 
 Specifically, I designed this language and library to be the configuration language for [Slumber](https://github.com/LucasPickering/slumber/), my terminal-based HTTP client.
 
-## Compatibility Guarantee
+## Compatibility "Guarantee"
 
 _Or your money back!!_
 

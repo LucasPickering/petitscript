@@ -258,6 +258,7 @@ impl Node for Statement {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum StatementKind {
+    // If you add to this, update the book
     /// Do nothing
     Empty,
     /// Collection of statements to be executed sequentially: `{...}`
@@ -594,6 +595,7 @@ impl Node for Expression {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ExpressionKind {
+    // If you add to this, update the book
     /// Parenthetical grouping
     Parenthesized(Box<Expression>),
     /// Primitive and complex type literals
@@ -910,6 +912,7 @@ impl Node for UnaryOperation {
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 #[non_exhaustive]
 pub enum UnaryOperator {
+    // If you add to this, update the book
     /// `!`: Boolean negation
     BooleanNot,
     /// `+`: Arithmetic plusification. This is essentially a cast to number
@@ -951,6 +954,7 @@ impl Node for BinaryOperation {
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 #[non_exhaustive]
 pub enum BinaryOperator {
+    // If you add to this, update the book
     /// `+`
     Add,
     /// `-`

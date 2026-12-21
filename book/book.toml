@@ -1,0 +1,11 @@
+[book]
+authors = ["Lucas Pickering"]
+description = "Minimal embeddable JavaScript-like interpreted language"
+language = "en"
+title = "PetitScript"
+
+[output.html]
+default-theme = "dark"
+edit-url-template = "https://github.com/LucasPickering/slumber/edit/master/docs/{path}"
+git-repository-url = "https://github.com/LucasPickering/slumber"
+preferred-dark-theme = "coal"

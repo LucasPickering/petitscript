@@ -1,0 +1,48 @@
+name: Web
+
+# We're going to push to the gh-pages branch, so we need that permission
+permissions:
+  contents: write
+
+on:
+  pull_request:
+
+  # Deploy website when release is published
+  push:
+    tags:
+      - "**[0-9]+.[0-9]+.[0-9]+*"
+
+  # Run manually
+  workflow_dispatch:
+
+jobs:
+  web:
+    name: Build and deploy site and docs
+    runs-on: ubuntu-latest
+    steps:
+      # Setup
+      - uses: actions/checkout@v7
+
+      - name: Install tools
+        uses: jdx/mise-action@v5
+
+      - name: Build site
+        run: mise run book
+
+      - name: Check HTML for broken internal links
+        uses: untitaker/hyperlink@0.2.0
+        with:
+          args: ./book/book --sources book/src/ --check-anchors
+
+      - name: Deploy to Github Pages
+        uses: JamesIves/github-pages-deploy-action@v4.6.8
+        # Deploy only on main or push event (tag releases). For tag pushes,
+        # the ref isn't set to main even though the tag is always on the
+        # main branch
+        if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'push' }}
+        with:
+          branch: gh-pages
+          # Gotta tell the action where to find mdbook's output
+          folder: book/book
+          token: ${{ secrets.GITHUB_TOKEN }}
+          single-commit: true

@@ -9,8 +9,8 @@
 //! attached to Rust programs. It serves a related role to [Lua](https://www.lua.org/),
 //! [Rhai](https://docs.rs/rhai/latest/rhai/), and others. **However**,
 //! PetitScript is more specifically designed for app configuration. The
-//! [immutable semantics](TODO) force declarative code that is easy to read and
-//! reason about.
+//! [immutable semantics](https://petitscript.lucaspickering.me/language_tour.html#immutability)
+//! force declarative code that is easy to read and reason about.
 //!
 //! The primary advantage of PS over other scripting languages is the
 //! familiarity of its syntax and semantics. Most people already know

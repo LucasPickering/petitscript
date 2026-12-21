@@ -123,7 +123,7 @@ impl Environment {
         })
     }
 
-    /// Get an environment with the [PetitScript standard library](TODO)
+    /// Get an environment with the [PetitScript standard library](https://petitscript.lucaspickering.me/stdlib.html)
     ///
     /// The standard library environment is cached such that only the first call
     /// to this will create a new environment. Subsequent calls will share that

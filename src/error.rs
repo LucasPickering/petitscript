@@ -504,16 +504,18 @@ impl Display for Unsupported {
             }
             Self::Jsx => ("JSX", Some("this isn't React..."), None),
             Self::Label => ("label", None, None),
-            Self::Loop => {
-                ("loop", Some("use recursion instead"), Some("#recursion"))
-            }
+            Self::Loop => (
+                "loop",
+                Some("use recursion instead"),
+                Some("/language_tour.html#recursion"),
+            ),
             Self::LooseEquality => {
                 ("`==`/`!=`", Some("use `===` or `!==` instead"), None)
             }
             Self::Mutation => (
                 "`let`/`var`",
                 Some("mutable bindings are not supported, use `const` instead"),
-                Some("#immutability"),
+                Some("/language_tour.html#immutability"),
             ),
             Self::NamespaceImport => (
                 "`import *`",
@@ -558,7 +560,7 @@ impl Display for Unsupported {
         };
         let help =
             help.unwrap_or("this feature is not supported in PetitScript");
-        let link = link.map(doc_link).unwrap_or_default();
+        let link = link.map(book_link).unwrap_or_default();
         write!(f, "unsupported: {name}; {help} {link}")
     }
 }
@@ -971,8 +973,7 @@ pub trait Report: StdError {
 #[cfg(all(feature = "report", test))]
 static_assertions::assert_obj_safe!(Report);
 
-/// Link to a page on docs.rs
-fn doc_link(path: &str) -> String {
-    const VERSION: &str = env!("CARGO_PKG_VERSION");
-    format!("https://docs.rs/petitscript/{VERSION}/petitscript/{path}")
+/// Link to a page on the PS book
+fn book_link(path: &str) -> String {
+    format!("https://petitscript.lucaspickering.me/{path}")
 }

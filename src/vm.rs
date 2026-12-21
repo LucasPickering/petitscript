@@ -38,184 +38,6 @@ use std::{collections::HashMap, vec::Drain};
 ///
 /// The virtual machine will never panic. Any unexpected state in the VM caused
 /// by a logic bug or invalid program will result in an [`InternalError`].
-#[derive(Debug)]
-pub struct VirtualMachine {
-    /// Mutable VM state
-    state: VirtualMachineState,
-    /// Immutable program and app data
-    world: World,
-}
-
-impl VirtualMachine {
-    /// Create a new uninitialized VM
-    pub(crate) fn new(world: World) -> VirtualMachine {
-        Self {
-            state: VirtualMachineState::new(),
-            world,
-        }
-    }
-
-    /// Spawn a new virtual machine to execute the program's root module
-    pub(crate) fn module(world: World) -> Self {
-        let mut vm = Self::new(world);
-        // Prime it with the root module
-        let root_module_id = vm.world.program().root_module_id();
-        vm.state.push_stack_frame(root_module_id.into(), None);
-        vm
-    }
-
-    /// Execute the VM from the root module entrypoint to completion
-    ///
-    /// Return the exports from the root module.
-    pub(crate) fn run(mut self) -> Result<Exports, RuntimeError> {
-        self.execute_all()?;
-        let exports = self
-            .state
-            .exports
-            .remove(&self.world.program().root_module_id())
-            .unwrap_or_default();
-        Ok(exports)
-    }
-
-    /// Call the given function in a new VM
-    ///
-    /// Return the function's return value. This requires that the function was
-    /// created in the given world.
-    pub(crate) fn call(
-        world: World,
-        function: Function,
-        arguments: Vec<Value>,
-    ) -> Result<Value, RuntimeError> {
-        let mut vm = Self::new(world);
-
-        // Prime the VM for this function call
-        vm.state.push_temp(arguments.into());
-        vm.state.push_temp(function.into());
-
-        vm.state
-            .call(&vm.world)
-            .map_err(|error| vm.map_error(error))?;
-        vm.execute_all()?;
-        // Return value is sitting on the temp stack
-        vm.state.pop_temp().map_err(|error| vm.map_error(error))
-    }
-
-    /// Execute to termination
-    ///
-    /// If the VM has already terminated, do nothing.
-    pub fn execute_all(&mut self) -> Result<(), RuntimeError> {
-        while !self.is_terminated() {
-            self.execute_next()?;
-        }
-        Ok(())
-    }
-
-    /// Execute the next instruction
-    ///
-    /// # Errors
-    ///
-    /// Return an error if the VM is already terminated or the instruction
-    /// fails.
-    pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
-        let world = &self.world;
-        self.state
-            .execute_next(world)
-            .map_err(|error| self.map_error(error))
-            .inspect_err(|_| {
-                // Clear the call stack to force termination
-                self.state.call_stack.clear();
-            })
-    }
-
-    /// Has the VM stopped running?
-    ///
-    /// This could be caused by hitting the end of the program or hitting an
-    /// error. Once this is `true`, subsequent executions will do nothing.
-    pub fn is_terminated(&self) -> bool {
-        self.state.is_terminated()
-    }
-
-    /// Pop the current stack frame
-    ///
-    /// If the current frame is the root, terminate the VM. If already
-    /// terminated, return an error.
-    pub fn pop_frame(&mut self) -> Result<(), RuntimeError> {
-        self.state
-            .pop_stack_frame()
-            .map_err(|error| self.map_error(error))?;
-        Ok(())
-    }
-
-    /// Attach context to a runtime error
-    fn map_error(&self, error: RuntimeErrorKind) -> RuntimeError {
-        RuntimeError {
-            error,
-            sources: self.world.program().sources().clone(),
-            trace: self.state.stack_trace(&self.world),
-        }
-    }
-}
-
-#[cfg(feature = "unstable-debug")]
-impl VirtualMachine {
-    /// Get a pointer to the *next* instruction to execute
-    ///
-    /// Return `None` if the VM is terminated.
-    pub fn current_instruction_pointer(&self) -> Option<InstructionPointer> {
-        let frame = self.state.active_frame().ok()?;
-        Some(frame.instruction_pointer)
-    }
-
-    /// Get captured values for a function frame
-    ///
-    /// Return `None` if the frame doesn't exist or belongs to a module.
-    pub fn frame_captures(&self, frame_index: usize) -> Option<&[NamedValue]> {
-        let VirtualMachineState { call_stack, .. } = &self.state;
-        let frame = call_stack.get(frame_index)?;
-        frame.captures.as_deref()
-    }
-
-    /// Get all locals in a specific stack frame
-    ///
-    /// Locals include function arguments.
-    pub fn frame_locals(&self, frame_index: usize) -> &[NamedValue] {
-        let VirtualMachineState {
-            call_stack,
-            local_stack: value_stack,
-            ..
-        } = &self.state;
-        let Some(frame) = call_stack.get(frame_index) else {
-            return &[];
-        };
-        // Our end is the start of the next frame
-        let end_index = call_stack
-            .get(frame_index + 1)
-            .map(|frame| frame.local_start)
-            .unwrap_or(value_stack.len());
-
-        value_stack.get(frame.local_start..end_index).unwrap_or(&[])
-    }
-
-    /// Get the entire stack of temporaries
-    pub fn temps(&self) -> &[Value] {
-        &self.state.temp_stack
-    }
-
-    /// Build a stack trace to the current program location
-    pub fn stack_trace(&self) -> StackTrace {
-        self.state.stack_trace(&self.world)
-    }
-
-    /// Get a reference to the [`World`] that spawned this VM
-    pub fn world(&self) -> &World {
-        &self.world
-    }
-}
-
-/// The mutable part of [`VirtualMachine`]
-///
-/// This has to be separated out to detach the lifetime of the `World` from the
-/// mutable state. This would be unnecessary with partial method borrows.
 ///
 /// This machine uses two different stacks:
 /// - The call stack tracks which modules and functions have been invoked
@@ -225,7 +47,10 @@ impl VirtualMachine {
 /// are values that are used for instruction input/output but do not correspond
 /// to names declared by the user
 #[derive(Debug)]
-struct VirtualMachineState {
+pub struct VirtualMachine<'w> {
+    /// Immutable program and app data
+    world: &'w World,
+
     /// Function/module call stack
     ///
     /// Modules are treated the same as functions. Their root module code runs
@@ -285,9 +110,11 @@ struct VirtualMachineState {
     temp_stack: Vec<Value>,
 }
 
-impl VirtualMachineState {
-    fn new() -> Self {
+impl<'w> VirtualMachine<'w> {
+    /// Create a new uninitialized VM
+    pub(crate) fn new(world: &'w World) -> Self {
         Self {
+            world,
             call_stack: vec![],
             exports: HashMap::new(),
             // I picked some arbitrary defaults
@@ -296,20 +123,82 @@ impl VirtualMachineState {
         }
     }
 
-    /// Execute the instruction under the program counter
+    /// Spawn a new virtual machine to execute the program's root module
+    pub(crate) fn module(world: &'w World) -> Self {
+        let mut vm = Self::new(world);
+        // Prime it with the root module
+        let root_module_id = vm.world.program().root_module_id();
+        vm.push_stack_frame(root_module_id.into(), None);
+        vm
+    }
+
+    /// Execute the VM from the root module entrypoint to completion
     ///
-    /// This will automatically advance the program counter. If the program has
-    /// already terminated, do nothing.
-    fn execute_next(&mut self, world: &World) -> RuntimeResult<()> {
+    /// Return the exports from the root module.
+    pub(crate) fn run(mut self) -> Result<Exports, RuntimeError> {
+        self.execute_all()?;
+        let exports = self
+            .exports
+            .remove(&self.world.program().root_module_id())
+            .unwrap_or_default();
+        Ok(exports)
+    }
+
+    /// Call the given function in a new VM
+    ///
+    /// Return the function's return value. This requires that the function was
+    /// created in the given world.
+    pub(crate) fn call(
+        world: &'w World,
+        function: Function,
+        arguments: Vec<Value>,
+    ) -> Result<Value, RuntimeError> {
+        let mut vm = Self::new(world);
+
+        // Prime the VM for this function call
+        vm.push_temp(arguments.into());
+        vm.push_temp(function.into());
+
+        vm.call_init().map_err(|error| vm.map_error(error))?;
+        vm.execute_all()?;
+        // Return value is sitting on the temp stack
+        vm.pop_temp().map_err(|error| vm.map_error(error))
+    }
+
+    /// Execute to termination
+    ///
+    /// If the VM has already terminated, do nothing.
+    pub fn execute_all(&mut self) -> Result<(), RuntimeError> {
+        while !self.is_terminated() {
+            self.execute_next()?;
+        }
+        Ok(())
+    }
+
+    /// Execute the next instruction
+    ///
+    /// # Errors
+    ///
+    /// Return an error if the VM is already terminated or the instruction
+    /// fails.
+    pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
+        self.execute_next_inner()
+            .map_err(|error| self.map_error(error))
+            // Terminate when hitting an error
+            .inspect_err(|_| self.call_stack.clear())
+    }
+
+    /// Helper to execute the next instruction
+    ///
+    /// This is basically just a `try` block.
+    fn execute_next_inner(&mut self) -> RuntimeResult<()> {
         let old_pc = self.active_frame()?.instruction_pointer;
-        let Some(instruction) = world.program().instruction(old_pc) else {
+        let Some(instruction) = self.world.program().instruction(old_pc) else {
             // Program is terminated
             return Ok(());
         };
 
-        // This is the only fallible chunk in here, which allows the error
-        // handling to be unitary.
-        self.execute_one(world, instruction)?;
+        self.execute_one(instruction)?;
 
         // If the PC wasn't modified (i.e. it wasn't a jump), advance it
         // automatically
@@ -324,11 +213,8 @@ impl VirtualMachineState {
         }
 
         // If we hit the end of the chunk, return
-        if world
-            .program()
-            .instruction(frame.instruction_pointer)
-            .is_none()
-        {
+        let ip = frame.instruction_pointer;
+        if self.world.program().instruction(ip).is_none() {
             // Close out the current chunk
             let frame = self.pop_stack_frame()?;
             // If this was a function, the caller expects a return value
@@ -346,20 +232,64 @@ impl VirtualMachineState {
         Ok(())
     }
 
+    /// Has the VM stopped running?
+    ///
+    /// This could be caused by hitting the end of the program or hitting an
+    /// error. Once this is `true`, subsequent executions will do nothing.
+    pub fn is_terminated(&self) -> bool {
+        self.call_stack.is_empty()
+    }
+
+    /// Pop the current stack frame
+    ///
+    /// If the current frame is the root, terminate the VM. If already
+    /// terminated, return an error.
+    pub fn pop_frame(&mut self) -> Result<(), RuntimeError> {
+        self.pop_stack_frame()
+            .map_err(|error| self.map_error(error))?;
+        Ok(())
+    }
+
+    /// Build a stack trace to the current program location
+    pub fn stack_trace(&self) -> StackTrace {
+        let program = self.world.program();
+        let spans = program.spans();
+        let frames = self
+            .call_stack
+            .iter()
+            .enumerate()
+            .map(|(index, frame)| {
+                let ip = frame.instruction_pointer;
+                let name = match ip.chunk {
+                    ChunkId::Module(_) => "<module>".into(),
+                    ChunkId::Function(id) => {
+                        let function = program.function(id);
+                        function.name().into()
+                    }
+                };
+                let instruction = program.instruction(ip);
+                let location = instruction
+                    .and_then(|instruction| spans.get(instruction.source_node));
+                StackTraceFrame {
+                    index,
+                    location,
+                    name,
+                }
+            })
+            .collect();
+        StackTrace::new(frames)
+    }
+
     /// Execute the given instruction
     ///
     /// This does *not* do any of the PC manipulation. It just runs the
     /// instruction.
-    fn execute_one(
-        &mut self,
-        world: &World,
-        instruction: &Instruction,
-    ) -> RuntimeResult<()> {
+    fn execute_one(&mut self, instruction: &Instruction) -> RuntimeResult<()> {
         match &instruction.kind {
             InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator)?;
             }
-            InstructionKind::Call => self.call(world)?,
+            InstructionKind::Call => self.call_init()?,
             InstructionKind::Declare(identifier) => {
                 self.declare(identifier.clone())?;
             }
@@ -376,7 +306,7 @@ impl VirtualMachineState {
                 default,
                 module,
                 names,
-            } => self.import(world, module, *default, names)?,
+            } => self.import(module, *default, names)?,
             InstructionKind::Jump {
                 condition,
                 offset,
@@ -395,10 +325,10 @@ impl VirtualMachineState {
                 self.pop_temp()?;
             }
             InstructionKind::Property { optional } => {
-                self.property(world, *optional)?;
+                self.property(*optional)?;
             }
             InstructionKind::PushFunction(function_id) => {
-                let function = self.function(world, *function_id)?;
+                let function = self.function(*function_id)?;
                 self.push_temp(function.into());
             }
             InstructionKind::PushLiteral(literal) => {
@@ -412,7 +342,7 @@ impl VirtualMachineState {
                 self.push_temp(value);
             }
             InstructionKind::PushReference(reference) => {
-                let value = self.reference(world, reference)?.clone();
+                let value = self.reference(reference)?.clone();
                 self.push_temp(value);
             }
             InstructionKind::Return => self.return_()?,
@@ -499,10 +429,10 @@ impl VirtualMachineState {
     ///
     /// This pops the function and arguments off the temp stack. If it's a user
     /// function, this will push a stack frame to jump to that function. This
-    /// will not actually execute the body of that function! If it's a native
-    /// function, just call it. Either way, the return value will be in the
+    /// will not actually execute the body of that function! **If it's a native
+    /// function, just call it.** Either way, the return value will be in the
     /// active place after the call.
-    fn call(&mut self, world: &World) -> RuntimeResult<()> {
+    fn call_init(&mut self) -> RuntimeResult<()> {
         let function = self.pop_temp()?.try_into_function()?;
         let arguments = self.pop_temp()?.try_into_array()?.into_vec();
         match function.inner() {
@@ -513,14 +443,15 @@ impl VirtualMachineState {
                 ..
             } => {
                 // If the function isn't from this program, that sucks!!
-                if *program_id != world.program().id() {
+                let program = self.world.program();
+                if *program_id != program.id() {
                     return Err(RuntimeErrorKind::IncorrectFunctionProgram {
                         name: function.name().to_owned(),
                     });
                 }
 
                 // Push a stack frame and unpack the args into it
-                let function = world.program().function(*id);
+                let function = program.function(*id);
                 self.push_stack_frame(
                     function.id.into(),
                     Some(captures.clone()),
@@ -532,7 +463,7 @@ impl VirtualMachineState {
             // wrapper to attach the function name for context
             FunctionInner::Native { function, name } => {
                 let return_value = function
-                    .call(world, arguments)
+                    .call(self.world, arguments)
                     .map_err(|error| error.with_native_fn(name.to_string()))?;
                 self.push_temp(return_value);
             }
@@ -542,7 +473,7 @@ impl VirtualMachineState {
                 name,
             } => {
                 let return_value = function
-                    .call(world, Value::clone(receiver), arguments)
+                    .call(self.world, Value::clone(receiver), arguments)
                     .map_err(|error| error.with_native_fn(name.to_string()))?;
                 self.push_temp(return_value);
             }
@@ -606,12 +537,9 @@ impl VirtualMachineState {
     }
 
     /// Build a function object for a user function
-    fn function(
-        &self,
-        world: &World,
-        function_id: FunctionId,
-    ) -> RuntimeResult<Function> {
-        let function = world.program().function(function_id);
+    fn function(&self, function_id: FunctionId) -> RuntimeResult<Function> {
+        let program = self.world.program();
+        let function = program.function(function_id);
         let name = function.name.as_ref().map(|name| name.clone().into());
 
         // Close over each captured name. Each captured name is in an ancestor
@@ -636,12 +564,7 @@ impl VirtualMachineState {
             })
             .collect::<RuntimeResult<_>>()?;
 
-        Ok(Function::user(
-            function_id,
-            world.program().id(),
-            name,
-            captures,
-        ))
+        Ok(Function::user(function_id, program.id(), name, captures))
     }
 
     /// Look up a global value by its identifier
@@ -649,12 +572,8 @@ impl VirtualMachineState {
     /// ## Errors
     ///
     /// Return an error if the identifier is not bound by the engine.
-    fn global<'world>(
-        &self,
-        world: &'world World,
-        identifier: &Identifier,
-    ) -> RuntimeResult<&'world Value> {
-        world.environment().global(identifier).ok_or_else(|| {
+    fn global(&self, identifier: &Identifier) -> RuntimeResult<&'w Value> {
+        self.world.environment().global(identifier).ok_or_else(|| {
             RuntimeErrorKind::UnboundReference {
                 identifier: identifier.clone(),
             }
@@ -668,7 +587,6 @@ impl VirtualMachineState {
     /// instruction. See [`InstructionKind::Import`] to explain the params.
     fn import(
         &mut self,
-        world: &World,
         module: &ImportModule,
         default: bool,
         names: &[Identifier],
@@ -682,7 +600,7 @@ impl VirtualMachineState {
                 })?
             }
             ImportModule::Native(name) => {
-                world.environment().module(name).ok_or_else(|| {
+                self.world.environment().module(name).ok_or_else(|| {
                     RuntimeErrorKind::UnknownModule { name: name.clone() }
                 })?
             }
@@ -709,14 +627,6 @@ impl VirtualMachineState {
         self.temp_stack.extend(values);
 
         Ok(())
-    }
-
-    /// Has the VM stopped running?
-    ///
-    /// This could be caused by hitting the end of the program or hitting an
-    /// error.
-    fn is_terminated(&self) -> bool {
-        self.call_stack.is_empty()
     }
 
     /// Jump a fixed number of instructions backward/forward
@@ -778,6 +688,15 @@ impl VirtualMachineState {
                 ))
             })?;
         Ok(local)
+    }
+
+    /// Attach context to a runtime error
+    fn map_error(&self, error: RuntimeErrorKind) -> RuntimeError {
+        RuntimeError {
+            error,
+            sources: self.world.program().sources().clone(),
+            trace: self.stack_trace(),
+        }
     }
 
     /// Pop a fixed number of values off the top of the stack and collect them
@@ -915,7 +834,7 @@ impl VirtualMachineState {
     /// The property is the active value, the target is the value below that.
     /// Both will be popped, and the accessed value is pushed to the active
     /// slot.
-    fn property(&mut self, world: &World, optional: bool) -> RuntimeResult<()> {
+    fn property(&mut self, optional: bool) -> RuntimeResult<()> {
         let property = self.pop_temp()?;
         let target = self.pop_temp()?;
 
@@ -960,7 +879,7 @@ impl VirtualMachineState {
                 // prototype so we can bail out
                 let name = property.as_str()?;
                 let function =
-                    world.environment().prototype(target.type_(), name)?;
+                    self.world.environment().prototype(target.type_(), name)?;
                 Some(Function::bound(name, function.clone(), target).into())
             })
             .unwrap_or_default();
@@ -996,7 +915,6 @@ impl VirtualMachineState {
     /// Resolve a reference to a value
     fn reference<'a>(
         &'a mut self,
-        world: &'a World,
         reference: &Reference,
     ) -> RuntimeResult<&'a Value> {
         match reference {
@@ -1011,7 +929,7 @@ impl VirtualMachineState {
                 })?;
                 Ok(&named.value)
             }
-            Reference::Global(identifier) => self.global(world, identifier),
+            Reference::Global(identifier) => self.global(identifier),
             Reference::Local(slot) => {
                 let local = self.local(self.active_frame()?, *slot)?;
                 Ok(&local.value)
@@ -1040,36 +958,6 @@ impl VirtualMachineState {
         }
 
         Ok(())
-    }
-
-    /// Build a stack trace to the current program location
-    fn stack_trace(&self, world: &World) -> StackTrace {
-        let program = world.program();
-        let spans = program.spans();
-        let frames = self
-            .call_stack
-            .iter()
-            .enumerate()
-            .map(|(index, frame)| {
-                let ip = frame.instruction_pointer;
-                let name = match ip.chunk {
-                    ChunkId::Module(_) => "<module>".into(),
-                    ChunkId::Function(id) => {
-                        let function = program.function(id);
-                        function.name().into()
-                    }
-                };
-                let instruction = program.instruction(ip);
-                let location = instruction
-                    .and_then(|instruction| spans.get(instruction.source_node));
-                StackTraceFrame {
-                    index,
-                    location,
-                    name,
-                }
-            })
-            .collect();
-        StackTrace::new(frames)
     }
 
     /// Apply a binary operator to the top value
@@ -1152,6 +1040,54 @@ impl VirtualMachineState {
         self.temp_stack.extend(values.into_iter().rev());
 
         Ok(())
+    }
+}
+
+#[cfg(feature = "unstable-debug")]
+impl VirtualMachine<'_> {
+    /// Get a pointer to the *next* instruction to execute
+    ///
+    /// Return `None` if the VM is terminated.
+    pub fn current_instruction_pointer(&self) -> Option<InstructionPointer> {
+        let frame = self.active_frame().ok()?;
+        Some(frame.instruction_pointer)
+    }
+
+    /// Get captured values for a function frame
+    ///
+    /// Return `None` if the frame doesn't exist or belongs to a module.
+    pub fn frame_captures(&self, frame_index: usize) -> Option<&[NamedValue]> {
+        let frame = self.call_stack.get(frame_index)?;
+        frame.captures.as_deref()
+    }
+
+    /// Get all locals in a specific stack frame
+    ///
+    /// Locals include function arguments.
+    pub fn frame_locals(&self, frame_index: usize) -> &[NamedValue] {
+        let Some(frame) = self.call_stack.get(frame_index) else {
+            return &[];
+        };
+        // Our end is the start of the next frame
+        let end_index = self
+            .call_stack
+            .get(frame_index + 1)
+            .map(|frame| frame.local_start)
+            .unwrap_or(self.local_stack.len());
+
+        self.local_stack
+            .get(frame.local_start..end_index)
+            .unwrap_or(&[])
+    }
+
+    /// Get the entire stack of temporaries
+    pub fn temps(&self) -> &[Value] {
+        &self.temp_stack
+    }
+
+    /// Get a reference to the [`World`] that spawned this VM
+    pub fn world(&self) -> &World {
+        self.world
     }
 }
 

@@ -94,8 +94,8 @@ impl World {
     }
 
     /// Spawn a new [`VirtualMachine`] to execute this program
-    pub fn spawn(&self) -> VirtualMachine {
-        VirtualMachine::module(self.clone())
+    pub fn spawn(&self) -> VirtualMachine<'_> {
+        VirtualMachine::module(self)
     }
 
     /// Execute the loaded program and return its exported values
@@ -128,7 +128,7 @@ impl World {
         arguments: impl IntoIterator<Item = impl Into<Value>>,
     ) -> Result<Value, RuntimeError> {
         let arguments: Vec<_> = arguments.into_iter().map(Into::into).collect();
-        VirtualMachine::call(self.clone(), function, arguments)
+        VirtualMachine::call(self, function, arguments)
     }
 }
 

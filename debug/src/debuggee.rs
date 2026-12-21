@@ -27,6 +27,7 @@ use petitscript::{
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{Arc, LazyLock},
     thread,
     time::Duration,
@@ -71,7 +72,15 @@ pub struct Debuggee {
     /// to the dev tool.
     status: Changed<Status>,
     /// Spawned program
-    vm: VirtualMachine,
+    vm: VirtualMachine<'static>,
+    /// World from which the VM was spawned
+    ///
+    /// `Pin` is needed to convince the compiler that the `World` doesn't move
+    /// while `vm` holds a reference to it.
+    ///
+    /// This has to be **after** `vm` so that `vm` gets dropped first. This
+    /// keeps the reference alive through the drop.
+    _world: Pin<Box<World>>,
 }
 
 impl Debuggee {
@@ -88,14 +97,26 @@ impl Debuggee {
             })
             .inspect_err(|error| error!(%error, "Error parsing program"))?;
         info!("Parsed program");
+
+        // Pin the world so we can do a self-reference. The unsafe
         let world = World::with_env(ENV.clone(), program);
-        let vm = world.spawn();
+        let world = Box::pin(world);
+        #[expect(
+            unsafe_code,
+            reason = "Self-reference is safe because the world is pinned and \
+            stays alive as long as the VM"
+        )]
+        let world_ref: &'static World =
+            unsafe { &*std::ptr::from_ref::<World>(world.as_ref().get_ref()) };
+
+        let vm = world_ref.spawn();
         let debuggee = Debuggee {
             breakpoints: HashMap::new(),
             next_breakpoint_id: BreakpointId(0),
             suspension: Suspension::default(),
             status: Changed::new(Status::Stopped(StoppedReason::Entry)),
             vm,
+            _world: world,
         };
         let mutex = Arc::new(UnpoisonedMutex::new(debuggee));
 

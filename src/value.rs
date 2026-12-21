@@ -20,7 +20,7 @@ pub use string::PetitString;
 
 use crate::{
     error::{RuntimeErrorKind, ValueError},
-    util::indent::{DisplayIndent, Indenter},
+    util::indent::{DisplayIndent, Indenter, impl_display},
     value::macros::{
         impl_value_conversions, impl_value_from, impl_value_numeric_binary_op,
     },
@@ -370,22 +370,7 @@ impl DisplayIndent for &Value {
     }
 }
 
-impl Display for Value {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Undefined => write!(f, "undefined"),
-            Self::Null => write!(f, "null"),
-            Self::Boolean(b) => write!(f, "{b}"),
-            Self::Number(number) => write!(f, "{number}"),
-            Self::String(string) => write!(f, "{string}"),
-            Self::Array(array) => write!(f, "{array}"),
-            Self::Object(object) => write!(f, "{object}"),
-            Self::Function(function) => write!(f, "{function}"),
-            #[cfg(feature = "buffer")]
-            Self::Buffer(buffer) => write!(f, "{buffer}"),
-        }
-    }
-}
+impl_display!(Value);
 
 impl Not for Value {
     type Output = Self;
@@ -498,24 +483,29 @@ impl_value_from!(char, String);
 
 // These generic conversions can't be done easily with macros
 impl<const N: usize, T: Into<Value>> From<[T; N]> for Value {
+    /// Convert an array of elements to [`Value::Array`]
     fn from(value: [T; N]) -> Self {
         Value::Array(value.into())
     }
 }
 
 impl<T: Into<Value>> From<Vec<T>> for Value {
+    /// Convert a vector of elements to [`Value::Array`]
     fn from(value: Vec<T>) -> Self {
         Value::Array(value.into())
     }
 }
 
 impl<const N: usize, T: Into<Value>> From<[(&str, T); N]> for Value {
+    /// Convert an array of property `[(name, value)]` pairs to
+    /// [`Value::Object`]
     fn from(value: [(&str, T); N]) -> Self {
         Self::Object(value.into())
     }
 }
 
 impl<T: Into<Value>> From<IndexMap<&str, T>> for Value {
+    /// Convert a map of properties to [`Value::Object`]
     fn from(map: IndexMap<&str, T>) -> Self {
         Self::Object(map.into())
     }

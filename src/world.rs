@@ -251,9 +251,11 @@ impl Exports {
     /// The return value must implement [`IntoPetitResult`]. This can be any
     /// value that implements [`IntoPetit`](crate::value::IntoPetit), or a
     /// `Result` where `T` implements [`IntoPetit`](crate::value::IntoPetit)
-    /// and `E` implements `Into` for [`RuntimeErrorKind`]. In most cases,
-    /// you'll want to define your own error type and implement `From<MyError>
-    /// for RuntimeErrorKind`, mapping it with [`RuntimeErrorKind::other`].
+    /// and `E` implements `Into` for
+    /// [`RuntimeErrorKind`](crate::error::RuntimeErrorKind::other). In most
+    /// cases, you'll want to define your own error type and implement
+    /// `From<MyError> for RuntimeErrorKind`, mapping it with
+    /// [`RuntimeErrorKind::other`](crate::error::RuntimeErrorKind::other).
     ///
     /// ```
     /// use petitscript::{

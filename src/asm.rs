@@ -244,7 +244,9 @@ impl Program {
         let source = self.sources.get(source_id);
         let offset = source.to_offset(line, 1)?;
 
-        // TODO we can skip a lot of code by filtering chunks by their source
+        // This could theoretically be faster by pre-filtering chunks by source,
+        // but we don't plumb that information through. This is only used in
+        // the debugger though, so I'm not gonna optimize it.
         let mut chunks = self
             .modules
             .iter()

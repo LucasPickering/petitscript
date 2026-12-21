@@ -419,7 +419,6 @@ mod tests {
         assert_eq!(instruction, parsed, "`{string}`");
     }
 
-    // TODO write a PROGRAM display/parse round trip proptest. Requires an AST
-    // generator. Compiling from an AST to asm is easier than generating valid
-    // asm
+    // It'd be nice to have a program display<->parse round trip propterty test.
+    // That requires a strategy to generate valid ASTs, which is hard.
 }

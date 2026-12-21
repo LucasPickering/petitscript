@@ -498,7 +498,7 @@ impl Debuggee {
         &mut self,
         arguments: &VariablesArguments,
     ) -> VariablesResponse {
-        // TODO check other args: filter/start/count/format
+        // Ignoring other args for now: filter/start/count/format
         let variables = self
             .suspension
             .variables
@@ -731,7 +731,7 @@ impl From<i64> for FrameId {
 }
 
 /// VM run/pause status
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 enum Status {
     /// Do all execution fast zoom
     Execute,
@@ -742,8 +742,6 @@ enum Status {
     /// Includes the reason why execution was paused.
     Stopped(StoppedReason),
     /// Terminate the VM and exit its thread
-    ///
-    /// TODO store runtime error (if any)
     Terminate,
 }
 

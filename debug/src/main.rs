@@ -200,7 +200,7 @@ impl DapSession {
                 )?;
             }
             Command::Disconnect(_) => {
-                // TODO check params: restart and terminate_debuggee
+                // Ignoring params for now: restart and terminate_debuggee
                 self.output
                     .respond(request.success(ResponseBody::Disconnect))?;
                 return Ok(ControlFlow::Break(()));

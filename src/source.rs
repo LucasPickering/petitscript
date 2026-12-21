@@ -338,31 +338,6 @@ impl SourceTable {
         self.0.iter()
     }
 
-    // TODO delete this
-    /// Map a span from byte offsets to lines and columns
-    ///
-    /// Spans are stored as byte offsets. Mapping to line/column requires
-    /// walking over the source's text to count line breaks.
-    ///
-    /// # Panics
-    ///
-    /// Panic if the start/end offset is out of bounds of the source's text.
-    pub fn qualify(&self, span: Span) -> PositionSpan {
-        let source = self.get(span.source_id);
-        let (start_line, start_column) = source
-            .to_position(span.start_offset)
-            .expect("Span start out of bounds");
-        let (end_line, end_column) = source
-            .to_position(span.end_offset)
-            .expect("Span end out of bounds");
-        PositionSpan {
-            start_line,
-            start_column,
-            end_line,
-            end_column,
-        }
-    }
-
     /// Get a span of text from the corresponding source
     ///
     /// # Panics
@@ -415,21 +390,6 @@ impl Span {
     pub fn as_range(self) -> Range<usize> {
         (self.start_offset as usize)..(self.end_offset as usize)
     }
-}
-
-/// A range of source code specifies as **1-indexed** line/column
-///
-/// This format is suitable for error printing.
-#[derive(Debug)]
-pub struct PositionSpan {
-    /// 1-indexed line where the span starts (inclusive)
-    pub start_line: u32,
-    /// 1-indexed column where the span starts (inclusive)
-    pub start_column: u32,
-    /// 1-indexed line where the span ends (exclusive)
-    pub end_line: u32,
-    /// 1-indexed column where the span ends (exclusive)
-    pub end_column: u32,
 }
 
 /// A table of all spans for each node in the AST

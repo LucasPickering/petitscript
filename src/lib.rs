@@ -89,8 +89,9 @@
 //! let world = World::new(program);
 //! let exports2 = world.run().unwrap(); // Execution is fallible
 //! assert_eq!(exports, exports2);
-//! // TODO show loading source from file
 //! ```
+//!
+//! > **To load from a file, use [`Source::file`].**
 //!
 //! The more verbose version is useful when you want customize or reuse your
 //! [`World`].

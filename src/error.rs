@@ -136,21 +136,27 @@ impl Report for ParseErrors {
     /// eprintln!("{}", renderer.render(&errors.report()));
     /// ```
     fn report(&self) -> Vec<annotate_snippets::Group<'_>> {
-        use annotate_snippets::{AnnotationKind, Level, Snippet};
+        use annotate_snippets::{AnnotationKind, Element, Level, Snippet};
 
         self.errors
             .iter()
             .map(|error| {
-                let span = error.span.expect("TODO handle unmapped nodes");
-                let source = self.sources.get(span.source_id);
-                Level::ERROR.primary_title(error.to_string()).element(
+                let element: Element = if let Some(span) = error.span {
+                    let source = self.sources.get(span.source_id);
                     Snippet::source(source.text())
                         .path(source.name())
                         .annotation(AnnotationKind::Primary.span(
                             (span.start_offset as usize)
                                 ..(span.end_offset as usize),
-                        )),
-                )
+                        ))
+                        .into()
+                } else {
+                    // Error is unmapped (from a constructed AST)
+                    Level::NOTE.message("constructed node").into()
+                };
+                Level::ERROR
+                    .primary_title(error.to_string())
+                    .element(element)
             })
             .collect()
     }
@@ -193,7 +199,8 @@ pub struct ParseError {
     pub error: ParseErrorKind,
     /// Location of the offending code
     ///
-    /// TODO explain unmapped spans
+    /// `None` for compile errors originating in a constructed (as opposed to
+    /// parsed) AST node.
     pub span: Option<Span>,
 }
 

@@ -132,18 +132,6 @@ impl<'w> VirtualMachine<'w> {
         vm
     }
 
-    /// Execute the VM from the root module entrypoint to completion
-    ///
-    /// Return the exports from the root module.
-    pub(crate) fn run(mut self) -> Result<Exports, RuntimeError> {
-        self.execute_all()?;
-        let exports = self
-            .exports
-            .remove(&self.world.program().root_module_id())
-            .unwrap_or_default();
-        Ok(exports)
-    }
-
     /// Call the given function in a new VM
     ///
     /// Return the function's return value. This requires that the function was
@@ -165,12 +153,46 @@ impl<'w> VirtualMachine<'w> {
         vm.pop_temp().map_err(|error| vm.map_error(error))
     }
 
+    /// Call the given function in a new VM with `await` enabled
+    ///
+    /// Return the function's return value. This requires that the function was
+    /// created in the given world.
+    pub(crate) async fn call_async(
+        world: &'w World,
+        function: Function,
+        arguments: Vec<Value>,
+    ) -> Result<Value, RuntimeError> {
+        let mut vm = Self::new(world);
+
+        // Prime the VM for this function call
+        vm.push_temp(arguments.into());
+        vm.push_temp(function.into());
+
+        vm.call_init().map_err(|error| vm.map_error(error))?;
+        vm.execute_all_async().await?;
+        // Return value is sitting on the temp stack
+        vm.pop_temp().map_err(|error| vm.map_error(error))
+    }
+
     /// Execute to termination
     ///
     /// If the VM has already terminated, do nothing.
+    // Public for the debugger
     pub fn execute_all(&mut self) -> Result<(), RuntimeError> {
         while !self.is_terminated() {
             self.execute_next()?;
+        }
+        Ok(())
+    }
+
+    /// Execute to termination with `await` enabled
+    ///
+    /// If the VM has already terminated, do nothing.
+    pub(crate) async fn execute_all_async(
+        &mut self,
+    ) -> Result<(), RuntimeError> {
+        while !self.is_terminated() {
+            self.execute_next_async().await?;
         }
         Ok(())
     }
@@ -182,24 +204,61 @@ impl<'w> VirtualMachine<'w> {
     /// Return an error if the VM is already terminated or the instruction
     /// fails.
     pub fn execute_next(&mut self) -> Result<(), RuntimeError> {
-        self.execute_next_inner()
-            .map_err(|error| self.map_error(error))
-            // Terminate when hitting an error
-            .inspect_err(|_| self.call_stack.clear())
+        // Shitty try block
+        (|| {
+            let (old_ip, instruction) = self.next_instruction()?;
+            self.execute_one(instruction)?;
+            self.update_ip(old_ip)
+        })()
+        .map_err(|error| self.map_error(error))
     }
 
-    /// Helper to execute the next instruction
+    /// Execute the next instruction with `await` enabled
     ///
-    /// This is basically just a `try` block.
-    fn execute_next_inner(&mut self) -> RuntimeResult<()> {
-        let old_pc = self.active_frame()?.instruction_pointer;
-        let Some(instruction) = self.world.program().instruction(old_pc) else {
-            // Program is terminated
-            return Ok(());
-        };
+    /// # Errors
+    ///
+    /// Return an error if the VM is already terminated or the instruction
+    /// fails.
+    async fn execute_next_async(&mut self) -> Result<(), RuntimeError> {
+        // Shitty try block
+        (async || {
+            let (old_ip, instruction) = self.next_instruction()?;
+            self.execute_one_async(instruction).await?;
+            self.update_ip(old_ip)
+        })()
+        .await
+        .map_err(|error| self.map_error(error))
+    }
 
-        self.execute_one(instruction)?;
+    /// Get the root module's exports, consuming this VM
+    pub(crate) fn into_exports(mut self) -> Exports {
+        self.exports
+            .remove(&self.world.program().root_module_id())
+            .unwrap_or_default()
+    }
 
+    /// Get the next instruction to execute
+    ///
+    /// Return `Err(Terminated)` if the VM is terminated.
+    fn next_instruction(
+        &self,
+    ) -> RuntimeResult<(InstructionPointer, &'w Instruction)> {
+        let ip = self.active_frame()?.instruction_pointer;
+        let program = self.world.program();
+        let instruction = program
+            .instruction(ip)
+            .ok_or(RuntimeErrorKind::Terminated)?;
+        Ok((ip, instruction))
+    }
+
+    /// Update the instruction pointer and call stack after executing an
+    /// instruction
+    ///
+    /// Pass the old IP too so this can check if it's already been advanced.
+    fn update_ip(
+        &mut self,
+        old_ip: InstructionPointer,
+    ) -> Result<(), RuntimeErrorKind> {
         // If the PC wasn't modified (i.e. it wasn't a jump), advance it
         // automatically
         let Ok(frame) = self.active_frame_mut() else {
@@ -208,7 +267,7 @@ impl<'w> VirtualMachine<'w> {
             return Ok(());
         };
 
-        if frame.instruction_pointer == old_pc {
+        if frame.instruction_pointer == old_ip {
             frame.instruction_pointer += 1;
         }
 
@@ -286,6 +345,9 @@ impl<'w> VirtualMachine<'w> {
     /// instruction.
     fn execute_one(&mut self, instruction: &Instruction) -> RuntimeResult<()> {
         match &instruction.kind {
+            InstructionKind::Await => {
+                return Err(RuntimeErrorKind::IllegalAwait);
+            }
             InstructionKind::BinaryOperation(operator) => {
                 self.binary_operator(*operator)?;
             }
@@ -357,6 +419,28 @@ impl<'w> VirtualMachine<'w> {
             }
         }
         Ok(())
+    }
+
+    /// Execute the given instruction with `await` enabled
+    async fn execute_one_async(
+        &mut self,
+        instruction: &'w Instruction,
+    ) -> RuntimeResult<()> {
+        match &instruction.kind {
+            InstructionKind::Await => {
+                let value = self.pop_temp()?;
+                let output = if let Value::Promise(promise) = value {
+                    promise.resolve().await?
+                } else {
+                    // For anything other than a promise, the value is just
+                    // returned
+                    value
+                };
+                self.push_temp(output);
+                Ok(())
+            }
+            _ => self.execute_one(instruction),
+        }
     }
 
     /// Get a mutable reference to the [`Exports`] for the current module
@@ -691,12 +775,16 @@ impl<'w> VirtualMachine<'w> {
     }
 
     /// Attach context to a runtime error
-    fn map_error(&self, error: RuntimeErrorKind) -> RuntimeError {
-        RuntimeError {
+    fn map_error(&mut self, error: RuntimeErrorKind) -> RuntimeError {
+        let error = RuntimeError {
             error,
             sources: self.world.program().sources().clone(),
             trace: self.stack_trace(),
-        }
+        };
+        // All errors are fatal. Clear the stack to prevent further
+        // execution.
+        self.call_stack.clear();
+        error
     }
 
     /// Pop a fixed number of values off the top of the stack and collect them

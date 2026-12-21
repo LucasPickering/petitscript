@@ -2,7 +2,7 @@ use crate::{
     World,
     asm::{FunctionId, NamedValue, ProgramId},
     error::RuntimeErrorKind,
-    value::{FromPetit, IntoPetit, Value},
+    value::{FromPetit, IntoPetit, Promise, Value},
 };
 use std::{
     fmt::{self, Debug, Display},
@@ -53,6 +53,32 @@ impl Function {
         Self(Box::new(FunctionInner::Native {
             name: name.into(),
             function: NativeFunction::new(function),
+        }))
+    }
+
+    /// Create a new native async function
+    ///
+    /// Generally it's more convenient to call
+    /// [`Exports::export_fn_async`](crate::Exports::export_fn_async).
+    pub fn native_async<F, Args, Fut>(
+        name: impl Into<Arc<str>>,
+        function: F,
+    ) -> Self
+    where
+        F: 'static + Fn(&World, Args) -> Fut + Send + Sync,
+        Args: FromPetitArgs,
+        Fut: 'static + Future + Send + Sync,
+        Fut::Output: IntoPetitResult,
+    {
+        let function = NativeFunction::new(move |world, args| {
+            // Wrap the future in a promise manually. This would be unneeded
+            // if we could implement IntoPetitResult for futures, but that
+            // requires a blanket impl that interferes with other impls.
+            Promise::new(function(world, args))
+        });
+        Self(Box::new(FunctionInner::Native {
+            name: name.into(),
+            function,
         }))
     }
 
@@ -471,9 +497,9 @@ impl FromPetitArgs for Varargs {
 
 /// Convert native function output to a PetitScript runtime result
 ///
-/// Native functions must return a value implementing `IntoPetitResult`. This
-/// trait will convert that output to a uniform result that can be handled by
-/// the runtime.
+/// Native functions and futures must return a value implementing
+/// `IntoPetitResult`. This trait will convert that output to a uniform result
+/// that can be handled by the runtime.
 ///
 /// Blanket implementations are provided for `T where Value: From<T>` and
 /// `Result<T, E> where T: IntoPetit, E: Into<RuntimeErrorKind>`. That means

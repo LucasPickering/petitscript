@@ -37,6 +37,8 @@ These language features from JavaScript are available:
   - Local modules via relative path: `import ... from './common.js'`
   - Native modules via name: `import ... from 'math'`
     - Native modules must be provided by the PS execution runtime
+- `async`/`await`
+  - TODO note on optionality
 
 Some notable features that are _not_ supported:
 

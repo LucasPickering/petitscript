@@ -54,6 +54,8 @@ pub fn write_json(buf: &mut String, value: &Value) {
         }
         // These two can't be represented well as JSON, so just use undefined
         Value::Function(_) => write_json(buf, &Value::Undefined),
+        // Promise serializes as an empty object
+        Value::Promise(_) => write_json(buf, &Object::new().into()),
         #[cfg(feature = "buffer")]
         Value::Buffer(_) => write_json(buf, &Value::Undefined),
     }

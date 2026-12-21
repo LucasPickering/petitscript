@@ -125,6 +125,7 @@ impl FunctionDefinition {
     ) -> Self {
         Self {
             id: next_id(),
+            async_: false,
             name: None,
             parameters: FunctionParameters::new(parameters),
             body: FunctionBody::Block(Block::new(statements)),
@@ -137,6 +138,7 @@ impl FunctionDefinition {
     ) -> Self {
         Self {
             id: next_id(),
+            async_: false,
             name: None,
             parameters: FunctionParameters::new(parameters),
             body: FunctionBody::Block(Block::new([(); 0])),
@@ -153,6 +155,7 @@ impl FunctionDefinition {
     ) -> Self {
         Self {
             id: next_id(),
+            async_: false,
             name: None,
             parameters: FunctionParameters::new(parameters),
             body: FunctionBody::Expression(Box::new(expression.into_expr())),
@@ -283,6 +286,12 @@ impl Expression {
     ) -> Self {
         ExpressionKind::Call(FunctionCall::new(self.property(name), arguments))
             .into_node()
+    }
+
+    /// Wrap this expression in an `await`
+    #[must_use]
+    pub fn await_(self) -> Self {
+        ExpressionKind::Await(Box::new(self)).into_node()
     }
 
     /// Create an `export default` statement exporting this expression

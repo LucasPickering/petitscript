@@ -244,6 +244,12 @@ pub enum ParseErrorKind {
     #[error("module already has a default export")]
     DuplicateExportDefault,
 
+    /// `await` in a non-async function
+    #[error(
+        "`await` is only allowed in async functions and the root of modules"
+    )]
+    IllegalAwait,
+
     /// Attempted to export from within a subscope
     #[error("`export` can only be used at the top level of a module")]
     IllegalExport,
@@ -339,8 +345,6 @@ pub enum Unsupported {
     AnonymousFunction,
     /// `[,,,]`
     ArrayElision,
-    /// `async`/`await`
-    Async,
     /// `import 'source'`
     BareImport,
     /// >64-bit int literal
@@ -440,7 +444,6 @@ impl Display for Unsupported {
             Self::ArrayElision => {
                 ("empty slots", Some("sparse arrays are not supported"), None)
             }
-            Self::Async => ("`async`/`await`", None, None),
             Self::BareImport => (
                 "`import \"...\"`",
                 Some("values must be imported by name"),
@@ -672,6 +675,13 @@ impl StdError for RuntimeError {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RuntimeErrorKind {
+    /// `await` in a sync VM
+    #[error(
+        "async not supported; remove the `await` code or execute via \
+        World::run_async or World::call_async"
+    )]
+    IllegalAwait,
+
     /// Invoked function that originated from a different program
     #[error("cannot invoke `{name}`; it did not originate from this program")]
     IncorrectFunctionProgram {
@@ -722,6 +732,15 @@ pub enum RuntimeErrorKind {
     /// functions
     #[error(transparent)]
     Other(Box<dyn StdError + Send + Sync>),
+
+    /// Subsequent `await` on a promise that failed
+    ///
+    /// The first awaiter of a promise that errors gets the original error.
+    /// But promises (like all values) are shareable across VMs, so other
+    /// consumers can `await` the promise again. Errors are *not* shareable,
+    /// so subsequent `await`s will return this error instead.
+    #[error("promise rejection: promise failed on a previous await")]
+    PromiseRejection,
 
     /// Attempted to get a property of `null` or `undefined`
     #[error("cannot read properties of `{value}` (property \"{property}\")")]

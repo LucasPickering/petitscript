@@ -341,6 +341,11 @@ impl Node for Variable {
 #[non_exhaustive]
 pub struct FunctionDefinition {
     pub id: NodeId,
+    /// Does the function have the `async` keyword?
+    ///
+    /// If `true`, the body allows the `await` keyword and the return value
+    /// will be a promise.
+    pub async_: bool,
     /// A label for this function, to be passed onto the function value
     ///
     /// This is **not necessarily** the name the function is bound to; that is
@@ -596,6 +601,8 @@ impl Node for Expression {
 #[non_exhaustive]
 pub enum ExpressionKind {
     // If you add to this, update the book
+    /// `await` a promise
+    Await(Box<Expression>),
     /// Parenthetical grouping
     Parenthesized(Box<Expression>),
     /// Primitive and complex type literals

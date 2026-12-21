@@ -244,8 +244,8 @@ mod tests {
         let source = "
             let x = 3;
             var y = 4;
-            async function f() {
-                // This does *not* produce an error; it stops at the async fn
+            function* f() {
+                // This does *not* produce an error; it stops at the gen fn
                 let x = 3;
             }
         ";
@@ -264,7 +264,7 @@ mod tests {
                     span: Some(span_var),
                 },
                 ParseError {
-                    error: ParseErrorKind::Unsupported(Unsupported::Async),
+                    error: ParseErrorKind::Unsupported(Unsupported::Generator),
                     span: Some(span_async),
                 },
             ]
@@ -273,6 +273,6 @@ mod tests {
         // Spans are where we expect them to be
         assert_eq!(span_let, Span::new(source_id, 13, 23));
         assert_eq!(span_var, Span::new(source_id, 36, 46));
-        assert_eq!(span_async, Span::new(source_id, 59, 198));
+        assert_eq!(span_async, Span::new(source_id, 59, 191));
     }
 }

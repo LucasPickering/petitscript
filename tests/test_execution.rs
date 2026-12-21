@@ -1,8 +1,7 @@
 //! Test successful execution and runtime errors
 
 use petitscript::{
-    Environment, Exports, Source, World,
-    error::{RuntimeError, ValueError},
+    Environment, Exports, Source, Value, World, error::ValueError,
     value::Number,
 };
 use pretty_assertions::assert_eq;
@@ -43,13 +42,37 @@ static ENV: LazyLock<Arc<Environment>> = LazyLock::new(|| {
 // #[test_case("recursion.js", [("direct", 0), ("mutual", 0)]; "recursion")]
 #[test_case("varargs.js"; "varargs")]
 fn execution(file_name: &'static str) {
-    let exports = execute(format!("tests/ps/{file_name}"))
+    let exports = make_world(format!("tests/ps/{file_name}"))
+        .run()
         .unwrap_or_else(|error| panic!("{error:#}"));
     let actual = exports.get_default().expect("Expected default export");
     let expected = exports
         .get_named("expected")
         .expect("Expected `expected` export");
     assert_eq!(actual, expected);
+}
+
+/// Test a full compile+execution pipeline with async enabled
+#[tokio::test]
+async fn execution_async() {
+    let world = make_world("tests/ps/async.js");
+    let exports = world
+        .run_async()
+        .await
+        .unwrap_or_else(|error| panic!("{error:#}"));
+    let actual = exports.get_default().expect("Expected default export");
+    let expected = exports
+        .get_named("expected")
+        .expect("Expected `expected` export");
+    assert_eq!(actual, expected);
+
+    // Call the function directly and it should resolve the promise
+    let [function] = exports.into_named(["f"]);
+    let function = function.try_into_function().unwrap();
+    assert_eq!(
+        world.call_async(function, [] as [Value; 0]).await.unwrap(),
+        123.into()
+    );
 }
 
 /// Test error cases during execution
@@ -105,7 +128,9 @@ fn error(
     expected_error: &'static str,
     include_trace: bool,
 ) {
-    let error = execute(format!("tests/ps/error/{file_name}")).unwrap_err();
+    let error = make_world(format!("tests/ps/error/{file_name}"))
+        .run()
+        .unwrap_err();
     let error = if include_trace {
         format!("{error:#}")
     } else {
@@ -114,14 +139,13 @@ fn error(
     assert_eq!(error, expected_error);
 }
 
-/// Compile and execute a program
-fn execute(path: impl AsRef<Path>) -> Result<Exports, RuntimeError> {
+/// Compile a program and build a World for it
+fn make_world(path: impl AsRef<Path>) -> World {
     let path = path.as_ref();
     // Sanity check
     assert!(path.exists(), "Path {} does not exist", path.display());
     // Only propagate runtime errors. Everything else is a panic.
     let source = Source::file(path).unwrap();
     let program = source.parse().unwrap();
-    let world = World::with_env(ENV.clone(), program);
-    world.run()
+    World::with_env(ENV.clone(), program)
 }

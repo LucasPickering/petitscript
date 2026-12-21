@@ -8,6 +8,7 @@ mod json;
 mod macros;
 mod number;
 mod object;
+mod promise;
 mod string;
 
 pub use array::Array;
@@ -16,6 +17,7 @@ pub use buffer::Buffer;
 pub use function::{FromPetitArgs, Function, IntoPetitResult};
 pub use number::Number;
 pub use object::Object;
+pub use promise::Promise;
 pub use string::PetitString;
 
 use crate::{
@@ -72,6 +74,10 @@ pub enum Value {
     Object(Object),
     /// A callable procedure
     Function(Function),
+    /// A deferred computation
+    ///
+    /// See [`Promise`].
+    Promise(Promise),
     /// An immutable byte buffer
     #[cfg(feature = "buffer")]
     Buffer(Buffer),
@@ -144,7 +150,10 @@ impl Value {
             Self::Boolean(b) => *b,
             Self::Number(number) => number.to_bool(),
             Self::String(s) => !s.is_empty(),
-            Self::Array(_) | Self::Object(_) | Self::Function(_) => true,
+            Self::Array(_)
+            | Self::Object(_)
+            | Self::Function(_)
+            | Self::Promise(_) => true,
             #[cfg(feature = "buffer")]
             Self::Buffer(_) => true,
         }
@@ -170,7 +179,10 @@ impl Value {
             Self::Boolean(true) => Some(1.into()),
             Self::Number(number) => Some(*number),
             Self::String(s) => s.parse().ok(),
-            Self::Array(_) | Self::Object(_) | Self::Function(_) => None,
+            Self::Array(_)
+            | Self::Object(_)
+            | Self::Function(_)
+            | Self::Promise(_) => None,
             #[cfg(feature = "buffer")]
             Self::Buffer(_) => None,
         }
@@ -216,6 +228,7 @@ impl Value {
             // lol. This is stupid but it matches JS
             Self::Object(_) => "[Object object]".into(),
             Self::Function(function) => format!("{function}").into(),
+            Self::Promise(promise) => format!("{promise}").into(),
             #[cfg(feature = "buffer")]
             Self::Buffer(_) => "[Buffer buffer]".into(),
         }
@@ -321,6 +334,7 @@ impl Value {
             Self::Array(_) => ValueType::Array,
             Self::Object(_) => ValueType::Object,
             Self::Function(_) => ValueType::Function,
+            Self::Promise(_) => ValueType::Promise,
             #[cfg(feature = "buffer")]
             Self::Buffer(_) => ValueType::Buffer,
         }
@@ -364,6 +378,7 @@ impl DisplayIndent for &Value {
             Value::Array(array) => DisplayIndent::fmt(array, ind),
             Value::Object(object) => DisplayIndent::fmt(object, ind),
             Value::Function(function) => write!(ind.formatter, "{function}"),
+            Value::Promise(promise) => write!(ind.formatter, "{promise}"),
             #[cfg(feature = "buffer")]
             Value::Buffer(buffer) => write!(ind.formatter, "{buffer}"),
         }
@@ -475,6 +490,7 @@ impl_value_conversions!(Array, Array);
 impl_value_conversions!(Object, Object);
 impl_value_conversions!(IndexMap<String, Value>, Object);
 impl_value_conversions!(Function, Function);
+impl_value_conversions!(Promise, Promise);
 
 // One-way conversions: `From<T> for Value`
 impl_value_from!(&str, String);
@@ -511,6 +527,9 @@ impl<T: Into<Value>> From<IndexMap<&str, T>> for Value {
     }
 }
 
+// Can't implement From<Future> for Value because it conflicts with other
+// blanket implementations
+
 /// Possible types for a [`Value`]
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
@@ -523,6 +542,7 @@ pub enum ValueType {
     Array,
     Object,
     Function,
+    Promise,
     #[cfg(feature = "buffer")]
     Buffer,
 }
@@ -538,6 +558,7 @@ impl Display for ValueType {
             Self::Array => write!(f, "array"),
             Self::Object => write!(f, "object"),
             Self::Function => write!(f, "function"),
+            Self::Promise => write!(f, "promise"),
             #[cfg(feature = "buffer")]
             Self::Buffer => write!(f, "buffer"),
         }

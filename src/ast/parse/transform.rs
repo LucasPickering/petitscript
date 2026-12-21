@@ -977,9 +977,6 @@ impl Transform for oxc::Function<'_> {
         context: &mut ParseContext,
     ) -> Result<Self::Output, Reg> {
         // Check illegal function types
-        if self.r#async {
-            unsupported!(context, self, Unsupported::Async);
-        }
         if self.generator {
             unsupported!(context, self, Unsupported::Generator);
         }
@@ -1008,6 +1005,7 @@ impl Transform for oxc::Function<'_> {
         // declaration in the PS AST, for simplicity
         let function = FunctionDefinition {
             id: context.id(self),
+            async_: self.r#async,
             parameters,
             body,
             name: Some(name),
@@ -1054,6 +1052,7 @@ impl Transform for oxc::ArrowFunctionExpression<'_> {
         };
         Ok(FunctionDefinition {
             id: context.id(self),
+            async_: self.r#async,
             name: None,
             parameters,
             body,
@@ -1202,6 +1201,11 @@ impl Transform for oxc::Expression<'_> {
                 let object = object_expression.transform(context)?;
                 ExpressionKind::Object(object)
             }
+            Self::AwaitExpression(await_expression) => {
+                let expression =
+                    await_expression.argument.transform(context)?;
+                ExpressionKind::Await(Box::new(expression))
+            }
             Self::ParenthesizedExpression(parenthesized) => {
                 // Needs no extra wrap, so we can return immediately
                 return parenthesized.expression.transform(context);
@@ -1284,9 +1288,6 @@ impl Transform for oxc::Expression<'_> {
             }
             Self::ImportExpression(_) => {
                 unsupported!(context, self, Unsupported::ImportExpression);
-            }
-            Self::AwaitExpression(_) => {
-                unsupported!(context, self, Unsupported::Async);
             }
             Self::YieldExpression(_) => {
                 unsupported!(context, self, Unsupported::Generator);

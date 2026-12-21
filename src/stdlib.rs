@@ -2,6 +2,7 @@
 
 mod array;
 mod object;
+mod promise;
 mod string;
 
 use crate::{
@@ -24,6 +25,7 @@ fn stdlib() -> Arc<Environment> {
         .global_fn("Number", number)
         .global_fn("String", string::constructor)
         .global("Object", object::module())
+        .global("Promise", promise::module())
         .global("console", console())
         .global("JSON", json())
         .prototype(ValueType::String, string::prototype())

@@ -166,6 +166,7 @@ impl<'ast> Compiler<'ast> {
                     self.active_unit = Some(CompilationUnit::Function {
                         id,
                         captures: vec![],
+                        async_: definition.async_,
                         name: definition
                             .name
                             .as_ref()
@@ -533,6 +534,8 @@ enum CompilationUnit {
         /// Pointers to the values that need to be cloned into the function
         /// object at runtime
         captures: Vec<CaptureSlot>,
+        /// Does this function allow `await` in its body?
+        async_: bool,
         name: Option<Box<str>>,
         arity: usize,
         rest: bool,
@@ -547,6 +550,14 @@ enum CompilationUnit {
 }
 
 impl CompilationUnit {
+    fn allows_async(&self) -> bool {
+        match self {
+            CompilationUnit::Function { async_, .. } => *async_,
+            // Module root always allows async
+            CompilationUnit::Module { .. } => true,
+        }
+    }
+
     fn chunk_id(&self) -> ChunkId {
         match self {
             CompilationUnit::Function { id, .. } => (*id).into(),
@@ -943,6 +954,15 @@ impl Compile for Expression {
         compiler: &mut Compiler<'ast>,
     ) -> Result<(), ParseErrorKind> {
         match &self.kind {
+            ExpressionKind::Await(expression) => {
+                // Check if the await is statically illegal. The await could
+                // also be rejected at runtime if executed via a sync method.
+                if !compiler.unit().allows_async() {
+                    return Err(ParseErrorKind::IllegalAwait);
+                }
+                compiler.compile(expression);
+                compiler.push(InstructionKind::Await);
+            }
             ExpressionKind::Parenthesized(expression) => {
                 compiler.compile(expression);
             }
@@ -1401,6 +1421,11 @@ mod tests {
     ///
     /// *Some* of these cases can be caught by the parser, but they're checked
     /// in the compiler to cover constructed ASTs.
+    #[test_case(
+        [FunctionDefinition::block([], [3.into_expr().await_()])],
+        "`await` is only allowed in async functions and the root of modules";
+        "async_"
+    )]
     #[test_case(
         [Declaration::new("x", 3), Declaration::new("x", 3)],
         "`x` is already declared in this scope";

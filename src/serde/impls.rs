@@ -14,6 +14,7 @@ use serde::{
             SeqAccessDeserializer,
         },
     },
+    ser,
 };
 use std::fmt;
 
@@ -32,6 +33,11 @@ impl serde::Serialize for Value {
             Value::Array(array) => array.serialize(serializer),
             Value::Object(object) => object.serialize(serializer),
             Value::Function(function) => function.serialize(serializer),
+            Value::Promise(_) => {
+                // We *could* serialize promises like functions, but I don't
+                // feel like doing that right now
+                Err(ser::Error::custom("cannot serialize Promise"))
+            }
             #[cfg(feature = "buffer")]
             Value::Buffer(buffer) => buffer.serialize(serializer),
         }

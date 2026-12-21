@@ -31,6 +31,7 @@ paste = {version = "1.0.15", optional = true}
 serde = {version = "1.0.0", default-features = false, features = ["alloc", "derive", "rc"], optional = true}
 serde-lexpr = {git = "https://github.com/LucasPickering/lexpr-rs", optional = true, features = ["float-roundtrip"]}
 thiserror = "2.0.21"
+tokio = {workspace = true, default-features = false, features = ["sync"]}
 winnow = "1.0.5"
 
 [dev-dependencies]
@@ -40,6 +41,7 @@ proptest-derive = "0.9.0"
 serde_json = {workspace = true}
 static_assertions = "1.1.0"
 test-case = "3.3.1"
+tokio = {workspace = true, default-features = false, features = ["macros", "rt"]}
 
 [features]
 buffer = ["dep:bytes"]
@@ -70,6 +72,7 @@ version = "0.1.0"
 annotate-snippets = "0.12.18"
 petitscript = {path = ".", version = "0.1.0"}
 serde_json = {version = "1.0.140"}
+tokio = {version = "1.55.0", default-features = false}
 
 [workspace.lints.rust]
 async_fn_in_trait = "allow"

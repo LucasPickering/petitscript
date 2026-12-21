@@ -192,6 +192,9 @@ impl DisplayIndent for &ExportDeclaration {
 impl DisplayIndent for &Expression {
     fn fmt(self, ind: &mut Indenter) -> fmt::Result {
         match &self.kind {
+            ExpressionKind::Await(expression) => {
+                ("await ", expression).fmt(ind)
+            }
             ExpressionKind::Parenthesized(expression) => {
                 ("(", expression, ")").fmt(ind)
             }

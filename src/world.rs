@@ -104,12 +104,33 @@ impl World {
     /// This will invoke the program from its entrypoint, which is the top of
     /// the root module. The exports from the *root* module only are returned.
     ///
+    /// `await` expressions are **not** allowed in this execution. They will
+    /// trigger a runtime error.
+    ///
     /// # Errors
     ///
     /// Return an error if the execution fails. See [`RuntimeError`] for
     /// possible errors.
     pub fn run(&self) -> Result<Exports, RuntimeError> {
-        self.spawn().run()
+        let mut vm = self.spawn();
+        vm.execute_all()?;
+        Ok(vm.into_exports())
+    }
+
+    /// Execute the loaded program with `await` expressions enabled
+    ///
+    /// This is the same as [`Self::run`] except that `await` expressions will
+    /// be evaluated instead of rejected. PetitScript does not have its own
+    /// async runtime, so promises are awaited as regular Rust futures.
+    ///
+    /// # Errors
+    ///
+    /// Return an error if the execution fails. See [`RuntimeError`] for
+    /// possible errors.
+    pub async fn run_async(&self) -> Result<Exports, RuntimeError> {
+        let mut vm = self.spawn();
+        vm.execute_all_async().await?;
+        Ok(vm.into_exports())
     }
 
     /// Call a function directly
@@ -117,6 +138,9 @@ impl World {
     /// Invoke a function that was previously returned by this world *or any
     /// other world* running the same program. [See the
     /// example](crate#calling-functions).
+    ///
+    /// `await` expressions are **not** allowed in this execution. They will
+    /// trigger a runtime error.
     ///
     /// # Errors
     ///
@@ -130,6 +154,26 @@ impl World {
     ) -> Result<Value, RuntimeError> {
         let arguments: Vec<_> = arguments.into_iter().map(Into::into).collect();
         VirtualMachine::call(self, function, arguments)
+    }
+
+    /// Call a function directly with `await` expressions enabled
+    ///
+    /// This is the same as [`Self::call`] except that `await` expressions will
+    /// be evaluated instead of rejected. PetitScript does not have its own
+    /// async runtime, so promises are awaited as regular Rust futures.
+    ///
+    /// # Errors
+    ///
+    /// Return an error if the function originated from a different program or
+    /// if the the execution fails. See [`RuntimeError`] for all possible
+    /// errors.
+    pub async fn call_async(
+        &self,
+        function: Function,
+        arguments: impl IntoIterator<Item = impl Into<Value>>,
+    ) -> Result<Value, RuntimeError> {
+        let arguments: Vec<_> = arguments.into_iter().map(Into::into).collect();
+        VirtualMachine::call_async(self, function, arguments).await
     }
 }
 
@@ -329,6 +373,28 @@ impl Exports {
         let name = name.into();
         self.named
             .insert(name.clone(), Function::native(name, function).into());
+    }
+
+    /// Create a native async function and export it with the given name
+    ///
+    /// This is the same as [`Self::export_fn`] except the given function
+    /// returns a future instead of a value.
+    pub fn export_fn_async<F, Args, Fut>(
+        &mut self,
+        name: impl Into<String>,
+        function: F,
+    ) where
+        F: 'static + Fn(&World, Args) -> Fut + Send + Sync,
+        Args: FromPetitArgs,
+        Fut: 'static + Future + Send + Sync,
+        Fut::Output: IntoPetitResult,
+    {
+        // Use the naem as the and also attach it to the function for printing
+        let name = name.into();
+        self.named.insert(
+            name.clone(),
+            Function::native_async(name, function).into(),
+        );
     }
 
     /// Set the default export

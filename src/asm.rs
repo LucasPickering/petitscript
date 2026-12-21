@@ -444,6 +444,16 @@ pub(crate) struct Instruction {
 )]
 #[cfg_attr(test, derive(proptest_derive::Arbitrary))]
 pub(crate) enum InstructionKind {
+    /// Pop the active value and, if it's a promise, resolve it
+    ///
+    /// If the value is anything other than a promise, push it back untouched.
+    ///
+    /// # Temps
+    ///
+    /// Before: `[promise]`
+    /// After: `[resolved]`
+    Await,
+
     /// Pop the top two values and apply an operation to them
     ///
     /// Result is pushed back onto the stack.

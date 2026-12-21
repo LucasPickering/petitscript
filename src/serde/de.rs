@@ -78,6 +78,11 @@ impl<'de> serde::Deserializer<'de> for Deserializer {
             }
             Value::Function(_) => self
                 .deserialize_newtype_struct(FunctionPool::STRUCT_NAME, visitor),
+            Value::Promise(_) => {
+                // We *could* deserialize promises like functions, but I don't
+                // feel like doing that right now
+                Err(de::Error::custom("cannot deserialize Promise"))
+            }
             #[cfg(feature = "buffer")]
             Value::Buffer(buffer) => visitor.visit_byte_buf(buffer.into()),
         }
@@ -163,6 +168,7 @@ impl<'de> serde::Deserializer<'de> for Deserializer {
             Value::Number(n) => Unexpected::Float(n.into()),
             Value::Array(_) => Unexpected::Seq,
             Value::Function(_) => Unexpected::Other("function"),
+            Value::Promise(_) => Unexpected::Other("promise"),
             #[cfg(feature = "buffer")]
             Value::Buffer(_) => Unexpected::Other("bytes"),
         };

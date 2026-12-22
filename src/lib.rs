@@ -19,98 +19,86 @@
 //! also makes JS tooling applicable. You can use both JavaScript and TypeScript
 //! language servers and formatters to write PetitScript.
 //!
-//! Some neat features of PetitScript:
-//! - Easily [define native functions](#native-modules) callable from PS code
-//! - Build and inspect programs via the minimal [abstract syntax tree](ast)
-//! - Freely [clone and share PS values across threads](#multithreading)
-//! - [Serde integration](crate::serde)
+//! # Language
 //!
-//! Some language features that PetitScript supports:
-//! - Primitive types
-//! - Arrays and objects
-//! - Local and native modules
+//! For a guide to the PetitScript language, see the [language tour](https://petitscript.lucaspickering.me/language_tour.html).
 //!
-//! Here's an **incomplete** list of JavaScript features that are *not*
-//! supported by PetitScript:
-//! - Mutability
-//! - Loops
-//! - Classes
-//! - Prototypes
-//! - Object methods
-//! - Try/catch
-//! - Async
+//! # Features
 //!
-//! # Usage
+//! ## Native Modules
 //!
-//! PetitScript has a few core types that
+//! Native modules expose Rust code to PetitScript. See
+//! [`EnvironmentBuilder::module`] to declare a native module.
+//!
+//! ## Abstract Syntax Tree
+//!
+//! You can build PetitScript programs directly (i.e. without source code) via
+//! the minimal abstract syntax tree. ASTs can be inspected and
+//! stringified back to source code. See the [`ast`] module.
+//!
+//! ## Serde
+//!
+//! Serde support is enabled via the `serde` feature flag. See the [`serde`]
+//! module.
+//!
+//! ## Async/Await
+//!
+//! PetitScript's async support is implemented through Rust's own `async`. This
+//! means it's runtime-agnostic. The `await` keyword in PetitScript code
+//! bubbles up to an `await` in Rust. To avoid `async`/`await` overhead for
+//! sync code, `async` has a separate set of methods:
+//!
+//! - Declare native async functions with
+//!   [`export_fn_async`](Exports::export_fn_async)
+//! - Execute async code with [`World::run_async`] and [`World::call_async`]
+//!
+//! If an `await` is encountered while *not* using the `_async` functions, it
+//! will produce a [runtime error](error::RuntimeErrorKind::IllegalAwait).
+//!
+//! ## `Send`/`Sync`
+//!
+//! All PetitScript types implement [`Send`] and [`Sync`], meaning they can be
+//! shared across Rust threads. See the [multithreading
+//! example](#multithreading).
+//!
+//! # Examples
+//!
+//! The API has a few core types:
 //!
 //! - [`Source`]: A source code provider (e.g. a file or in-memory string)
 //! - [`Program`]: A parsed and compiled program
 //! - [`Environment`]: A definition of what names and data are available to
 //!   programs at runtime
-//! - [`World`]: A program bound to an engine; the world enables execution
+//! - [`World`]: A program bound to an environment; the world enables execution
 //! - [`Exports`]: A collection of values exported by a module
 //! - [`Value`]: A PetitScript runtime value (string, array, etc.)
-//!
-//! # Examples
 //!
 //! The simplest example of parsing and executing some PetitScript code:
 //!
 //! ```
-//! use petitscript::{Environment, Program, World};
-//! let code = "export default 4;";
-//! let exports = petitscript::run(code).unwrap();
-//! assert_eq!(exports.get_default(), Some(&4.into()));
-//! // This is equivalent to:
-//! let program = Program::parse(code).unwrap(); // Parsing is fallible
-//! let world = World::new(program);
-//! let exports2 = world.run().unwrap(); // Execution is fallible
-//! assert_eq!(exports, exports2);
-//! ```
-//!
-//! > **To load from a file, use [`Source::file`].**
-//!
-//! The more verbose version is useful when you want customize or reuse your
-//! [`World`].
-//!
-//! ## Native Modules
-//!
-//! Native modules allow you to expose Rust functions to PetitScript code. You
-//! can do this by customizing the [`Environment`] that your [`World`] is
-//! constructed with.
-//!
-//! PetitScript's standard library has no random library, so here's an example
-//! of a random number generator:
-//!
-//! ```
-//! # use petitscript::{Environment, Exports, Program, World};
-//! let mut module = Exports::default();
-//! // Native functions always take two parameters: the executing World and
-//! // the args passed from the PS call. The PS args will be packed into a
-//! // tuple.
-//! module.export_fn("random", |_, ()| {
-//!     // chosen by fair dice roll
-//!     // guaranteed to be random
-//!     4
-//! });
-//! // Fork from the stdlib environment so we still get the standard library
-//! // If you JUST want your native module available, use Environment::builder()
-//! let env = Environment::stdlib()
-//!     .fork()
-//!     .module("random", module)
-//!     .build();
-//!
-//! let program = Program::parse(
-//!     "import { random } from 'random'; export default random();",
-//! )
-//! .unwrap();
-//! let exports = World::with_env(env, program).run().unwrap();
+//! let exports = petitscript::run("export default 4;").unwrap();
 //! assert_eq!(exports.into_default(), Some(4.into()));
 //! ```
 //!
-//! See [`Exports::export_fn`] for examples of arguments, return types, and
-//! errors.
+//! And a slightly more verbose version:
 //!
+//! ```
+//! use petitscript::{Environment, Program, Source, World};
+//! let source = Source::raw("export default 4;"); // Load code
+//! let program = Program::parse(source).unwrap();
+//! let env = Environment::stdlib();
+//! let world = World::with_env(env.into(), program);
+//! let exports = world.run().unwrap(); // Execution is fallible
+//! assert_eq!(exports.into_default(), Some(4.into()));
+//! ```
+//!
+//! The more verbose version exposes the points where you can customize the
+//! process:
+//! - [Load source code from a file](Source::file)
+//! - [Inspect the parsed program](ast)
+//! - [Customize the environment with native
+//!   modules](EnvironmentBuilder::module)
+//! - [Reuse the `World` for subsequent function calls](#calling-functions)
 //!
 //! ## Local Modules
 //!

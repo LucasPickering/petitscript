@@ -145,7 +145,9 @@ impl FromStr for NativeModuleName {
 impl From<&'static str> for NativeModuleName {
     /// Parse a [`NativeModuleName`] from a string literal
     ///
-    /// **Panics** if the string is invalid. This is a convenience conversion to
+    /// # Panics
+    ///
+    /// **Panic** if the string is invalid. This is a convenience conversion to
     /// be
     /// used with [`EnvironmentBuilder::module`](crate::EnvironmentBuilder::module).
     /// If you want to handle the parse error instead of panicking, call

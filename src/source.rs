@@ -57,6 +57,15 @@ impl Source {
     /// # Errors
     ///
     /// Error if the file can't be read from.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// # use petitscript::Source;
+    /// let source = Source::file("ps/random.js").unwrap();
+    /// let exports = petitscript::run(source).unwrap();
+    /// assert_eq!(exports.into_default(), Some(4.into()));
+    /// ```
     pub fn file(path: impl AsRef<Path>) -> Result<Self, SourceError> {
         let path = path.as_ref();
         let text = fs::read_to_string(path).map_err(|error| SourceError {
@@ -80,6 +89,15 @@ impl Source {
     /// By default, raw source cannot import local modules because there is
     /// no path to load modules relative to. To provide an import root path
     /// (e.g. the current working directory), use [`Self::raw_at`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// # use petitscript::Source;
+    /// let source = Source::raw("export default 4;");
+    /// let exports = petitscript::run(source).unwrap();
+    /// assert_eq!(exports.into_default(), Some(4.into()));
+    /// ```
     pub fn raw(text: impl Into<Arc<str>>) -> Self {
         let text = text.into();
         let line_starts = Self::build_line_starts(&text);

@@ -267,20 +267,49 @@ impl EnvironmentBuilder {
     ///
     /// </div>
     ///
+    /// Native modules allow you to expose Rust functions to PetitScript code.
+    /// You can do this by customizing the `Environment` that your `World`
+    /// is constructed with.
+    ///
     /// # Example
     ///
+    /// PetitScript's standard library has no random library, so here's an
+    /// example of a random number generator:
+    ///
     /// ```
-    /// use petitscript::{Environment, Exports, World, value::Number};
+    /// use petitscript::{Environment, Exports, Program, World};
     /// let mut module = Exports::default();
-    /// module.export_fn("add", |_world, (a, b): (Number, Number)| a + b);
-    /// Environment::stdlib().fork().module("math", module).build();
+    /// // Native functions always take two parameters: the executing World and
+    /// // the args passed from the PS call. The PS args will be packed into a
+    /// // tuple.
+    /// module.export_fn("random", |_, ()| {
+    ///     // chosen by fair dice roll
+    ///     // guaranteed to be random
+    ///     4
+    /// });
+    /// // Fork from the stdlib environment so we still get the standard library
+    /// // If you JUST want your native module available, use Environment::builder()
+    /// let env = Environment::stdlib()
+    ///     .fork()
+    ///     .module("random", module)
+    ///     .build();
+    ///
+    /// let program = Program::parse(
+    ///     "import { random } from 'random'; export default random();",
+    /// )
+    /// .unwrap();
+    /// let exports = World::with_env(env, program).run().unwrap();
+    /// assert_eq!(exports.into_default(), Some(4.into()));
     /// ```
+    ///
+    /// See [`Exports::export_fn`] for examples of arguments, return types, and
+    /// errors.
     ///
     /// And now you can do this:
     ///
     /// ```notrust
-    /// import { add } from "math";
-    /// add(1, 2);
+    /// import { random } from "random";
+    /// const r = random();
     /// ```
     pub fn module(
         mut self,

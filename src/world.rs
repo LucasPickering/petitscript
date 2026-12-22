@@ -79,7 +79,8 @@ impl World {
     /// Get user-defined app data from the environment
     ///
     /// App data is stored and fetched by type, meaning **there can only be one
-    /// piece of app data per type**. See [`set_app_data`](Self::set_app_data)
+    /// piece of app data per type**. See
+    /// [`EnvironmentBuilder::app_data`](crate::EnvironmentBuilder::app_data)
     /// for more info, and the [example in the crate root](crate#app-data).
     ///
     /// # Errors

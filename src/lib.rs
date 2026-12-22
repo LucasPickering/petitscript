@@ -192,8 +192,9 @@
 //!
 //! ## Multithreading
 //!
-//! Everycore type in PetitScript is immutable and [reference-counted](Arc),
-//! meaning it can be cheaply cloned and shared.
+//! Everycore type in PetitScript is immutable and
+//! [reference-counted](std::sync::Arc), meaning it can be cheaply cloned and
+//! shared.
 //!
 //! ```
 //! # use petitscript::{Environment, Program, Value, World, value::ValueType};

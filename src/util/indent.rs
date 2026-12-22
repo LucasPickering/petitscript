@@ -264,7 +264,7 @@ where
     }
 }
 
-/// Implement [`DisplayIndent`] as a passthrough to [`Display`]
+/// Implement [`DisplayIndent`] as a passthrough to `Display`
 macro_rules! impl_display_indent {
     ($type:ty) => {
         impl $crate::util::indent::DisplayIndent for $type {

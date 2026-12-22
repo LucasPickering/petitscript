@@ -171,8 +171,8 @@ impl Source {
     /// Parse and compile this source code into a [`Program`]
     ///
     /// The returned program can be executed with
-    /// [`Engine::instantiate`](crate::Engine::instantiate). This is an alias
-    /// for [`Program::parse`].
+    /// [`World::new`](crate::World::new) and [`World::run`](crate::World::run).
+    /// This is an alias for [`Program::parse`].
     ///
     /// # Errors
     ///

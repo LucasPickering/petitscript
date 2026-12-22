@@ -41,7 +41,7 @@ impl PetitString {
         self.with_mut(|s| s.push_str(&source))
     }
 
-    /// Perform an optimistic mutation (see [`util::with_mut`])
+    /// Perform an optimistic mutation (see [`value::with_mut`])
     fn with_mut(self, f: impl FnOnce(&mut String)) -> Self {
         Self(value::with_mut(self.0, f))
     }

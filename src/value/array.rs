@@ -70,7 +70,7 @@ impl Array {
         Arc::unwrap_or_clone(self.0)
     }
 
-    /// Perform an optimistic mutation (see [`util::with_mut`])
+    /// Perform an optimistic mutation (see [`value::with_mut`])
     fn with_mut(self, f: impl FnOnce(&mut Vec<Value>)) -> Self {
         Self(value::with_mut(self.0, f))
     }

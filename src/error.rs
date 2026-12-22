@@ -23,9 +23,8 @@ pub use crate::asm::{AssemblyError, AssemblyErrorKind};
 ///
 /// This is a catch-all container for all error types. It's never returned
 /// directly by any functions in the library, except for the all-in-one
-/// [`Engine::run`](crate::Engine::run). This is primarily a convenience for
-/// downstream code that wants to group different PetitScript-related errors
-/// together.
+/// [`run`](crate::run). This is primarily a convenience for downstream code
+/// that wants to group different PetitScript-related errors together.
 ///
 /// Each variant corresponds to another error type in this module, and this
 /// implements [`From`] for each variant. The two most common variants are:
@@ -890,7 +889,8 @@ pub enum ValueError {
     #[error(transparent)]
     InvalidUtf8(#[from] FromUtf8Error),
 
-    /// Error converting [`Number`] to a specific number type
+    /// Error converting [`Number`](crate::value::Number) to a specific number
+    /// type
     ///
     /// Could a fractional mismatch (for float -> int) or out-of-range.
     #[error("cannot convert number {number} to {expected}")]
@@ -905,7 +905,7 @@ pub enum ValueError {
 
     /// An operation required a specific type (or types), but received a value
     /// of an unsupported type. This commonly occurs during type downcasting,
-    /// e.g. [`Value`] to [`Number`].
+    /// e.g. [`Value`] to [`Number`](crate::value::Number).
     #[error("type error: expected {expected}, received {actual}")]
     Type {
         expected: ValueType,

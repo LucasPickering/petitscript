@@ -113,8 +113,7 @@ impl Program {
     /// Parse and compile some source code into an executable program
     ///
     /// The returned program can be executed with
-    /// [`Engine::instantiate`](crate::Engine::instantiate) and
-    /// [`World::run`](crate::World::run).
+    /// [`World::new`](crate::World::new) and [`World::run`](crate::World::run).
     ///
     /// # Errors
     ///

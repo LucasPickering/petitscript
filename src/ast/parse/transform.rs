@@ -398,15 +398,6 @@ fn transform_import_source(
             let name = error.name;
             let path = resolve_module(&name, context.current_source())?;
 
-            // Check for import cycles
-            // It's possible this misses the start of a cycle if the same file
-            // is imported in different ways (e.g. via a different import root
-            // or symlink). But eventually we'll go around the cycle enough that
-            // something will be an exact duplicate.
-            if context.sources.contains_path(&path) {
-                return Err(ParseErrorKind::ImportCycle { path });
-            }
-
             // Load source code
             let source = Source::file(path)?;
             ImportModuleKind::Local {

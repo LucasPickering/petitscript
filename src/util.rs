@@ -46,10 +46,6 @@ pub(crate) use impl_id;
 ///
 /// Each special character is a `(from, to)` pair. Each occurrence of a `from`
 /// will be replaced with `{escape}{to}`.
-///
-/// ```
-/// assert_eq!(escape("\n", '\\', &[('\n', 'n')]), "\\n");
-/// ```
 pub fn escape(s: &str, escape: char, special: &[(char, char)]) -> String {
     let mut buf = String::with_capacity(s.len());
     // This could be faster by pushing unescaped parts in chunks
@@ -65,4 +61,12 @@ pub fn escape(s: &str, escape: char, special: &[(char, char)]) -> String {
         }
     }
     buf
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn escape() {
+        assert_eq!(super::escape("\n", '\\', &[('\n', 'n')]), "\\n");
+    }
 }

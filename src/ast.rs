@@ -161,11 +161,6 @@ pub(crate) struct Ast {
     ///
     /// This will help us produce good error messages at runtime
     pub(crate) spans: SpanTable,
-    /// Prevent external construction
-    ///
-    /// It's very important an AST is only constructed via its own methods, to
-    /// enforce it's parsed correctly.
-    _private: (),
 }
 
 impl Ast {
@@ -181,7 +176,6 @@ impl Ast {
             root_module_id,
             sources: SourceTable::empty(),
             spans: SpanTable::default(),
-            _private: (),
         }
     }
 

@@ -45,7 +45,6 @@ pub fn parse(source: Source) -> Result<Ast, ParseErrors> {
         root_module_id,
         sources: context.sources,
         spans: context.spans,
-        _private: (),
     })
 }
 

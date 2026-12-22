@@ -1,5 +1,3 @@
-# TODO
-
 - Language/runtime features
   - Static app data (or Send/Sync feature toggle)
   - Recursion

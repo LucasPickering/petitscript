@@ -22,7 +22,7 @@ use crate::{
         CaptureSlot, Chunk, CompiledFunction, FunctionId, Instruction,
         InstructionKind, ModuleId, ProgramId,
     },
-    ast::NodeId,
+    ast::{Ast, NodeId},
     error::Report,
     source::{SourceId, SourceTable, Span, SpanTable},
     util::Id,
@@ -36,6 +36,7 @@ use std::{
     error::Error as StdError,
     fmt::{self, Display},
     mem,
+    sync::Arc,
 };
 
 #[doc(hidden)]
@@ -140,12 +141,14 @@ pub fn parse(source: Source) -> Result<Program, AssemblyError> {
     if let Some((&root_module_id, _)) = state.modules.first() {
         Ok(Program {
             id: ProgramId::new(),
-            functions: state.functions,
-            modules: state.modules,
-            ast_modules: IndexMap::new(),
-            root_module_id,
-            sources,
-            spans: state.spans,
+            functions: Arc::new(state.functions),
+            modules: Arc::new(state.modules),
+            ast: Arc::new(Ast {
+                modules: IndexMap::new(),
+                root_module_id,
+                sources,
+                spans: state.spans,
+            }),
         })
     } else {
         Err(AssemblyError {

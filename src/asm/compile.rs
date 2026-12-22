@@ -23,7 +23,7 @@ use crate::{
     util::Id,
 };
 use indexmap::IndexMap;
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
 /// Compile a parsed program into a VM assembly program
 ///
@@ -69,13 +69,9 @@ pub fn compile(ast: Ast) -> Result<Program, ParseErrors> {
 
         Ok(Program {
             id: compiler.program_id,
-            modules,
-            functions,
-            // AST fields
-            ast_modules: ast.modules,
-            root_module_id: ast.root_module_id,
-            sources: ast.sources,
-            spans: ast.spans,
+            modules: Arc::new(modules),
+            functions: Arc::new(functions),
+            ast: Arc::new(ast),
         })
     } else {
         Err(ParseErrors {

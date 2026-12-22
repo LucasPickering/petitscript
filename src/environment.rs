@@ -79,8 +79,7 @@ impl Environment {
     /// let parent = Environment::stdlib().fork().global("FOO", 1).build();
     ///
     /// // Wrap the program in Arc so it can be shared across worlds
-    /// let program =
-    ///     Arc::new(Program::parse("export default FOO + BAR;").unwrap());
+    /// let program = Program::parse("export default FOO + BAR;").unwrap();
     ///
     /// // The children share the parent, but can diverge:
     /// let child1 = parent.fork().global("BAR", 2).build();

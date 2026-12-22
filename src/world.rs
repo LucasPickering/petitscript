@@ -13,7 +13,6 @@ use indexmap::IndexMap;
 use std::{
     any::{self, Any},
     fmt::{self, Display},
-    sync::Arc,
 };
 
 /// Instantiated [`Program`] that can be executed
@@ -40,7 +39,7 @@ pub struct World {
     /// Globals, prototypes, and native modules
     environment: Environment,
     /// Program we'll be executing
-    program: Arc<Program>,
+    program: Program,
 }
 
 #[cfg(test)]
@@ -51,18 +50,15 @@ impl World {
     /// environment
     ///
     /// This uses [`Environment::stdlib`] as the execution environment.
-    pub fn new(program: impl Into<Arc<Program>>) -> Self {
+    pub fn new(program: Program) -> Self {
         Self::with_env(Environment::stdlib(), program)
     }
 
     /// Initialize a new world that can execute the given program
-    pub fn with_env(
-        environment: Environment,
-        program: impl Into<Arc<Program>>,
-    ) -> Self {
+    pub fn with_env(environment: Environment, program: Program) -> Self {
         Self {
             environment,
-            program: program.into(),
+            program,
         }
     }
 

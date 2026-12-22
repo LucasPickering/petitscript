@@ -26,7 +26,7 @@ use crate::{
     value::Function,
 };
 use indexmap::IndexMap;
-use std::ops::AddAssign;
+use std::{ops::AddAssign, sync::Arc};
 
 /// A compiled program
 ///
@@ -59,7 +59,7 @@ use std::ops::AddAssign;
 ///     );
 /// });
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Program {
     /// Unique ID for the program
     id: ProgramId,
@@ -69,7 +69,7 @@ pub struct Program {
     /// modules can be stored in a single map.
     ///
     /// `IndexMap` preserves insert order, which is useful for debugging.
-    functions: IndexMap<FunctionId, CompiledFunction>,
+    functions: Arc<IndexMap<FunctionId, CompiledFunction>>,
     /// Main chunk for each compiled module
     ///
     /// `IndexMap` preserves insert order, which is useful for debugging.
@@ -78,19 +78,12 @@ pub struct Program {
     ///
     /// - `len > 0`
     /// - First module is the root
-    modules: IndexMap<ModuleId, Chunk>,
+    modules: Arc<IndexMap<ModuleId, Chunk>>,
 
-    // Fields brought over from the AST
-    /// Parsed local modules
-    ast_modules: IndexMap<ModuleId, Module>,
-    /// ID of the entrypoint module
-    root_module_id: ModuleId,
-    /// Source(s) that were parsed to make this program
-    sources: SourceTable,
-    /// A debug table of source spans for each node
+    /// AST from which this program was compiled
     ///
-    /// This will help us produce good error messages at runtime
-    spans: SpanTable,
+    /// This also provides the source and span tables.
+    ast: Arc<Ast>,
 }
 
 impl Program {
@@ -157,7 +150,8 @@ impl Program {
     ///
     /// Panic if the module isn't in the map.
     pub(crate) fn module_ast(&self, id: ModuleId) -> &Module {
-        self.ast_modules
+        self.ast
+            .modules
             .get(&id)
             .unwrap_or_else(|| panic!("Missing module {id:?}"))
     }
@@ -173,17 +167,17 @@ impl Program {
 
     /// Get the ID of the entrypoint module
     pub(crate) fn root_module_id(&self) -> ModuleId {
-        self.root_module_id
+        self.ast.root_module_id
     }
 
     /// Get the sources parsed to make this program
     pub fn sources(&self) -> &SourceTable {
-        &self.sources
+        &self.ast.sources
     }
 
     /// Get the source span table
     pub(crate) fn spans(&self) -> &SpanTable {
-        &self.spans
+        &self.ast.spans
     }
 
     /// Get an instruction by its pointer
@@ -218,8 +212,8 @@ impl Program {
 
     /// Get the source text that generated a specific AST node
     pub(crate) fn node_text(&self, id: NodeId) -> Option<&str> {
-        let span = self.spans.get(id)?;
-        Some(self.sources.span_text(span))
+        let span = self.spans().get(id)?;
+        Some(self.sources().span_text(span))
     }
 }
 
@@ -240,7 +234,7 @@ impl Program {
         source_id: SourceId,
         line: u32,
     ) -> Option<InstructionPointer> {
-        let source = self.sources.get(source_id);
+        let source = self.sources().get(source_id);
         let offset = source.to_offset(line, 1)?;
 
         // This could theoretically be faster by pre-filtering chunks by source,
@@ -258,11 +252,13 @@ impl Program {
         // Find the first instruction matching the line
         chunks.find_map(|(chunk_id, chunk)| {
             let index = chunk.instructions.iter().position(|instruction| {
-                self.spans.get(instruction.source_node).is_some_and(|span| {
-                    span.source_id == source_id
-                        && span.start_offset <= offset
-                        && offset <= span.end_offset
-                })
+                self.spans()
+                    .get(instruction.source_node)
+                    .is_some_and(|span| {
+                        span.source_id == source_id
+                            && span.start_offset <= offset
+                            && offset <= span.end_offset
+                    })
             })?;
             Some(InstructionPointer {
                 chunk: chunk_id,
@@ -279,7 +275,7 @@ impl Program {
 
         // Source paths aren't necessarily absolute, so we need to canonicalize
         let path = fs::canonicalize(path).ok()?;
-        self.sources.iter().find_map(|(id, source)| {
+        self.sources().iter().find_map(|(id, source)| {
             let p = fs::canonicalize(source.path()?).ok()?;
             (p == path).then_some(*id)
         })

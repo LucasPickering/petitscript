@@ -24,7 +24,7 @@
 //!     Value::object([("name", Value::from("Fred")), ("age", 32.into())]);
 //! assert_eq!(
 //!     serde_json::to_string(&value).unwrap(),
-//!     r#"{"name":"Fred","age":32}"#
+//!     r#"{"name":"Fred","age":32.0}"#
 //! );
 //! ```
 //!
@@ -44,7 +44,7 @@
 //!
 //! ```
 //! use petitscript::{
-//!     Engine, Value,
+//!     Value,
 //!     serde::{from_value, to_value},
 //! };
 //! use serde::{Deserialize, Serialize};
@@ -55,9 +55,8 @@
 //!     age: u32,
 //! }
 //!
-//! let exports = Engine::new()
-//!     .run("export default { name: 'Fred', age: 32 };")
-//!     .unwrap();
+//! let exports =
+//!     petitscript::run("export default { name: 'Fred', age: 32 };").unwrap();
 //! let user = from_value::<User>(exports.into_default().unwrap()).unwrap();
 //! assert_eq!(
 //!     user,
@@ -82,7 +81,7 @@
 //! [`from_value`] to pack and unpack values that contain functions.
 //!
 //! ```
-//! use petitscript::{Engine, Program, serde::from_value, value::Function};
+//! use petitscript::{Program, World, serde::from_value, value::Function};
 //! use serde::Deserialize;
 //!
 //! #[derive(Deserialize)]
@@ -91,7 +90,6 @@
 //!     procedure: Function,
 //! }
 //!
-//! let engine = Engine::new();
 //! let program = Program::parse(
 //!     r#"export default {
 //!   name: "Fred",
@@ -99,7 +97,7 @@
 //! };"#,
 //! )
 //! .unwrap();
-//! let world = engine.instantiate(program);
+//! let world = World::new(program);
 //! let exports = world.run().unwrap();
 //! let user = from_value::<User>(exports.into_default().unwrap()).unwrap();
 //! assert_eq!(user.name, "Fred");

@@ -1,9 +1,10 @@
 use crate::{
     error::ValueError,
     serde::FunctionPool,
-    value::{Value, ValueType},
+    value::{FromPetit, Value, ValueType},
 };
 use indexmap::IndexMap;
+use paste::paste;
 use serde::de::{
     self, IntoDeserializer, Unexpected,
     value::{
@@ -37,6 +38,22 @@ impl Deserializer {
     pub fn new(value: Value) -> Self {
         Self { value }
     }
+}
+
+/// Implement `deserialize_*` for an int type
+macro_rules! deserialize_int {
+    ($($type:ty)*) => {
+        $(paste! {
+            fn [<deserialize_ $type>]<V>(self, visitor: V)
+                -> Result<V::Value, Self::Error>
+            where
+                V: de::Visitor<'de>,
+            {
+                let i = $type::from_petit(self.value)?;
+                visitor.[<visit_ $type>](i)
+            }
+        })*
+    };
 }
 
 impl<'de> serde::Deserializer<'de> for Deserializer {
@@ -153,9 +170,12 @@ impl<'de> serde::Deserializer<'de> for Deserializer {
     }
 
     serde::forward_to_deserialize_any! {
-        unit bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str
+        unit bool f32 f64 char str
         string bytes byte_buf identifier ignored_any unit_struct struct map seq
         tuple tuple_struct
+    }
+    deserialize_int! {
+        i8 i16 i32 i64 i128 u8 u16 u32 u64 u128
     }
 }
 

@@ -933,8 +933,8 @@ impl<'w> VirtualMachine<'w> {
                     Some(target.clone())
                 } else {
                     return Err(RuntimeErrorKind::Property {
-                        value: Box::new(target),
-                        property: Box::new(property),
+                        value: format!("{target}"),
+                        property: format!("{property}"),
                     });
                 }
             }

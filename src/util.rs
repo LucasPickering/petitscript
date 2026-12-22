@@ -2,6 +2,55 @@
 
 pub mod indent;
 
+cfg_select! {
+    feature = "send" => {
+        /// A bound-only trait that requires `Send + Sync` iff the `send`
+        /// feature flag is enabled
+        ///
+        /// If the `send` feature is disabled, this trait is transparent and you
+        /// can ignore it.
+        pub trait MaybeSend: Send + Sync {}
+
+        impl<T: Send + Sync> MaybeSend for T {}
+    }
+    _ => {
+        pub trait MaybeSend {}
+
+        impl<T> MaybeSend for T {}
+    }
+}
+
+/// Create a trait object with an optional `Send + Sync`
+///
+/// The additional bounds are included if the `send` crate feature is enabled.
+/// This is an alternative to the [`MaybeSend`] trait. Trait objects only allow
+/// marker traits as additional bounds, so you can't do `dyn Trait + MaybeSend`.
+/// Without this macro, each trait object would have to declare an additional
+/// trait `trait MyTrait: Trait + MaybeSend`.
+macro_rules! dyn_send_bound {
+    ($type:path) => {
+        cfg_select! {
+            feature = "send" => {
+                dyn $type + Send + Sync
+            },
+            _ => {
+                dyn $type
+            },
+        }
+    };
+}
+pub(crate) use dyn_send_bound;
+
+/// Statically assert that a type implements `Send + Sync` IF the `send` crate
+/// feature is enabled
+macro_rules! assert_send_sync {
+    ($type:ty) => {
+        #[cfg(all(test, feature = "send"))]
+        static_assertions::assert_impl_all!($type: Send, Sync);
+    }
+}
+pub(crate) use assert_send_sync;
+
 /// Auto-incremented identifier
 ///
 /// Implementor is a newtype wrapper on an unsigned integer type. Many processes

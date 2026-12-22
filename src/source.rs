@@ -28,7 +28,7 @@ pub const SOURCE_EXTENSIONS: &[&str] = &["js", "ts"];
 ///
 /// # Cloning
 ///
-/// Cloning is cheap because source code is stored via `Arc<str>`.
+/// Cloning is cheap because source code is stored via `Rc<str>`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Source {
     /// Additional variant-specific fields
@@ -178,7 +178,7 @@ impl Source {
         &self.text
     }
 
-    /// Get an owned `Arc` to the source code
+    /// Get an owned reference-counted pointer to the source code
     ///
     /// Source code is preloaded during source creation, so this is cheap and
     /// infallible.

@@ -10,12 +10,29 @@ use crate::{
     error::RuntimeErrorKind,
     value::{Number, Object, Value, ValueType, function::Varargs},
 };
-use std::sync::LazyLock;
 
-/// Shared environment containing the standard library
-pub static STDLIB: LazyLock<Environment> = LazyLock::new(build);
+/// Get an environment containing the standard library
+pub fn stdlib() -> Environment {
+    // Shared environment with the stdlib
+    //
+    // Without send, it has to be created once per thread because it can't be
+    // shared across threads.
+    cfg_select! {
+        feature = "send" => {
+            use std::sync::LazyLock;
+            static STDLIB: LazyLock<Environment> = LazyLock::new(build);
+            STDLIB.clone()
+        }
+        _ => {
+            use std::cell::LazyCell;
+            thread_local! {
+                static STDLIB: LazyCell<Environment> = LazyCell::new(build);
+            }
+            STDLIB.with(|cell| (*cell).clone())
+        }
+    }
+}
 
-/// Build the standard library
 fn build() -> Environment {
     Environment::builder()
         .global_fn("Boolean", boolean)

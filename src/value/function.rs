@@ -2,6 +2,7 @@ use crate::{
     World,
     asm::{FunctionId, NamedValue, ProgramId},
     error::RuntimeErrorKind,
+    util::{MaybeSend, dyn_send_bound},
     value::{FromPetit, IntoPetit, Promise, Value},
 };
 use std::{
@@ -46,7 +47,7 @@ impl Function {
     /// or [`Exports::export_fn`](crate::Exports::export_fn).
     pub fn native<F, Args, Out>(name: impl Into<Arc<str>>, function: F) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Out + Send + Sync,
+        F: 'static + Fn(&World, Args) -> Out + MaybeSend,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {
@@ -65,9 +66,9 @@ impl Function {
         function: F,
     ) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Fut + Send + Sync,
+        F: 'static + Fn(&World, Args) -> Fut + MaybeSend,
         Args: FromPetitArgs,
-        Fut: 'static + Future + Send + Sync,
+        Fut: 'static + Future + MaybeSend,
         Fut::Output: IntoPetitResult,
     {
         let function = NativeFunction::new(move |world, args| {
@@ -255,9 +256,9 @@ pub(crate) struct NativeFunction(
         reason = "Cannot use typedef with dyn type"
     )]
     Arc<
-        dyn Fn(&World, Vec<Value>) -> Result<Value, RuntimeErrorKind>
-            + Send
-            + Sync,
+        dyn_send_bound!(
+            Fn(&World, Vec<Value>) -> Result<Value, RuntimeErrorKind>
+        ),
     >,
 );
 
@@ -265,7 +266,7 @@ impl NativeFunction {
     /// Wrap a Rust function to make it callable from PetitScript
     fn new<F, Args, Out>(f: F) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Out + Send + Sync,
+        F: 'static + Fn(&World, Args) -> Out + MaybeSend,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {
@@ -317,9 +318,9 @@ pub(crate) struct BoundFunction(
         reason = "Cannot use typedef with dyn type"
     )]
     Arc<
-        dyn Fn(&World, Value, Vec<Value>) -> Result<Value, RuntimeErrorKind>
-            + Send
-            + Sync,
+        dyn_send_bound!(
+            Fn(&World, Value, Vec<Value>) -> Result<Value, RuntimeErrorKind>
+        ),
     >,
 );
 
@@ -327,7 +328,7 @@ impl BoundFunction {
     /// Wrap a Rust function to make it callable from PetitScript
     pub(crate) fn new<F, This, Args, Out>(f: F) -> Self
     where
-        F: 'static + Fn(&World, This, Args) -> Out + Send + Sync,
+        F: 'static + Fn(&World, This, Args) -> Out + MaybeSend,
         This: FromPetit,
         Args: FromPetitArgs,
         Out: IntoPetitResult,

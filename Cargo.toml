@@ -47,6 +47,7 @@ tokio = {workspace = true, default-features = false, features = ["macros", "rt"]
 buffer = ["dep:bytes"]
 default = ["report"]
 report = ["dep:annotate-snippets"]
+send = []
 serde = ["dep:paste", "dep:serde", "indexmap/serde"]
 # For internal use only!
 unstable-asm = ["dep:serde-lexpr", "serde"]

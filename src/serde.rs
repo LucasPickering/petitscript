@@ -239,21 +239,32 @@ mod tests {
     use indexmap::indexmap;
     use serde::de::{DeserializeOwned, Visitor};
     use std::{
+        cell::LazyCell,
         fmt::{self, Debug},
-        sync::{Arc, LazyLock},
+        sync::Arc,
     };
     use test_case::test_case;
 
-    static USER_FUNCTION: LazyLock<Function> = LazyLock::new(|| {
-        // The program and function IDs are bogus, but they're good enough for
-        // ser/de
-        Function::user(
-            FunctionId::INITIAL,
-            ProgramId::new(),
-            Some("func".into()),
-            Arc::new([]),
-        )
-    });
+    /// Get a copy of the common user function
+    ///
+    /// This returns the same underlying function to ensure it matches exactly
+    /// (same program ID and everything).
+    fn user_function() -> Function {
+        thread_local! {
+            static USER_FUNCTION: LazyCell<Function> = LazyCell::new(|| {
+                // The program and function IDs are bogus, but they're good
+                // enough for ser/de
+                Function::user(
+                    FunctionId::INITIAL,
+                    ProgramId::new(),
+                    Some("func".into()),
+                    Arc::new([]),
+                )
+            });
+        }
+
+        USER_FUNCTION.with(|cell| (*cell).clone())
+    }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
     struct UnitStruct;
@@ -382,7 +393,7 @@ mod tests {
         "b".to_owned() => 32.into(),
         "c".to_owned() => indexmap! {"d".to_owned() => true.into()}.into()
     }; "object")]
-    #[test_case(USER_FUNCTION.clone(); "function_user")]
+    #[test_case(user_function(); "function_user")]
     #[test_case(
         // This will do pointer equality to ensure it's the same fn
         Function::native("func", |_, _: Value| 0);
@@ -409,7 +420,7 @@ mod tests {
 
     /// Serialize/deserialize directly into/from a Function, without the Value
     /// wrapper. This takes different code paths through Serializer/Deserializer
-    #[test_case(USER_FUNCTION.clone(); "user")]
+    #[test_case(user_function(); "user")]
     #[test_case(
         // This will do pointer equality to ensure it's the same fn
         Function::native("func", |_, _: Value| 0);
@@ -508,9 +519,9 @@ mod tests {
         "tagged_enum struct"
     )]
     #[test_case(
-        FunctionStruct { f: USER_FUNCTION.clone() },
-        // This works because user functions use structural equality
-        Object::new().insert("f", USER_FUNCTION.clone()).into();
+        FunctionStruct { f: user_function() },
+        // This works because it's the same exact fn object
+        Object::new().insert("f", user_function()).into();
         "function_struct"
     )]
     fn external_types_round_trip<'de, T>(external: T, value: Value)

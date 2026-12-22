@@ -4,6 +4,7 @@ use crate::{
     Exports, NativeModuleName, World,
     ast::Identifier,
     stdlib,
+    util::{MaybeSend, assert_send_sync, dyn_send_bound},
     value::{
         FromPetitArgs, Function, IntoPetitResult, Value, ValueType,
         function::BoundFunction,
@@ -28,12 +29,11 @@ use std::{
 /// (see [`Environment::fork`]).
 #[derive(Clone, Debug)]
 pub struct Environment {
-    /// The inner env is immutable because of the wrapping `Arc`
+    /// The inner env is immutable because of the wrapping pointer
     inner: Arc<EnvironmentInner>,
 }
 
-#[cfg(test)]
-static_assertions::assert_impl_all!(Value: Send, Sync);
+assert_send_sync!(Environment);
 
 impl Environment {
     /// Create an empty [`EnvironmentBuilder`]
@@ -106,7 +106,7 @@ impl Environment {
     /// With the `send` crate feature enabled, the same environment will be
     /// shared across all threads.
     pub fn stdlib() -> Self {
-        stdlib::STDLIB.clone()
+        stdlib::stdlib()
     }
 
     /// Get app data of type `T` from the environment
@@ -180,7 +180,7 @@ struct EnvironmentInner {
     parent: Option<Environment>,
 
     /// Arbitrary user-defined data attached to this world
-    app_data: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    app_data: HashMap<TypeId, Box<dyn_send_bound!(Any)>>,
     /// Values bound by name
     globals: HashMap<Identifier, Value>,
     /// Native modules registered by the user
@@ -231,7 +231,7 @@ impl EnvironmentBuilder {
     /// `T`, the existing value will be **overwritten**.
     ///
     /// See the [example in the crate root](crate#app-data).
-    pub fn app_data<T: Any + Send + Sync>(mut self, data: T) -> Self {
+    pub fn app_data<T: Any + Debug + MaybeSend>(mut self, data: T) -> Self {
         self.inner
             .app_data
             .insert(TypeId::of::<T>(), Box::new(data));

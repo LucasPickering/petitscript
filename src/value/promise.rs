@@ -1,15 +1,21 @@
 //! Promises via Rust futures
 
+use tokio::sync::Mutex;
+
 #[cfg(doc)]
 use crate::World;
-use crate::{Value, error::RuntimeErrorKind, value::IntoPetitResult};
+use crate::{
+    Value,
+    error::RuntimeErrorKind,
+    util::{MaybeSend, dyn_send_bound},
+    value::IntoPetitResult,
+};
 use std::{
     fmt::{self, Debug, Display},
     mem,
     pin::Pin,
     sync::Arc,
 };
-use tokio::sync::Mutex;
 
 /// A deferred computation
 ///
@@ -31,6 +37,9 @@ pub struct Promise(
     /// [`Self::resolve`] is optimized so that the `Mutex` is ignored if there
     /// is only one owner of this promise. That path should be hit in most
     /// cases.
+    ///
+    /// The mutex is required even in `!Send` mode because it has to be held
+    /// across an `await`.
     Arc<Mutex<PromiseInner>>,
 );
 
@@ -40,7 +49,7 @@ impl Promise {
     /// `Out` is any type that can convert to a `Result<Value,
     /// RuntimeErrorKind>`. See [`IntoPetitResult`].
     pub fn new<Out>(
-        future: impl 'static + Future<Output = Out> + Send + Sync,
+        future: impl 'static + Future<Output = Out> + MaybeSend,
     ) -> Self
     where
         Out: IntoPetitResult,
@@ -79,6 +88,7 @@ impl Promise {
                 // resolve the future, then put the result back so they can see
                 // it.
                 let mut inner = promise.lock().await;
+
                 // This could panic if the given future sucks. In that case,
                 // we'll leave the Pending behind and subsequent resolvers will
                 // just straight up fail. The future can only be eaten once so
@@ -111,7 +121,7 @@ impl PartialEq for Promise {
 
 impl<Fut> From<Fut> for Promise
 where
-    Fut: 'static + Future + Send + Sync,
+    Fut: 'static + Future + MaybeSend,
     Fut::Output: IntoPetitResult,
 {
     /// Convert a Rust future to a [`Promise`]
@@ -121,14 +131,8 @@ where
 }
 
 // Boy golly do i love angle brackets!!
-type PromiseFuture = Pin<
-    Box<
-        dyn Future<Output = Result<Value, RuntimeErrorKind>>
-            + Send
-            + Sync
-            + 'static,
-    >,
->;
+type PromiseFuture =
+    Pin<Box<dyn_send_bound!(Future<Output = Result<Value, RuntimeErrorKind>>)>>;
 
 /// State machine for a promise
 enum PromiseInner {

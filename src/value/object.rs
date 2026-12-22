@@ -2,7 +2,10 @@
 
 use crate::{
     World,
-    util::indent::{DisplayIndent, Indent, Indenter, Repeat, impl_display},
+    util::{
+        MaybeSend,
+        indent::{DisplayIndent, Indent, Indenter, Repeat, impl_display},
+    },
     value::{self, FromPetitArgs, Function, IntoPetitResult, Value},
 };
 use indexmap::IndexMap;
@@ -73,7 +76,7 @@ impl Object {
         function: F,
     ) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Out + Send + Sync,
+        F: 'static + Fn(&World, Args) -> Out + MaybeSend,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {

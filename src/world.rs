@@ -6,6 +6,7 @@ use crate::{
     asm::Program,
     environment::Environment,
     error::{RuntimeError, UnknownAppData},
+    util::{MaybeSend, assert_send_sync},
     value::{FromPetitArgs, IntoPetitResult, Value, function::Function},
     vm::VirtualMachine,
 };
@@ -42,8 +43,7 @@ pub struct World {
     program: Program,
 }
 
-#[cfg(test)]
-static_assertions::assert_impl_all!(Value: Send, Sync);
+assert_send_sync!(World);
 
 impl World {
     /// Initialize a new world that can execute the given program in the default
@@ -361,7 +361,7 @@ impl Exports {
         name: impl Into<String>,
         function: F,
     ) where
-        F: 'static + Fn(&World, Args) -> Out + Send + Sync,
+        F: 'static + Fn(&World, Args) -> Out + MaybeSend,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {
@@ -380,9 +380,9 @@ impl Exports {
         name: impl Into<String>,
         function: F,
     ) where
-        F: 'static + Fn(&World, Args) -> Fut + Send + Sync,
+        F: 'static + Fn(&World, Args) -> Fut + MaybeSend,
         Args: FromPetitArgs,
-        Fut: 'static + Future + Send + Sync,
+        Fut: 'static + Future + MaybeSend,
         Fut::Output: IntoPetitResult,
     {
         // Use the naem as the and also attach it to the function for printing

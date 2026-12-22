@@ -1,7 +1,7 @@
 //! Sometimes bad things happen
 
 use crate::{
-    NativeModuleName, Value,
+    NativeModuleName,
     ast::Identifier,
     source::{SOURCE_EXTENSIONS, SourceTable, Span},
     value::ValueType,
@@ -68,6 +68,7 @@ pub enum Error {
     Value(#[from] ValueError),
 }
 
+// Error is Send+Sync regardless of the `send` crate feature
 #[cfg(test)]
 static_assertions::assert_impl_all!(Error: Send, Sync);
 
@@ -744,10 +745,11 @@ pub enum RuntimeErrorKind {
     /// Attempted to get a property of `null` or `undefined`
     #[error("cannot read properties of `{value}` (property \"{property}\")")]
     Property {
+        // These are stringified because Value may be !Send
         /// Value being targeted (`null` or `undefined`)
-        value: Box<Value>,
+        value: String,
         /// Property being accessed (typically a string)
-        property: Box<Value>,
+        property: String,
     },
 
     /// Attempted to execute an instruction in the virtual machine after
@@ -786,9 +788,7 @@ pub enum RuntimeErrorKind {
 
 impl RuntimeErrorKind {
     /// Wrap a custom error type
-    pub fn other(
-        error: impl Into<Box<dyn 'static + StdError + Send + Sync>>,
-    ) -> Self {
+    pub fn other(error: impl Into<Box<dyn StdError + Send + Sync>>) -> Self {
         Self::Other(error.into())
     }
 
@@ -933,9 +933,7 @@ pub enum ValueError {
 
 impl ValueError {
     /// Wrap a custom error type
-    pub fn other(
-        error: impl Into<Box<dyn 'static + StdError + Send + Sync>>,
-    ) -> Self {
+    pub fn other(error: impl Into<Box<dyn StdError + Send + Sync>>) -> Self {
         Self::Other(error.into())
     }
 }

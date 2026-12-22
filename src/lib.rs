@@ -57,8 +57,9 @@
 //!
 //! ## `Send`/`Sync`
 //!
-//! All PetitScript types implement [`Send`] and [`Sync`], meaning they can be
-//! shared across Rust threads. See the [multithreading
+//! By default, PetitScript types are **not** thread-safe. Enable the `send`
+//! feature flag to have all types implement [`Send`] and [`Sync`]. This enables
+//! sharing across Rust threads. See the [multithreading
 //! example](#multithreading).
 //!
 //! # Examples
@@ -132,6 +133,7 @@
 //! ```
 //! # use petitscript::{Environment, Exports, Program, World};
 //! # use std::sync::atomic::{AtomicU32, Ordering};
+//! #[derive(Debug)]
 //! struct Counter(AtomicU32);
 //!
 //! // Define your native module
@@ -180,11 +182,15 @@
 //!
 //! ## Multithreading
 //!
-//! Everycore type in PetitScript is immutable and
-//! [reference-counted](std::sync::Arc), meaning it can be cheaply cloned and
-//! shared.
+//! > **Requires the `send` crate feature enabled**
+//!
+//! **With the `send` feature**, every core type in PetitScript is
+//! immutable and [reference-counted](std::sync::Arc), meaning it can be cheaply
+//! cloned and shared.
 //!
 //! ```
+//! # #[cfg(feature = "send")]
+//! # {
 //! # use petitscript::{Environment, Program, Value, World, value::ValueType};
 //! let program = Program::parse("export const f  = (n) => n * 2;").unwrap();
 //! let world = World::new(program);
@@ -202,6 +208,7 @@
 //! assert_eq!(f.to_string(), "[Function `f` (user)]");
 //! // You can even call the function in a new thread!
 //! assert_eq!(world.call(f, [2]).unwrap(), 4.into());
+//! # }
 //! ```
 //!
 //! <div class="warning">
@@ -216,6 +223,10 @@
 //!
 //! - `buffer`: Enable [binary buffers](Value::Buffer) via the [`bytes`] crate
 //! - `report`: Enable pretty [error reporting](error::Report)
+//! - `send`: Enable `Send + Sync` for all PS types
+//!   - This makes `World`, `Value`, etc. thread-safe, but imposes the same
+//!     requirements on app data, so it's disabled by default.
+//!   - See the [multithreading example](#multithreading).
 //! - `serde`: Enable [`serde`] support
 
 mod asm;

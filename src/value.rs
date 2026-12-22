@@ -22,7 +22,10 @@ pub use string::PetitString;
 
 use crate::{
     error::{RuntimeErrorKind, ValueError},
-    util::indent::{DisplayIndent, Indenter, impl_display},
+    util::{
+        assert_send_sync,
+        indent::{DisplayIndent, Indenter, impl_display},
+    },
     value::macros::{
         impl_value_conversions, impl_value_from, impl_value_numeric_binary_op,
     },
@@ -83,8 +86,7 @@ pub enum Value {
     Buffer(Buffer),
 }
 
-#[cfg(test)]
-static_assertions::assert_impl_all!(Value: Send, Sync);
+assert_send_sync!(Value);
 #[cfg(test)]
 // Value is used a LOT, so changes to its size should be intentional
 static_assertions::assert_eq_size!(Value, [u8; 16]);
@@ -647,17 +649,24 @@ fn with_mut<T: Clone>(mut arc: Arc<T>, f: impl FnOnce(&mut T)) -> Arc<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::LazyLock;
-
     use super::*;
     use crate::{
         World,
         value::Value::{Null, Undefined},
     };
+    use std::cell::LazyCell;
     use test_case::test_case;
 
-    static THUNK: LazyLock<Function> =
-        LazyLock::new(|| Function::native("thunk", thunk));
+    fn get_thunk() -> Function {
+        // Use a thread local so the function is shared when possible. This
+        // makes the equality test pass
+        thread_local! {
+            static THUNK: LazyCell<Function> = LazyCell::new(
+                || Function::native("thunk", thunk)
+            );
+        }
+        THUNK.with(|cell| (*cell).clone())
+    }
 
     fn thunk(_world: &World, (): ()) {}
 
@@ -677,7 +686,7 @@ mod tests {
     #[test_case([1,2], true; "array")]
     #[test_case(Object::default(), true; "object_empty")]
     #[test_case([("a", 1)], true; "object")]
-    #[test_case(THUNK.clone(), true; "function")]
+    #[test_case(get_thunk(), true; "function")]
     #[cfg_attr(
         feature = "buffer",
         test_case(Buffer::default(), true; "buffer_empty"),
@@ -706,7 +715,7 @@ mod tests {
     #[test_case([1, 2], None::<Number>; "array_2")]
     #[test_case(Object::default(), None::<Number>; "object_empty")]
     #[test_case([("a", 1)], None::<Number>; "object")]
-    #[test_case(THUNK.clone(), None::<Number>; "function")]
+    #[test_case(get_thunk(), None::<Number>; "function")]
     #[cfg_attr(
         feature = "buffer",
         test_case(Buffer::default(), None::<Number>; "buffer_empty"),
@@ -737,7 +746,7 @@ mod tests {
     #[test_case("test", "test"; "string")]
     #[test_case([1, 2], "1,2"; "array")]
     #[test_case([("a", 1)], "[Object object]"; "object")]
-    #[test_case(THUNK.clone(), "[Function `thunk` (native)]"; "function")]
+    #[test_case(get_thunk(), "[Function `thunk` (native)]"; "function")]
     #[cfg_attr(
         feature = "buffer",
         test_case(Buffer::from([1, 2]), "[Buffer buffer]"; "buffer"),
@@ -758,7 +767,7 @@ mod tests {
     #[test_case("hello", "hello"; "string")]
     #[test_case([1, 2], [1, 2]; "array")]
     #[test_case([("a", 1)], [("a", 1)]; "object")]
-    #[test_case(THUNK.clone(), THUNK.clone(); "function native")]
+    #[test_case(get_thunk(), get_thunk(); "function native")]
     #[cfg_attr(
         feature = "buffer",
         test_case(Buffer::from([1u8, 2u8]), [1u8, 2u8].as_slice(); "buffer")
@@ -842,7 +851,7 @@ mod tests {
         "object string"
     )]
     #[test_case(
-        THUNK.clone(), "s",
+        get_thunk(), "s",
         "[Function `thunk` (native)]s", "s[Function `thunk` (native)]";
         "function string"
     )]

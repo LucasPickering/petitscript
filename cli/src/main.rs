@@ -10,17 +10,10 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::LazyLock,
 };
 
 /// File extension for PetitScript assembly
 const ASSEMBLY_EXTENSION: &str = "psm";
-static ENV: LazyLock<Environment> = LazyLock::new(|| {
-    let mut math = Exports::default();
-    math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
-    math.export_fn("error", |_, (a, b): (Number, Number)| a + b);
-    Environment::stdlib().fork().module("math", math).build()
-});
 
 /// PetitScript compiler and executor
 #[derive(Parser)]
@@ -87,12 +80,20 @@ fn run(args: Args) -> Result<(), Box<dyn StdError>> {
         Subcommand::Run { input: path } => {
             let source = Source::file(&path)?;
             let program = parse_program(source)?;
-            let world = World::with_env(ENV.clone(), program);
+            let world = World::with_env(env(), program);
             let exports = world.run()?;
             println!("Exported:\n{exports:#}");
         }
     }
     Ok(())
+}
+
+/// Build the environment for execution
+fn env() -> Environment {
+    let mut math = Exports::default();
+    math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+    math.export_fn("error", |_, (a, b): (Number, Number)| a + b);
+    Environment::stdlib().fork().module("math", math).build()
 }
 
 /// Parse a program from a file

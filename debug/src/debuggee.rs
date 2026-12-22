@@ -39,7 +39,7 @@ use tracing::{debug, error, info, info_span, warn};
 /// PS is single-threaded, so we don't need to actually track threads. Each
 /// program just has a main thread.
 const THREAD_ID: i64 = 0;
-static ENV: LazyLock<Arc<Environment>> = LazyLock::new(|| {
+static ENV: LazyLock<Environment> = LazyLock::new(|| {
     let mut math = Exports::default();
     math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
     Environment::stdlib().fork().module("math", math).build()

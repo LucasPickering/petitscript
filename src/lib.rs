@@ -185,6 +185,8 @@
 //! shared.
 //!
 //! ```
+//! # #[cfg(feature = "send")]
+//! # mod wrapper {
 //! # use petitscript::{Environment, Program, Value, World, value::ValueType};
 //! let program = Program::parse("export const f  = (n) => n * 2;").unwrap();
 //! let world = World::new(program);
@@ -202,6 +204,7 @@
 //! assert_eq!(f.to_string(), "[Function `f` (user)]");
 //! // You can even call the function in a new thread!
 //! assert_eq!(world.call(f, [2]).unwrap(), 4.into());
+//! # }
 //! ```
 //!
 //! <div class="warning">

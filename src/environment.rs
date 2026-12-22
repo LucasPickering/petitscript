@@ -3,7 +3,7 @@
 use crate::{
     Exports, NativeModuleName, World,
     ast::Identifier,
-    stdlib::STDLIB,
+    stdlib,
     value::{
         FromPetitArgs, Function, IntoPetitResult, Value, ValueType,
         function::BoundFunction,
@@ -12,6 +12,7 @@ use crate::{
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
+    fmt::Debug,
     sync::Arc,
 };
 
@@ -22,34 +23,17 @@ use std::{
 /// - [Native modules](crate#native-modules)
 /// - [App data](crate#app-data)
 ///
-/// There is no way to get a bare `Environment`; it will always be wrapped in
-/// an [`Arc`] to ensure it's immutable and shareable. Once built, an
-/// environment cannot be modified. You can extend an existing environment by
-/// building a new one based on it (see [`Environment::fork`]).
-#[derive(Debug)]
+/// Once built, an environment cannot be modified, but it can be cloned cheaply.
+/// You can extend an existing environment by building a new one based on it
+/// (see [`Environment::fork`]).
+#[derive(Clone, Debug)]
 pub struct Environment {
-    /// Parent environment in the linked list
-    parent: Option<Arc<Self>>,
-
-    /// Arbitrary user-defined data attached to this world
-    app_data: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
-    /// Values bound by name
-    globals: HashMap<Identifier, Value>,
-    /// Native modules registered by the user
-    ///
-    /// This is the only way to provide named module imports. All other imports
-    /// must be by relative path.
-    modules: HashMap<NativeModuleName, Exports>,
-    /// A set of bindings scoped to a particular type, such as `Array.map`
-    ///
-    /// Prototypes are restricted to only storing functions, as there is no use
-    /// for constants in the prototype. Prototypes cannot be extended or
-    /// modified by users, so this exists only in the environment.
-    prototypes: HashMap<ValueType, Prototype>,
+    /// The inner env is immutable because of the wrapping `Arc`
+    inner: Arc<EnvironmentInner>,
 }
 
 #[cfg(test)]
-static_assertions::assert_impl_all!(Environment: Send, Sync);
+static_assertions::assert_impl_all!(Value: Send, Sync);
 
 impl Environment {
     /// Create an empty [`EnvironmentBuilder`]
@@ -65,13 +49,7 @@ impl Environment {
     ///
     /// </div>
     pub fn builder() -> EnvironmentBuilder {
-        EnvironmentBuilder::new(Environment {
-            parent: None,
-            app_data: HashMap::new(),
-            globals: HashMap::new(),
-            modules: HashMap::new(),
-            prototypes: HashMap::new(),
-        })
+        EnvironmentBuilder::new(EnvironmentInner::default())
     }
 
     /// Create a new [`EnvironmentBuilder`] based on this environment
@@ -113,32 +91,36 @@ impl Environment {
     /// let exports2 = World::with_env(child2, program).run().unwrap();
     /// assert_eq!(exports2.into_default(), Some(21.into()));
     /// ```
-    pub fn fork(self: &Arc<Self>) -> EnvironmentBuilder {
-        EnvironmentBuilder::new(Self {
+    pub fn fork(&self) -> EnvironmentBuilder {
+        EnvironmentBuilder::new(EnvironmentInner {
             parent: Some(self.clone()),
-            app_data: HashMap::new(),
-            globals: HashMap::new(),
-            modules: HashMap::new(),
-            prototypes: HashMap::new(),
+            ..Default::default()
         })
     }
 
     /// Get an environment with the [PetitScript standard library](https://petitscript.lucaspickering.me/stdlib.html)
     ///
     /// The standard library environment is cached such that only the first call
-    /// to this will create a new environment. Subsequent calls will share that
-    /// environment.
-    pub fn stdlib() -> Arc<Self> {
-        STDLIB.clone()
+    /// to this *per thread* will create a new environment. Subsequent calls
+    /// will share that environment.
+    ///
+    /// With the `send` crate feature enabled, the same environment will be
+    /// shared across all threads.
+    pub fn stdlib() -> Self {
+        stdlib::STDLIB.clone()
     }
 
     /// Get app data of type `T` from the environment
-    pub(crate) fn app_data<T: Any + Send + Sync>(&self) -> Option<&T> {
+    pub(crate) fn app_data<T: Any>(&self) -> Option<&T> {
         self.get_recursive(|env| {
             let data = env.app_data.get(&TypeId::of::<T>())?;
             // Downcast can never fail because the key and value are derived
             // from the same original type T
-            Some(data.downcast_ref().expect("Incorrect type for app data"))
+            Some(
+                (&**data as &dyn Any)
+                    .downcast_ref()
+                    .expect("Incorrect type for app data"),
+            )
         })
     }
 
@@ -170,21 +152,49 @@ impl Environment {
     ///
     /// *All* accessor methods should use this to ensure access walks up the
     /// inheritance chain to the root.
-    fn get_recursive<T>(&self, f: impl Fn(&Self) -> Option<&T>) -> Option<&T> {
+    fn get_recursive<T>(
+        &self,
+        f: impl Fn(&EnvironmentInner) -> Option<&T>,
+    ) -> Option<&T> {
         let mut env = self;
         // Walk up the linked list until we find a match or hit the root.
         // This could also be expressed with recursive calls, but my intuition
         // is that a loop is (much) faster.
         loop {
-            if let Some(out) = f(env) {
+            if let Some(out) = f(&env.inner) {
                 return Some(out);
-            } else if let Some(parent) = &env.parent {
+            } else if let Some(parent) = &env.inner.parent {
                 env = parent; // Recursion!!
             } else {
                 return None; // End of the line
             }
         }
     }
+}
+
+/// Inner data for an environment
+///
+/// The parent wraps this in an `Arc`.
+#[derive(Debug, Default)]
+struct EnvironmentInner {
+    /// Parent environment in the linked list
+    parent: Option<Environment>,
+
+    /// Arbitrary user-defined data attached to this world
+    app_data: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    /// Values bound by name
+    globals: HashMap<Identifier, Value>,
+    /// Native modules registered by the user
+    ///
+    /// This is the only way to provide named module imports. All other imports
+    /// must be by relative path.
+    modules: HashMap<NativeModuleName, Exports>,
+    /// A set of bindings scoped to a particular type, such as `Array.map`
+    ///
+    /// Prototypes are restricted to only storing functions, as there is no use
+    /// for constants in the prototype. Prototypes cannot be extended or
+    /// modified by users, so this exists only in the environment.
+    prototypes: HashMap<ValueType, Prototype>,
 }
 
 /// Builder struct for [`Environment`]
@@ -197,17 +207,19 @@ impl Environment {
 #[derive(Debug)]
 pub struct EnvironmentBuilder {
     /// A mutable environment under construction
-    inner: Environment,
+    inner: EnvironmentInner,
 }
 
 impl EnvironmentBuilder {
-    fn new(environment: Environment) -> Self {
-        Self { inner: environment }
+    fn new(inner: EnvironmentInner) -> Self {
+        Self { inner }
     }
 
     /// Finalize the constructed [`Environment`]
-    pub fn build(self) -> Arc<Environment> {
-        Arc::new(self.inner)
+    pub fn build(self) -> Environment {
+        Environment {
+            inner: Arc::new(self.inner),
+        }
     }
 
     /// Attach arbitrary data of a statically known type to this environment
@@ -220,7 +232,7 @@ impl EnvironmentBuilder {
     /// `T`, the existing value will be **overwritten**.
     ///
     /// See the [example in the crate root](crate#app-data).
-    pub fn app_data<T: Any + Send + Sync>(mut self, data: T) -> Self {
+    pub fn app_data<T: Any + Debug + Send + Sync>(mut self, data: T) -> Self {
         self.inner
             .app_data
             .insert(TypeId::of::<T>(), Box::new(data));

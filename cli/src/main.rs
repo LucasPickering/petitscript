@@ -10,12 +10,12 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::{Arc, LazyLock},
+    sync::LazyLock,
 };
 
 /// File extension for PetitScript assembly
 const ASSEMBLY_EXTENSION: &str = "psm";
-static ENV: LazyLock<Arc<Environment>> = LazyLock::new(|| {
+static ENV: LazyLock<Environment> = LazyLock::new(|| {
     let mut math = Exports::default();
     math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
     math.export_fn("error", |_, (a, b): (Number, Number)| a + b);

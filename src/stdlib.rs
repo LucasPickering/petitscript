@@ -10,16 +10,13 @@ use crate::{
     error::RuntimeErrorKind,
     value::{Number, Object, Value, ValueType, function::Varargs},
 };
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
-/// An environment with the PS standard library
-///
-/// This is initialized on the first access and can be shared infinitely after
-/// that.
-pub static STDLIB: LazyLock<Arc<Environment>> = LazyLock::new(stdlib);
+/// Shared environment containing the standard library
+pub static STDLIB: LazyLock<Environment> = LazyLock::new(build);
 
 /// Build the standard library
-fn stdlib() -> Arc<Environment> {
+fn build() -> Environment {
     Environment::builder()
         .global_fn("Boolean", boolean)
         .global_fn("Number", number)

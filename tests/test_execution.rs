@@ -5,21 +5,22 @@ use petitscript::{
     value::Number,
 };
 use pretty_assertions::assert_eq;
-use std::{
-    path::Path,
-    sync::{Arc, LazyLock},
-};
+use std::{cell::LazyCell, path::Path};
 use test_case::test_case;
 
-/// Shared environment used for all tests
-static ENV: LazyLock<Arc<Environment>> = LazyLock::new(|| {
-    let mut math = Exports::default();
-    math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
-    math.export_fn("error", |_, ()| -> Result<(), ValueError> {
-        Err(ValueError::other("bad thing"))
+thread_local! {
+    /// Shared environment used for all tests
+    ///
+    /// Use a thread local because it's !Send without the `send` crate feature.
+    static ENV: LazyCell<Environment> = LazyCell::new(|| {
+        let mut math = Exports::default();
+        math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+        math.export_fn("error", |_, ()| -> Result<(), ValueError> {
+            Err(ValueError::other("bad thing"))
+        });
+        Environment::stdlib().fork().module("math", math).build()
     });
-    Environment::stdlib().fork().module("math", math).build()
-});
+}
 
 /// Test a full compile+execution pipeline for an external PS file
 ///
@@ -146,5 +147,5 @@ fn make_world(path: impl AsRef<Path>) -> World {
     // Only propagate runtime errors. Everything else is a panic.
     let source = Source::file(path).unwrap();
     let program = source.parse().unwrap();
-    World::with_env(ENV.clone(), program)
+    World::with_env(ENV.with(|env| (*env).clone()), program)
 }

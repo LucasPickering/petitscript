@@ -1,6 +1,6 @@
 use petitscript::Source;
 use pretty_assertions::assert_eq;
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 /// Test parse -> display -> parse round trip
 ///
@@ -19,7 +19,7 @@ fn display_round_trip() {
     let parsed = source.parse().unwrap_or_else(|error| panic!("{error:#}"));
     // This line is what we're testing!! The source codes won't be textually
     // equal, but they should be semantically equal
-    let stringified: Arc<str> = parsed.root_ast().to_string().into();
+    let stringified = parsed.root_ast().to_string();
     let reparsed = Source::raw_at(stringified.clone(), js_root.to_owned())
         .parse()
         .unwrap_or_else(|error| panic!("{error:#}"));

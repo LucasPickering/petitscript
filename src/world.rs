@@ -38,13 +38,13 @@ use std::{
 #[derive(Clone, Debug)]
 pub struct World {
     /// Globals, prototypes, and native modules
-    environment: Arc<Environment>,
+    environment: Environment,
     /// Program we'll be executing
     program: Arc<Program>,
 }
 
 #[cfg(test)]
-static_assertions::assert_impl_all!(World: Send, Sync);
+static_assertions::assert_impl_all!(Value: Send, Sync);
 
 impl World {
     /// Initialize a new world that can execute the given program in the default
@@ -57,7 +57,7 @@ impl World {
 
     /// Initialize a new world that can execute the given program
     pub fn with_env(
-        environment: Arc<Environment>,
+        environment: Environment,
         program: impl Into<Arc<Program>>,
     ) -> Self {
         Self {
@@ -86,7 +86,7 @@ impl World {
     /// # Errors
     ///
     /// Return [`UnknownAppData`] if there is no app data of type `T`.
-    pub fn app_data<T: Any + Send + Sync>(&self) -> Result<&T, UnknownAppData> {
+    pub fn app_data<T: Any>(&self) -> Result<&T, UnknownAppData> {
         self.environment
             .app_data::<T>()
             .ok_or_else(|| UnknownAppData {

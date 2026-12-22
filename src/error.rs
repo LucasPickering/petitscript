@@ -616,7 +616,6 @@ impl Report for RuntimeError {
         ) -> Element<'ast> {
             if let Some(span) = frame.location {
                 let source = sources.get(span.source_id);
-                // TODO move frame name next to file name
                 let annotation = AnnotationKind::Primary
                     .span(span.as_range())
                     .label(format!("in {}", frame.name));

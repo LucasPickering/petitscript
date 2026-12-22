@@ -1,0 +1,21 @@
+# TODO
+
+- Language/runtime features
+  - Static app data (or Send/Sync feature toggle)
+  - Recursion
+    - Enable the test case!!
+  - Extension types
+- Performance
+  - Prevent unnecessary clones from references
+    - Right now, every reference expression clones from the local slot. The compiler should track when a local is last consumed so its value can be moved. This will enable optimistic mutation in way more places
+  - Add tests for optimistic mutation
+  - Replace oxc with a smaller (or custom) parser
+- Debugger
+  - Fix "step out"
+    - Right now it doesn't restore the function/args on the temp stack when jumping back to CALL, so stepping forward again doesn't work
+- Cleanup
+  - Replace annotate-snippets with custom error rendering
+- Documentation
+  - Document standard library
+  - Finish language tour
+    - Add basic code examples

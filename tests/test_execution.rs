@@ -38,7 +38,6 @@ static ENV: LazyLock<Arc<Environment>> = LazyLock::new(|| {
 #[test_case("propertyAccess.js"; "property_access")]
 #[test_case("prototype.js"; "prototype")]
 #[test_case("template.js"; "template")]
-// TODO enable recursion test case
 // #[test_case("recursion.js", [("direct", 0), ("mutual", 0)]; "recursion")]
 #[test_case("varargs.js"; "varargs")]
 fn execution(file_name: &'static str) {

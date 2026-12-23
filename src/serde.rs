@@ -317,6 +317,8 @@ mod tests {
         }
     }
 
+    // The serialized form will vary based on the buffer feature being
+    // enabled/disabled. This can deserialize a sequence OR byte buffer
     impl<'de> Deserialize<'de> for Bytes {
         fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
         where
@@ -324,7 +326,7 @@ mod tests {
         {
             struct BytesVisitor;
 
-            impl Visitor<'_> for BytesVisitor {
+            impl<'de> Visitor<'de> for BytesVisitor {
                 type Value = Bytes;
 
                 fn expecting(
@@ -339,6 +341,20 @@ mod tests {
                     E: serde::de::Error,
                 {
                     Ok(Bytes(v))
+                }
+
+                fn visit_seq<A>(
+                    self,
+                    mut seq: A,
+                ) -> Result<Self::Value, A::Error>
+                where
+                    A: serde::de::SeqAccess<'de>,
+                {
+                    let mut vec = Vec::new();
+                    while let Some(element) = seq.next_element()? {
+                        vec.push(element);
+                    }
+                    Ok(Bytes(vec))
                 }
             }
 
@@ -434,22 +450,14 @@ mod tests {
         Object::new().insert("a", 2).insert("b", 4).into();
         "object indexmap"
     )]
-    #[cfg_attr(
-        feature = "buffer",
-        test_case(
-            Bytes(vec![0u8, 1u8, 2u8]),
-            Value::Buffer([0u8, 1u8, 2u8].as_slice().into());
-            "buffer"
-        ),
-    )]
-    #[cfg_attr(
-        // With "buffer" disabled, bytes serialize as an array
-        not(feature = "buffer"),
-        test_case(
-            vec![0u8, 1u8, 2u8],
-            Value::Array([0, 1, 2].into());
-            "byte array"
-        ),
+    #[test_case(
+        Bytes(vec![0u8, 1u8, 2u8]),
+        cfg_select! {
+            // With "buffer" disabled, bytes serialize as an array
+            feature = "buffer" => Value::Buffer([0u8, 1u8, 2u8].as_slice().into()),
+            _ => Value::Array([0, 1, 2].into()),
+        };
+        "byte array"
     )]
     #[test_case(None::<&str>, Value::Null; "option none")]
     #[test_case(Some("hi".to_owned()), "hi".into(); "option some")]

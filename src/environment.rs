@@ -231,7 +231,7 @@ impl EnvironmentBuilder {
     /// `T`, the existing value will be **overwritten**.
     ///
     /// See the [example in the crate root](crate#app-data).
-    pub fn app_data<T: Any + Debug + Send + Sync>(mut self, data: T) -> Self {
+    pub fn app_data<T: Any + Send + Sync>(mut self, data: T) -> Self {
         self.inner
             .app_data
             .insert(TypeId::of::<T>(), Box::new(data));

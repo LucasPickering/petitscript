@@ -2,12 +2,15 @@
 
 use crate::{
     Value, World,
+    module::ModuleBuilder,
     value::{Object, Promise},
 };
 
 /// `Promise` module
 pub fn module() -> Object {
-    Object::default().insert_fn("resolve", resolve)
+    ModuleBuilder::new()
+        .function("resolve", resolve)
+        .into_object()
 }
 
 /// `Promise.resolve`: Create a promise that immediately resolves to the given

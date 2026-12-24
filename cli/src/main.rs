@@ -1,7 +1,8 @@
 use annotate_snippets::Renderer;
 use clap::Parser;
 use petitscript::{
-    Environment, Exports, Program, Source, World, error::Error, value::Number,
+    Environment, ModuleBuilder, Program, Source, World, error::Error,
+    value::Number,
 };
 use std::{
     error::Error as StdError,
@@ -90,9 +91,9 @@ fn run(args: Args) -> Result<(), Box<dyn StdError>> {
 
 /// Build the environment for execution
 fn env() -> Environment {
-    let mut math = Exports::default();
-    math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
-    math.export_fn("error", |_, (a, b): (Number, Number)| a + b);
+    let math = ModuleBuilder::new()
+        .function("add", |_, (a, b): (Number, Number)| a + b)
+        .function("error", |_, (a, b): (Number, Number)| a + b);
     Environment::stdlib().fork().module("math", math).build()
 }
 

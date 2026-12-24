@@ -2,16 +2,18 @@
 
 use crate::{
     Value, World,
+    module::ModuleBuilder,
     value::{Array, Object, PetitString},
 };
 
 /// `Object` module
 pub fn module() -> Object {
-    Object::default()
-        .insert_fn("entries", entries)
-        .insert_fn("hasOwn", has_own)
-        .insert_fn("keys", keys)
-        .insert_fn("values", values)
+    ModuleBuilder::new()
+        .function("entries", entries)
+        .function("hasOwn", has_own)
+        .function("keys", keys)
+        .function("values", values)
+        .into_object()
 }
 
 /// `Object.entries`: get the entries of an object as an array of `[[key,

@@ -131,14 +131,13 @@
 //! data value for any specific type `T`.
 //!
 //! ```
-//! # use petitscript::{Environment, Exports, Program, World};
+//! # use petitscript::{Environment, ModuleBuilder, Program, World};
 //! # use std::sync::atomic::{AtomicU32, Ordering};
 //! #[derive(Debug)]
 //! struct Counter(AtomicU32);
 //!
 //! // Define your native module
-//! let mut module = Exports::default();
-//! module.export_fn("counter", |world, ()| {
+//! let module = ModuleBuilder::new().function("counter", |world, ()| {
 //!     // App data is immutable, so we have to use an atomic primitive
 //!     let counter = world.app_data::<Counter>().unwrap();
 //!     counter.0.fetch_add(1, Ordering::Relaxed)
@@ -233,6 +232,7 @@ mod asm;
 pub mod ast;
 mod environment;
 pub mod error;
+mod module;
 mod name;
 #[cfg(feature = "serde")]
 pub mod serde;
@@ -252,9 +252,10 @@ pub use crate::{error::Error, value::Value};
 pub use crate::{
     asm::Program,
     environment::{Environment, EnvironmentBuilder},
+    module::{Exports, ModuleBuilder},
     name::NativeModuleName,
     source::Source,
-    world::{Exports, World},
+    world::World,
 };
 
 /// Debug-only exports

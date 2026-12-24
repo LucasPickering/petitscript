@@ -3,6 +3,7 @@
 use crate::{
     Exports, NativeModuleName, World,
     ast::Identifier,
+    module::ModuleBuilder,
     stdlib,
     util::{MaybeSend, assert_send_sync, dyn_send_bound},
     value::{
@@ -288,16 +289,16 @@ impl EnvironmentBuilder {
     /// example of a random number generator:
     ///
     /// ```
-    /// use petitscript::{Environment, Exports, Program, World};
-    /// let mut module = Exports::default();
-    /// // Native functions always take two parameters: the executing World and
-    /// // the args passed from the PS call. The PS args will be packed into a
-    /// // tuple.
-    /// module.export_fn("random", |_, ()| {
-    ///     // chosen by fair dice roll
-    ///     // guaranteed to be random
-    ///     4
-    /// });
+    /// use petitscript::{Environment, ModuleBuilder, Program, World};
+    /// let module = ModuleBuilder::new()
+    ///     // Native functions always take two parameters: the executing World and
+    ///     // the args passed from the PS call. The PS args will be packed into a
+    ///     // tuple.
+    ///     .function("random", |_, ()| {
+    ///         // chosen by fair dice roll
+    ///         // guaranteed to be random
+    ///         4
+    ///     });
     /// // Fork from the stdlib environment so we still get the standard library
     /// // If you JUST want your native module available, use Environment::builder()
     /// let env = Environment::stdlib()
@@ -313,8 +314,8 @@ impl EnvironmentBuilder {
     /// assert_eq!(exports.into_default(), Some(4.into()));
     /// ```
     ///
-    /// See [`Exports::export_fn`] for examples of arguments, return types, and
-    /// errors.
+    /// See [`ModuleBuilder::function`] for examples of arguments, return types,
+    /// and errors.
     ///
     /// And now you can do this:
     ///
@@ -325,9 +326,11 @@ impl EnvironmentBuilder {
     pub fn module(
         mut self,
         name: impl Into<NativeModuleName>,
-        exports: Exports,
+        module: ModuleBuilder,
     ) -> Self {
-        self.inner.modules.insert(name.into(), exports);
+        self.inner
+            .modules
+            .insert(name.into(), module.into_exports());
         self
     }
 

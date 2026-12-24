@@ -20,7 +20,7 @@ use dap::{
     },
 };
 use petitscript::{
-    Environment, Exports, Program, Source, Value, World,
+    Environment, ModuleBuilder, Program, Source, Value, World,
     debug::{InstructionPointer, SourceId, VirtualMachine},
     value::{Array, Function, Number, Object},
 };
@@ -40,8 +40,8 @@ use tracing::{debug, error, info, info_span, warn};
 /// program just has a main thread.
 const THREAD_ID: i64 = 0;
 static ENV: LazyLock<Environment> = LazyLock::new(|| {
-    let mut math = Exports::default();
-    math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
+    let math = ModuleBuilder::new()
+        .function("add", |_, (a, b): (Number, Number)| a + b);
     Environment::stdlib().fork().module("math", math).build()
 });
 

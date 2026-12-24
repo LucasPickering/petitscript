@@ -43,8 +43,7 @@ impl Function {
     /// Create a new native function
     ///
     /// Generally it's more convenient to call
-    /// [`Object::insert_fn`](crate::value::Object::insert_fn)
-    /// or [`Exports::export_fn`](crate::Exports::export_fn).
+    /// [`ModuleBuilder::function`](crate::module::ModuleBuilder::function).
     pub fn native<F, Args, Out>(name: impl Into<Arc<str>>, function: F) -> Self
     where
         F: 'static + Fn(&World, Args) -> Out + MaybeSend,

@@ -1,12 +1,8 @@
 //! Arrays and objects
 
 use crate::{
-    World,
-    util::{
-        MaybeSend,
-        indent::{DisplayIndent, Indent, Indenter, Repeat, impl_display},
-    },
-    value::{self, FromPetitArgs, Function, IntoPetitResult, Value},
+    util::indent::{DisplayIndent, Indent, Indenter, Repeat, impl_display},
+    value::{self, Value},
 };
 use indexmap::IndexMap;
 use std::{fmt, sync::Arc};
@@ -62,27 +58,6 @@ impl Object {
         self.with_mut(|map| {
             map.insert(name.into(), value.into());
         })
-    }
-
-    /// Insert a native function into this object
-    ///
-    /// This is a convenience for [`Self::insert`] when the value is a native
-    /// function. This handles the conversion from a Rust function to
-    /// [`Function`].
-    #[must_use]
-    pub fn insert_fn<F, Args, Out>(
-        self,
-        name: impl Into<String>,
-        function: F,
-    ) -> Self
-    where
-        F: 'static + Fn(&World, Args) -> Out + MaybeSend,
-        Args: FromPetitArgs,
-        Out: IntoPetitResult,
-    {
-        // Use the name as the key and also attach it to the function
-        let name = name.into();
-        self.insert(name.clone(), Value::from(Function::native(name, function)))
     }
 
     /// Insert all properties from another object into this one

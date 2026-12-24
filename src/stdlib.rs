@@ -8,6 +8,7 @@ mod string;
 use crate::{
     Environment, World,
     error::RuntimeErrorKind,
+    module::ModuleBuilder,
     value::{Number, Object, Value, ValueType, function::Varargs},
 };
 
@@ -60,9 +61,10 @@ fn number(_: &World, value: Value) -> Number {
 
 /// `console` module
 fn console() -> Object {
-    Object::default()
-        .insert_fn("debug", console_debug)
-        .insert_fn("log", console_log)
+    ModuleBuilder::new()
+        .function("debug", console_debug)
+        .function("log", console_log)
+        .into_object()
 }
 
 /// Log values to stdout
@@ -95,9 +97,10 @@ fn console_debug(_: &World, Varargs(values): Varargs) {
 /// `JSON` module
 /// <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON>
 pub fn json() -> Object {
-    Object::default()
-        .insert_fn("parse", json_parse)
-        .insert_fn("stringify", json_stringify)
+    ModuleBuilder::new()
+        .function("parse", json_parse)
+        .function("stringify", json_stringify)
+        .into_object()
 }
 
 /// Stringify a value to JSON

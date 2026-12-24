@@ -1,7 +1,7 @@
 //! Test successful execution and runtime errors
 
 use petitscript::{
-    Environment, Exports, Source, Value, World, error::ValueError,
+    Environment, ModuleBuilder, Source, Value, World, error::ValueError,
     value::Number,
 };
 use pretty_assertions::assert_eq;
@@ -13,11 +13,11 @@ thread_local! {
     ///
     /// Use a thread local because it's !Send without the `send` crate feature.
     static ENV: LazyCell<Environment> = LazyCell::new(|| {
-        let mut math = Exports::default();
-        math.export_fn("add", |_, (a, b): (Number, Number)| a + b);
-        math.export_fn("error", |_, ()| -> Result<(), ValueError> {
-            Err(ValueError::other("bad thing"))
-        });
+        let math = ModuleBuilder::new()
+            .function("add", |_, (a, b): (Number, Number)| a + b)
+            .function("error", |_, ()| -> Result<(), ValueError> {
+                Err(ValueError::other("bad thing"))
+            });
         Environment::stdlib().fork().module("math", math).build()
     });
 }

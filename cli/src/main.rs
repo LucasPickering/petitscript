@@ -92,6 +92,7 @@ fn run(args: Args) -> Result<(), Box<dyn StdError>> {
 /// Build the environment for execution
 fn env() -> Environment {
     let math = ModuleBuilder::new()
+        .value("one", 1)
         .function("add", |_, (a, b): (Number, Number)| a + b)
         .function("error", |_, (a, b): (Number, Number)| a + b);
     Environment::stdlib().fork().module("math", math).build()

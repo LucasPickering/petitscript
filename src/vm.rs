@@ -690,21 +690,22 @@ impl<'w> VirtualMachine<'w> {
             }
         };
 
-        // Copy out of exports so we can drop the ref to it
+        // Copy out of exports so we can drop the ref to it.
+        // Push right-to-left so we can bind left-to-right.
         let mut values = Vec::new();
-        if default {
-            let value = exports.get_default().ok_or_else(|| {
-                RuntimeErrorKind::UnknownImport { identifier: None }
-            })?;
-            values.push(value.clone());
-        }
-        for identifier in names {
+        for identifier in names.into_iter().rev() {
             let value =
                 exports.get_named(identifier.as_str()).ok_or_else(|| {
                     RuntimeErrorKind::UnknownImport {
                         identifier: Some(identifier.clone()),
                     }
                 })?;
+            values.push(value.clone());
+        }
+        if default {
+            let value = exports.get_default().ok_or_else(|| {
+                RuntimeErrorKind::UnknownImport { identifier: None }
+            })?;
             values.push(value.clone());
         }
 

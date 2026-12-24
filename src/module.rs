@@ -31,7 +31,8 @@ use std::fmt::{self, Display};
 ///     import { bigNumber, add } from 'math';
 ///     export default add(bigNumber, bigNumber);
 ///     ",
-/// ).unwrap();
+/// )
+/// .unwrap();
 /// let env = Environment::stdlib().fork().module("math", module).build();
 /// let world = World::with_env(env, program);
 /// let exports = world.run().unwrap();

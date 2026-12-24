@@ -1,3 +1,9 @@
+export const one = 1;
+export const add = (a, b) => {
+  return a + b;
+};
+
 // Always throw an error
 export const error = () => x;
-export const add = (a, b) => a + b;
+
+export default 7;

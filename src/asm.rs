@@ -538,27 +538,30 @@ pub(crate) enum InstructionKind {
     ///
     /// The values are **early-bound**, meaning the compiler statically maps
     /// each imported name to a stack slot. This instruction tells the VM what
-    /// order to push the corresponding values onto the stack.
+    /// order to push the corresponding values onto the stack. The values will
+    /// be pushed in right-to-left order, so that the default import (if any)
+    /// is in the active place, the first named import is below that, etc. This
+    /// makes it easy to bind the declarations left-to-right.
     ///
     /// # Temps
     ///
     /// Before: `[]`
     ///
-    /// After: `[named_n, ..., named_0, default]`
+    /// After: `[default, named_0, ..., named_n]`
     Import {
         /// Import the default export?
         ///
         /// If `true`, the default export value will be pushed onto the stack
-        /// *before* all named imports.
+        /// *after* all named imports.
         default: bool,
         /// ID of the module to import
         module: ImportModule,
         /// Names to import, in the order of import
         ///
         /// Each corresponding value should be copied from the module's exports
-        /// and pushed onto the stack. Push left-to-right, so the first name
-        /// goes lowest on the stack. The compiler will bind each local name in
-        /// that same order.
+        /// and pushed onto the stack. Push *right-to-left*, so the first name
+        /// goes lowest on the stack. The compiler will bind each local name
+        /// left-to-right.
         names: Box<[Identifier]>,
     },
 
@@ -798,7 +801,7 @@ pub(crate) enum InstructionKind {
     /// Before: `["name_n", ..., "name_0", {name_0: value_0, ..., name_n:
     /// value_n}]`
     ///
-    /// After: `[value_0, ..., value_0]`
+    /// After: `[value_0, ..., value_n]`
     UnpackObject {
         /// Number of properties to pop from the stack
         len: usize,

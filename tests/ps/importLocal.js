@@ -1,4 +1,4 @@
-import { add } from "./common.js";
+import seven, { add, one } from "./common.js";
 
-export default add(1, 2);
-export const expected = 3;
+export default add(one, seven);
+export const expected = 8;

@@ -14,6 +14,7 @@ thread_local! {
     /// Use a thread local because it's !Send without the `send` crate feature.
     static ENV: LazyCell<Environment> = LazyCell::new(|| {
         let math = ModuleBuilder::new()
+            .value("one", 1)
             .function("add", |_, (a, b): (Number, Number)| a + b)
             .function("error", |_, ()| -> Result<(), ValueError> {
                 Err(ValueError::other("bad thing"))
@@ -106,9 +107,9 @@ error: `x` is not defined
  4 |   return error();
    |          ^^^^^^^ in f
    |
-  ::: tests/ps/common.js:2:28
+  ::: tests/ps/common.js:7:28
    |
- 2 | export const error = () => x;
+ 7 | export const error = () => x;
    |                            ^ in error
 ",
     true; "stack_trace"

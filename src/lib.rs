@@ -120,47 +120,6 @@
 //!
 //! Import paths must use the *entire file name* (extension cannot be omitted).
 //!
-//! ## App Data
-//!
-//! App data is arbitrary data stored in an [`Environment`]. The app data is
-//! exposed to each native function call via [`World`]. This provides a conduit
-//! between native functions and external program context. For example, you can
-//! use it to pass a database connection from native PS functions.
-//!
-//! **App data is keyed by its type**, meaning you can only register one app
-//! data value for any specific type `T`.
-//!
-//! ```
-//! # use petitscript::{Environment, ModuleBuilder, Program, World};
-//! # use std::sync::atomic::{AtomicU32, Ordering};
-//! #[derive(Debug)]
-//! struct Counter(AtomicU32);
-//!
-//! // Define your native module
-//! let module = ModuleBuilder::new().function("counter", |world, ()| {
-//!     // App data is immutable, so we have to use an atomic primitive
-//!     let counter = world.app_data::<Counter>().unwrap();
-//!     counter.0.fetch_add(1, Ordering::Relaxed)
-//! });
-//!
-//! let env = Environment::stdlib()
-//!     .fork()
-//!     // Attach app data and it will be available to counter()
-//!     .app_data(Counter(0.into()))
-//!     .module("counter", module)
-//!     .build();
-//!
-//! let program = Program::parse(
-//!     "import { counter } from 'counter';
-//!     export default [counter(), counter(), counter()];",
-//! )
-//! .unwrap();
-//! let mut world = World::with_env(env, program);
-//!
-//! let exports = world.run().unwrap();
-//! assert_eq!(exports.into_default(), Some([0, 1, 2].into()));
-//! ```
-//!
 //! ## Calling Functions
 //!
 //! Functions exported from an invocation can then be called later:
@@ -224,7 +183,7 @@
 //! - `report`: Enable pretty [error reporting](error::Report)
 //! - `send`: Enable `Send + Sync` for all PS types
 //!   - This makes `World`, `Value`, etc. thread-safe, but imposes the same
-//!     requirements on app data, so it's disabled by default.
+//!     requirements on native functions, so it's disabled by default.
 //!   - See the [multithreading example](#multithreading).
 //! - `serde`: Enable [`serde`] support
 

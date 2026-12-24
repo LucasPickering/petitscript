@@ -42,7 +42,7 @@ const THREAD_ID: i64 = 0;
 static ENV: LazyLock<Environment> = LazyLock::new(|| {
     let math = ModuleBuilder::new()
         .value("one", 1)
-        .function("add", |_, (a, b): (Number, Number)| a + b);
+        .function("add", |(a, b): (Number, Number)| a + b);
     Environment::stdlib().fork().module("math", math).build()
 });
 

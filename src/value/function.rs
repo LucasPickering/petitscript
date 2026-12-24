@@ -1,5 +1,4 @@
 use crate::{
-    World,
     asm::{FunctionId, NamedValue, ProgramId},
     error::RuntimeErrorKind,
     util::{MaybeSend, dyn_send_bound},
@@ -46,7 +45,7 @@ impl Function {
     /// [`ModuleBuilder::function`](crate::module::ModuleBuilder::function).
     pub fn native<F, Args, Out>(name: impl Into<Arc<str>>, function: F) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Out + MaybeSend,
+        F: 'static + Fn(Args) -> Out + MaybeSend,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {
@@ -59,22 +58,22 @@ impl Function {
     /// Create a new native async function
     ///
     /// Generally it's more convenient to call
-    /// [`Exports::export_fn_async`](crate::Exports::export_fn_async).
+    /// [`ModuleBuilder::function`](crate::module::ModuleBuilder::function).
     pub fn native_async<F, Args, Fut>(
         name: impl Into<Arc<str>>,
         function: F,
     ) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Fut + MaybeSend,
+        F: 'static + Fn(Args) -> Fut + MaybeSend,
         Args: FromPetitArgs,
         Fut: 'static + Future + MaybeSend,
         Fut::Output: IntoPetitResult,
     {
-        let function = NativeFunction::new(move |world, args| {
+        let function = NativeFunction::new(move |args| {
             // Wrap the future in a promise manually. This would be unneeded
             // if we could implement IntoPetitResult for futures, but that
             // requires a blanket impl that interferes with other impls.
-            Promise::new(function(world, args))
+            Promise::new(function(args))
         });
         Self(Box::new(FunctionInner::Native {
             name: name.into(),
@@ -254,25 +253,21 @@ pub(crate) struct NativeFunction(
         clippy::type_complexity,
         reason = "Cannot use typedef with dyn type"
     )]
-    Arc<
-        dyn_send_bound!(
-            Fn(&World, Vec<Value>) -> Result<Value, RuntimeErrorKind>
-        ),
-    >,
+    Arc<dyn_send_bound!(Fn(Vec<Value>) -> Result<Value, RuntimeErrorKind>)>,
 );
 
 impl NativeFunction {
     /// Wrap a Rust function to make it callable from PetitScript
     fn new<F, Args, Out>(f: F) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Out + MaybeSend,
+        F: 'static + Fn(Args) -> Out + MaybeSend,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {
         // Wrap the lambda with logic to convert input/output/error, and box it
-        let function = move |world: &World, args: Vec<Value>| {
+        let function = move |args: Vec<Value>| {
             let args = Args::from_petit_args(args)?;
-            let output = f(world, args).into_petit_result()?;
+            let output = f(args).into_petit_result()?;
             output.into_petit().map_err(RuntimeErrorKind::Value)
         };
         Self(Arc::new(function))
@@ -281,10 +276,9 @@ impl NativeFunction {
     /// Invoke this function
     pub(crate) fn call(
         &self,
-        world: &World,
         arguments: Vec<Value>,
     ) -> Result<Value, RuntimeErrorKind> {
-        (self.0)(world, arguments)
+        (self.0)(arguments)
     }
 }
 
@@ -318,7 +312,7 @@ pub(crate) struct BoundFunction(
     )]
     Arc<
         dyn_send_bound!(
-            Fn(&World, Value, Vec<Value>) -> Result<Value, RuntimeErrorKind>
+            Fn(Value, Vec<Value>) -> Result<Value, RuntimeErrorKind>
         ),
     >,
 );
@@ -327,16 +321,16 @@ impl BoundFunction {
     /// Wrap a Rust function to make it callable from PetitScript
     pub(crate) fn new<F, This, Args, Out>(f: F) -> Self
     where
-        F: 'static + Fn(&World, This, Args) -> Out + MaybeSend,
+        F: 'static + Fn(This, Args) -> Out + MaybeSend,
         This: FromPetit,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {
         // Wrap the lambda with logic to convert input/output/error, and box it
-        let function = move |world: &World, this: Value, args: Vec<Value>| {
+        let function = move |this: Value, args: Vec<Value>| {
             let this = This::from_petit(this.clone())?;
             let args = Args::from_petit_args(args)?;
-            let output = f(world, this, args).into_petit_result()?;
+            let output = f(this, args).into_petit_result()?;
             output.into_petit().map_err(RuntimeErrorKind::Value)
         };
         Self(Arc::new(function))
@@ -345,11 +339,10 @@ impl BoundFunction {
     /// Invoke this function
     pub(crate) fn call(
         &self,
-        world: &World,
         receiver: Value,
         arguments: Vec<Value>,
     ) -> Result<Value, RuntimeErrorKind> {
-        (self.0)(world, receiver, arguments)
+        (self.0)(receiver, arguments)
     }
 }
 

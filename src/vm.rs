@@ -48,7 +48,7 @@ use std::{collections::HashMap, vec::Drain};
 /// to names declared by the user
 #[derive(Debug)]
 pub struct VirtualMachine<'w> {
-    /// Immutable program and app data
+    /// Immutable program and environment
     world: &'w World,
 
     /// Function/module call stack
@@ -547,7 +547,7 @@ impl<'w> VirtualMachine<'w> {
             // wrapper to attach the function name for context
             FunctionInner::Native { function, name } => {
                 let return_value = function
-                    .call(self.world, arguments)
+                    .call(arguments)
                     .map_err(|error| error.with_native_fn(name.to_string()))?;
                 self.push_temp(return_value);
             }
@@ -557,7 +557,7 @@ impl<'w> VirtualMachine<'w> {
                 name,
             } => {
                 let return_value = function
-                    .call(self.world, Value::clone(receiver), arguments)
+                    .call(Value::clone(receiver), arguments)
                     .map_err(|error| error.with_native_fn(name.to_string()))?;
                 self.push_temp(return_value);
             }

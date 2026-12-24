@@ -1,29 +1,23 @@
-//! Execution environment: globals, modules, and app data
+//! Execution environment: globals and modules
 
 use crate::{
-    Exports, NativeModuleName, World,
+    Exports, NativeModuleName,
     ast::Identifier,
     module::ModuleBuilder,
     stdlib,
-    util::{MaybeSend, assert_send_sync, dyn_send_bound},
+    util::assert_send_sync,
     value::{
         FromPetitArgs, Function, IntoPetitResult, Value, ValueType,
         function::BoundFunction,
     },
 };
-use std::{
-    any::{Any, TypeId},
-    collections::HashMap,
-    fmt::Debug,
-    sync::Arc,
-};
+use std::{collections::HashMap, fmt::Debug, sync::Arc};
 
 /// A definiton of runtime values, functions, and data available to programs
 ///
 /// - Global constants and functions (e.g. `Boolean` and `Object.entries`)
 /// - Prototypes (e.g. `"hello".trim()`)
 /// - [Native modules](crate#native-modules)
-/// - [App data](crate#app-data)
 ///
 /// Once built, an environment cannot be modified, but it can be cloned cheaply.
 /// You can extend an existing environment by building a new one based on it
@@ -110,20 +104,6 @@ impl Environment {
         stdlib::stdlib()
     }
 
-    /// Get app data of type `T` from the environment
-    pub(crate) fn app_data<T: Any>(&self) -> Option<&T> {
-        self.get_recursive(|env| {
-            let data = env.app_data.get(&TypeId::of::<T>())?;
-            // Downcast can never fail because the key and value are derived
-            // from the same original type T
-            Some(
-                (&**data as &dyn Any)
-                    .downcast_ref()
-                    .expect("Incorrect type for app data"),
-            )
-        })
-    }
-
     /// Get a global value/function by name
     pub(crate) fn global(&self, identifier: &Identifier) -> Option<&Value> {
         self.get_recursive(|env| env.globals.get(identifier))
@@ -180,8 +160,6 @@ struct EnvironmentInner {
     /// Parent environment in the linked list
     parent: Option<Environment>,
 
-    /// Arbitrary user-defined data attached to this world
-    app_data: HashMap<TypeId, Box<dyn_send_bound!(Any)>>,
     /// Values bound by name
     globals: HashMap<Identifier, Value>,
     /// Native modules registered by the user
@@ -222,23 +200,6 @@ impl EnvironmentBuilder {
         }
     }
 
-    /// Attach arbitrary data of a statically known type to this environment
-    ///
-    /// This data will be accessible to all programs executed in this
-    /// environment.
-    ///
-    /// App data is keyed by its type, meaning **only one instance of any given
-    /// type can be stored.** If there's already app data registered for type
-    /// `T`, the existing value will be **overwritten**.
-    ///
-    /// See the [example in the crate root](crate#app-data).
-    pub fn app_data<T: Any + Debug + MaybeSend>(mut self, data: T) -> Self {
-        self.inner
-            .app_data
-            .insert(TypeId::of::<T>(), Box::new(data));
-        self
-    }
-
     /// Declare a global constant
     pub fn global(
         mut self,
@@ -256,7 +217,7 @@ impl EnvironmentBuilder {
         function: F,
     ) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Out + Send + Sync,
+        F: 'static + Fn(Args) -> Out + Send + Sync,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {
@@ -294,7 +255,7 @@ impl EnvironmentBuilder {
     ///     // Native functions always take two parameters: the executing World and
     ///     // the args passed from the PS call. The PS args will be packed into a
     ///     // tuple.
-    ///     .function("random", |_, ()| {
+    ///     .function("random", |()| {
     ///         // chosen by fair dice roll
     ///         // guaranteed to be random
     ///         4
@@ -314,7 +275,8 @@ impl EnvironmentBuilder {
     /// assert_eq!(exports.into_default(), Some(4.into()));
     /// ```
     ///
-    /// See [`ModuleBuilder::function`] for examples of arguments, return types,
+    /// > See [`ModuleBuilder::function`] for examples of arguments, return
+    /// > types,
     /// and errors.
     ///
     /// And now you can do this:

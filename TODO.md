@@ -1,5 +1,4 @@
 - Language/runtime features
-  - Static app data (or Send/Sync feature toggle)
   - Recursion
     - Enable the test case!!
   - Extension types

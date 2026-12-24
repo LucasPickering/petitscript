@@ -1,7 +1,7 @@
 //! Standard library functions related to promises.
 
 use crate::{
-    Value, World,
+    Value,
     module::ModuleBuilder,
     value::{Object, Promise},
 };
@@ -17,6 +17,6 @@ pub fn module() -> Object {
 /// value
 ///
 /// <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/resolve>
-fn resolve(_: &World, value: Value) -> Promise {
+fn resolve(value: Value) -> Promise {
     Promise::resolved(value)
 }

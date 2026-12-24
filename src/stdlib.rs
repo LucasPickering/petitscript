@@ -6,7 +6,7 @@ mod promise;
 mod string;
 
 use crate::{
-    Environment, World,
+    Environment,
     error::RuntimeErrorKind,
     module::ModuleBuilder,
     value::{Number, Object, Value, ValueType, function::Varargs},
@@ -49,13 +49,13 @@ fn build() -> Environment {
 }
 
 /// Coerce a value to a boolean
-fn boolean(_: &World, value: Value) -> bool {
+fn boolean(value: Value) -> bool {
     value.to_bool()
 }
 
 /// Coerce a value to a number
 /// <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number#number_coercion>
-fn number(_: &World, value: Value) -> Number {
+fn number(value: Value) -> Number {
     value.to_number().unwrap_or(Number::NAN)
 }
 
@@ -68,7 +68,7 @@ fn console() -> Object {
 }
 
 /// Log values to stdout
-fn console_log(_: &World, Varargs(values): Varargs) {
+fn console_log(Varargs(values): Varargs) {
     for (i, value) in values.iter().enumerate() {
         if i > 0 {
             print!(" ");
@@ -84,7 +84,7 @@ fn console_log(_: &World, Varargs(values): Varargs) {
 }
 
 /// Log values to stdout with their debug format
-fn console_debug(_: &World, Varargs(values): Varargs) {
+fn console_debug(Varargs(values): Varargs) {
     for (i, value) in values.iter().enumerate() {
         if i > 0 {
             print!(" ");
@@ -104,11 +104,11 @@ pub fn json() -> Object {
 }
 
 /// Stringify a value to JSON
-fn json_stringify(_: &World, value: Value) -> String {
+fn json_stringify(value: Value) -> String {
     value.to_json()
 }
 
 /// Parse a JSON string
-fn json_parse(_: &World, input: String) -> Result<Value, RuntimeErrorKind> {
+fn json_parse(input: String) -> Result<Value, RuntimeErrorKind> {
     Value::from_json(&input)
 }

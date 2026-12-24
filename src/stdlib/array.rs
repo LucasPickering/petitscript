@@ -2,7 +2,7 @@
 //! module and its prototype
 
 use crate::{
-    Value, World,
+    Value,
     environment::Prototype,
     value::{Array, function::BoundFunction},
 };
@@ -16,6 +16,6 @@ pub fn prototype() -> Prototype {
 
 /// `Array.includes`
 /// <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/includes>
-fn includes(_: &World, this: Array, element: Value) -> bool {
+fn includes(this: Array, element: Value) -> bool {
     this.contains(&element)
 }

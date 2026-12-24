@@ -15,8 +15,8 @@ thread_local! {
     static ENV: LazyCell<Environment> = LazyCell::new(|| {
         let math = ModuleBuilder::new()
             .value("one", 1)
-            .function("add", |_, (a, b): (Number, Number)| a + b)
-            .function("error", |_, ()| -> Result<(), ValueError> {
+            .function("add", |(a, b): (Number, Number)| a + b)
+            .function("error", |()| -> Result<(), ValueError> {
                 Err(ValueError::other("bad thing"))
             });
         Environment::stdlib().fork().module("math", math).build()

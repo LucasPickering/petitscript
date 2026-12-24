@@ -57,12 +57,6 @@ pub enum Error {
     #[error(transparent)]
     Source(#[from] SourceError),
 
-    /// User requested app data of a type that has not been set
-    ///
-    /// See [`UnknownAppData`].
-    #[error(transparent)]
-    UnknownAppData(#[from] UnknownAppData),
-
     /// Error in value conversion
     #[error(transparent)]
     Value(#[from] ValueError),
@@ -86,7 +80,7 @@ impl Error {
             Self::Assembly(error) => Some(error),
             Self::Parse(error) => Some(error),
             Self::Runtime(error) => Some(error),
-            Self::Source(_) | Self::UnknownAppData(_) | Self::Value(_) => None,
+            Self::Source(_) | Self::Value(_) => None,
         }
     }
 }
@@ -958,16 +952,6 @@ pub struct IdentifierError {
 #[non_exhaustive]
 pub struct ModuleNameError {
     pub name: String,
-}
-
-/// User requested app data of a type that has not been set
-///
-/// See [`World::app_data`](crate::World::app_data).
-#[derive(Debug, thiserror::Error)]
-#[error("no app data of type `{type_name}` is registered")]
-#[non_exhaustive]
-pub struct UnknownAppData {
-    pub type_name: &'static str,
 }
 
 /// Generate a pretty report of a source-located error

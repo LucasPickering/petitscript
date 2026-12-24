@@ -3,13 +3,12 @@
 use crate::{
     asm::Program,
     environment::Environment,
-    error::{RuntimeError, UnknownAppData},
+    error::RuntimeError,
     module::Exports,
     util::assert_send_sync,
     value::{Value, function::Function},
     vm::VirtualMachine,
 };
-use std::any::{self, Any};
 
 /// Instantiated [`Program`] that can be executed
 ///
@@ -23,13 +22,6 @@ use std::any::{self, Any};
 ///
 /// Like most PetitScript types, this is cheaply cloneable because it uses
 /// reference-counted values internally.
-///
-/// # App Data
-///
-/// App data is arbitrary data attached to the world. This is available to all
-/// [native functions](crate#native-modules), so you can use it to share
-/// contextual data with native functions. See the [example in the crate
-/// root](crate#app-data).
 #[derive(Clone, Debug)]
 pub struct World {
     /// Globals, prototypes, and native modules
@@ -65,24 +57,6 @@ impl World {
     /// Get a reference to the program
     pub fn program(&self) -> &Program {
         &self.program
-    }
-
-    /// Get user-defined app data from the environment
-    ///
-    /// App data is stored and fetched by type, meaning **there can only be one
-    /// piece of app data per type**. See
-    /// [`EnvironmentBuilder::app_data`](crate::EnvironmentBuilder::app_data)
-    /// for more info, and the [example in the crate root](crate#app-data).
-    ///
-    /// # Errors
-    ///
-    /// Return [`UnknownAppData`] if there is no app data of type `T`.
-    pub fn app_data<T: Any>(&self) -> Result<&T, UnknownAppData> {
-        self.environment
-            .app_data::<T>()
-            .ok_or_else(|| UnknownAppData {
-                type_name: any::type_name::<T>(),
-            })
     }
 
     /// Spawn a new [`VirtualMachine`] to execute this program

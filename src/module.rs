@@ -3,7 +3,6 @@
 #[cfg(feature = "serde")]
 use crate::error::ValueError;
 use crate::{
-    World,
     util::MaybeSend,
     value::{
         FromPetitArgs, IntoPetitResult, Object, Value, function::Function,
@@ -24,7 +23,7 @@ use std::fmt::{self, Display};
 ///
 /// let mut module = ModuleBuilder::new()
 ///     .value("bigNumber", 7)
-///     .function("add", |_, (a, b): (f64, f64)| a + b);
+///     .function("add", |(a, b): (f64, f64)| a + b);
 ///
 /// let program = Program::parse(
 ///     "
@@ -37,6 +36,40 @@ use std::fmt::{self, Display};
 /// let world = World::with_env(env, program);
 /// let exports = world.run().unwrap();
 /// assert_eq!(exports.into_default(), Some(14.into()));
+/// ```
+///
+/// You can also capture external data in your native functions. This can be
+/// used to share any program context you want, as long as it's `'static`. If
+/// the `send` crate feature is enabled, it must also be `Send + Sync`.
+///
+/// ```
+/// # use petitscript::{Environment, ModuleBuilder, Program, World};
+/// # use std::sync::atomic::{AtomicU32, Ordering};
+/// #[derive(Debug)]
+/// struct Counter(AtomicU32);
+///
+/// // Define your native module
+/// let counter = Counter(0.into());
+/// let module = ModuleBuilder::new().function("counter", move |()| {
+///     // Module funtions must be Fn (not FnMut), so the captured data is
+///     // immutable. Therefore, we have to use an atomic primitive.
+///     counter.0.fetch_add(1, Ordering::Relaxed)
+/// });
+///
+/// let env = Environment::stdlib()
+///     .fork()
+///     .module("counter", module)
+///     .build();
+///
+/// let program = Program::parse(
+///     "import { counter } from 'counter';
+///     export default [counter(), counter(), counter()];",
+/// )
+/// .unwrap();
+/// let mut world = World::with_env(env, program);
+///
+/// let exports = world.run().unwrap();
+/// assert_eq!(exports.into_default(), Some([0, 1, 2].into()));
 /// ```
 ///
 /// See [`Self::function`] for more examples.
@@ -54,8 +87,8 @@ impl ModuleBuilder {
     /// Create a native function and export it with the given name
     ///
     /// The given function must take two arguments: `(world, args)`. `world`
-    /// is the [`World`] executing the function, and `args` is a list of
-    /// arguments passed by the caller.
+    /// is the [`World`](crate::World) executing the function, and `args` is a
+    /// list of arguments passed by the caller.
     ///
     /// `args` must implement [`FromPetitArgs`], which is implemented for tuples
     /// of individual values implementing
@@ -71,24 +104,19 @@ impl ModuleBuilder {
     /// [`RuntimeErrorKind::other`](crate::error::RuntimeErrorKind::other).
     ///
     /// ```
-    /// use petitscript::{
-    ///     ModuleBuilder, Value,
-    ///     error::{RuntimeErrorKind, ValueError},
-    ///     value::Number,
-    /// };
-    ///
+    /// use petitscript::{ModuleBuilder, Value, error::ValueError, value::Number};
     /// let mut module = ModuleBuilder::new()
     ///     // All functions take two arguments: world and args. Use tuples to
     ///     // unpack the args
-    ///     .function("args0", |_, ()| Value::Null)
-    ///     .function("args1", |_, (arg,): (Value,)| arg)
-    ///     .function("args2", |_, (arg0, arg1)| -> [Value; 2] { [arg0, arg1] })
+    ///     .function("args0", |()| Value::Null)
+    ///     .function("args1", |(arg,): (Value,)| arg)
+    ///     .function("args2", |(arg0, arg1)| -> [Value; 2] { [arg0, arg1] })
     ///     // You can restrict the arg and return type:
-    ///     .function("add", |_, (a, b): (Number, Number)| a + b)
+    ///     .function("add", |(a, b): (Number, Number)| a + b)
     ///     // You can return errors:
     ///     .function(
     ///         "fallible",
-    ///         |_, (input,): (Number,)| -> Result<Number, ValueError> {
+    ///         |(input,): (Number,)| -> Result<Number, ValueError> {
     ///             if input < 10.into() {
     ///                 Ok(input)
     ///             } else {
@@ -96,8 +124,17 @@ impl ModuleBuilder {
     ///             }
     ///         },
     ///     );
+    /// ```
     ///
-    /// // And use a custom error type:
+    /// Here's an example of a custom error type:
+    ///
+    /// ```
+    /// use petitscript::{
+    ///     ModuleBuilder, Value,
+    ///     error::{RuntimeErrorKind, ValueError},
+    ///     value::Number,
+    /// };
+    ///
     /// #[derive(Debug)]
     /// struct MyError;
     ///
@@ -115,9 +152,9 @@ impl ModuleBuilder {
     ///     }
     /// }
     ///
-    /// module = module.function(
+    /// let module = ModuleBuilder::new().function(
     ///     "customError",
-    ///     |_, (input,): (Number,)| -> Result<Number, MyError> {
+    ///     |input: Number| -> Result<Number, MyError> {
     ///         if input < 10.into() {
     ///             Ok(input)
     ///         } else {
@@ -132,7 +169,7 @@ impl ModuleBuilder {
         function: F,
     ) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Out + MaybeSend,
+        F: 'static + Fn(Args) -> Out + MaybeSend,
         Args: FromPetitArgs,
         Out: IntoPetitResult,
     {
@@ -154,7 +191,7 @@ impl ModuleBuilder {
         function: F,
     ) -> Self
     where
-        F: 'static + Fn(&World, Args) -> Fut + MaybeSend,
+        F: 'static + Fn(Args) -> Fut + MaybeSend,
         Args: FromPetitArgs,
         Fut: 'static + Future + MaybeSend,
         Fut::Output: IntoPetitResult,

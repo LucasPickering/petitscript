@@ -650,10 +650,7 @@ fn with_mut<T: Clone>(mut arc: Arc<T>, f: impl FnOnce(&mut T)) -> Arc<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        World,
-        value::Value::{Null, Undefined},
-    };
+    use crate::value::Value::{Null, Undefined};
     use std::cell::LazyCell;
     use test_case::test_case;
 
@@ -668,7 +665,7 @@ mod tests {
         THUNK.with(|cell| (*cell).clone())
     }
 
-    fn thunk(_world: &World, (): ()) {}
+    fn thunk((): ()) {}
 
     /// Test boolean coercion
     #[test_case(Undefined, false; "undefined")]
